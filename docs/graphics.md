@@ -2887,12 +2887,25 @@ card. The camera (`game/login_scene_camera.h`) frames the whole model within the
   crest's size and margins. Changing them needs no C++ build: a
   build copies changed scripts beside the client (`cmake/SyncUiPacks.cmake`, the `hailstone_ui_sync` target; or run
   that script with `SRC` and `DST`), and a running client reloads a changed script. The numbers without a look (field
-  of view cap, bisection steps, collision probe, the 0.25 s wait) stay named constants in the C++.
+  of view cap, bisection steps, collision probe, the 0.25 s wait for a later change and the 1.25 s first-frame hold)
+  stay named constants in the C++.
 - What reads the disk is prepared on worker threads: the zone (`app/zone_ahead.h`), and before it, on a thread of the
   scene's own (`app/login_scene.h`), the picked server's folder, links and rules, then the height tables, the object
   index, the character archives, and the picked character's model with its look. Archives the client has open are
   shared with that thread, not read again. A row picked later on the same server is built and dressed on the main
-  thread, as on character select.
+  thread, as on character select. The global and zone character archives are opened and indexed in one parallel
+  batch, with their tables still inserted in load order. On a normal start with a saved asset folder, the login
+  settings and saved look are read and this preparation is started before the window, display and fonts are made, so
+  it overlaps that start-up work; the launch's first preparation needs no free area and skips the 0.25 s wait, while
+  a later server, scene or option change keeps it.
+- The first visible frame of a normal start waits for the scene: the window is made hidden and shown with the first
+  complete login frame, at most 1.25 s after the process starts: the one after the scene is first drawn, whose
+  interface was painted with the scene shown, so the login picture is already gone. The hold releases at once when the
+  scene fails, the option is off or the character has no saved look, it is the first-start setup
+  or a test/box start, the login screen is left, or the device is lost; an interface pack that never gives a free
+  area (Gamepad) has no scene, so its hold ends at the timeout. Test runs with `--frames` or `--screenshot` do not
+  hold. The log gives the archive split (`character archives: open ...`, `index ...`, `appearance data`), the
+  preparation start and done lines, and `login screen: first frame presented after <n> ms (character scene: yes|no)`.
 - The GPU objects are made on the main thread, in four frames: the zone with its renderers, the character renderer, the
   sky, then the model player and its camera. The picture stays until the last one. A drop or a lost device in between
   lets go of what is there. The log gives the total and the longest frame's share: `login scene: <n> ms on the main

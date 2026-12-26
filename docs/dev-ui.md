@@ -1709,7 +1709,10 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     exists, but not in the first-start setup; by default it stands in the middle of the window's height like character
     select (`LS.LOOK cardHeight`), panels beside it stay at the top. The list's classes take their class colours, and while the scene is drawn
     the Hailstone crest stands at the bottom right, unless it would touch a card (`ui/modern/lib/login_scene.lua`). A
-    character without a saved look gets a line of text over the login picture.
+    character without a saved look gets a line of text over the login picture. On a normal start with a saved asset
+    folder and look, the scene is prepared while the window is being made and the window stays hidden until the
+    first frame with the scene and the interface over it (at most 1.25 s); test/screenshot/first-start/box starts
+    show the login screen at once (docs/graphics.md "Login screen scene").
     The view's fields and `sceneArea` are in ui-api.md "Login screen scene", the scene in graphics.md "Login screen
     scene". With the option on, in an interface that has the scene (one that calls `sceneArea`; the Gamepad pack does
     not), Play shows the client's loading screen while the login runs, and `hs.LoginScreen` and `hs.ServerSelect` are

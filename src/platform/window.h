@@ -147,6 +147,9 @@ public:
 
     // Pumps OS events and refreshes input(). Returns false once the user asked to quit.
     bool poll_events();
+    // Shows a window created hidden (WindowDesc::hidden), keeping its place, size and maximized state. Does nothing
+    // for one already shown.
+    bool show();
     // The window's close button (Alt+F4, the title bar's X: WM_CLOSE in the original, which HandleWindowCloseRequest
     // @0x5f9660 answers). Held, a close no longer ends poll_events: take_close_request() reports it once, and the
     // owner decides (the client camps to the desktop in game). SDL_EVENT_QUIT (a signal, the OS logging out) still
