@@ -302,10 +302,13 @@ void ParticleRenderer::create_pipelines(const std::filesystem::path& shader_dir)
         ba.srcColorBlendFactor = modern ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_SRC_ALPHA;
         ba.dstColorBlendFactor = (!modern && (variant & 1)) ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         ba.colorBlendOp = VK_BLEND_OP_ADD;
-        // Scene alpha is retained; an offscreen preview needs particle coverage in its transparent background
-        // so that ImGui composites the glow outside the item's mesh too.
+        // The scene's alpha is the AO's share (shaders/ao_share.glsl): alpha blended and premultiplied particles hide
+        // that much of the AO behind them. Additive ones keep it: classic, its alpha is not what it covers; modern,
+        // they share the one premultiplied pipeline with an alpha of 0, so they cannot lower it. An offscreen preview
+        // needs particle coverage in its transparent background so that ImGui composites the glow outside the item's
+        // mesh too.
         ba.srcAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
-        ba.dstAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+        ba.dstAlphaBlendFactor = scene_ && variant == 1 ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         ba.alphaBlendOp = VK_BLEND_OP_ADD;
         const SceneBlends blends = vk_.scene_blends(ba, SceneOutput::Reactive, scene_);
         const VkPipelineColorBlendStateCreateInfo cb = blends.info();

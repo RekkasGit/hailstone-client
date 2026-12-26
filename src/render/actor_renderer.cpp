@@ -2219,14 +2219,15 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     // its alpha the coverage and writes it as gl_SampleMask (shaders/actor.frag). Not fixed-function
     // alpha-to-coverage, which with discard lost zone geometry on Radeon RX 9070 XT (zone_renderer.cpp).
     const VkBool32 coverage = vk_.scene_samples() != VK_SAMPLE_COUNT_1_BIT ? VK_TRUE : VK_FALSE;
-    // constant_id 2: the additive pass (actor.frag kAdditive); 4: Character Lamp Light, Fast (kLampSum).
-    constexpr std::uint32_t kSpecCount = 5;
+    // constant_id 2: the additive pass (actor.frag kAdditive); 4: Character Lamp Light, Fast (kLampSum); 6: the pass
+    // (shaders/ao_share.glsl kScenePass), 0 opaque, 1 blended, 2 additive.
+    constexpr std::uint32_t kSpecCount = 6;
     const VkSpecializationMapEntry spec_entries[kSpecCount] = {
         {0, 0, sizeof(VkBool32)}, {2, sizeof(VkBool32), sizeof(VkBool32)},
         {3, 2 * sizeof(VkBool32), sizeof(VkBool32)}, {1, 3 * sizeof(VkBool32), sizeof(VkBool32)},
-        {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}};
+        {4, 4 * sizeof(VkBool32), sizeof(VkBool32)}, {6, 5 * sizeof(VkBool32), sizeof(std::int32_t)}};
     VkBool32 spec_values[kSpecCount] = {VK_FALSE, VK_FALSE, scene_ ? VK_FALSE : VK_TRUE,
-                                        static_cast<VkBool32>(vk_.scene_samples()), VK_FALSE};
+                                        static_cast<VkBool32>(vk_.scene_samples()), VK_FALSE, 0};
     VkSpecializationInfo spec{kSpecCount, spec_entries, sizeof(spec_values), spec_values};
     stages[1].pSpecializationInfo = &spec;
 
@@ -2238,6 +2239,7 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         spec_values[4] = lamp_sum ? VK_TRUE : VK_FALSE;
         spec_values[0] = pass == 0 ? (scene_ ? coverage : VK_TRUE) : VK_FALSE;
         spec_values[1] = pass == 2 ? VK_TRUE : VK_FALSE;
+        spec_values[5] = static_cast<VkBool32>(pass);
         ms.alphaToCoverageEnable = VK_FALSE;
         VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         dss.depthTestEnable = VK_TRUE;
@@ -2245,12 +2247,14 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         dss.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = 0xf;
+        // The scene's alpha holds the AO's share (shaders/ao_share.glsl): a see-through draw takes its cover off it.
+        // A preview's alpha stays coverage.
         if (pass == 1) {
             ba.blendEnable = VK_TRUE;
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         } else if (pass == 2) {
@@ -2258,9 +2262,9 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ZERO : VK_BLEND_FACTOR_ONE;
             // A preview exports straight alpha after resolving its coverage; keep that coverage bounded.
-            ba.dstAlphaBlendFactor = scene_ ? VK_BLEND_FACTOR_ONE : VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         // The opaque pass draws the characters' own motion; the blended one (a see-through shield, hair) its motion
@@ -2314,7 +2318,7 @@ void ActorRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         xba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
         xba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         xba.colorBlendOp = VK_BLEND_OP_ADD;
-        xba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        xba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO; // the AO's share (ao_share.glsl) less the cover
         xba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
         xba.alphaBlendOp = VK_BLEND_OP_ADD;
         const SceneBlends xblends = vk_.scene_blends(xba, SceneOutput::Reactive, scene_);

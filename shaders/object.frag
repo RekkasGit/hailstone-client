@@ -11,6 +11,7 @@
 #include "coverage.glsl"
 #include "weather.glsl"
 #include "zone_surface.glsl"
+#include "ao_share.glsl"
 
 layout(push_constant) uniform Push {
     mat4 view_proj;
@@ -99,6 +100,8 @@ void main() {
     vec4 native_surface = slots.x != 0u && (lighting.params.x > 0.5 || glowing)
         ? texture(OBJECT_NATIVE(slots.x), v_uv) : vec4(0.0);
     vec3 color;
+    float ao_ambient = 0.0, ao_total = 0.0; // the modern light on the surface (ao_share.glsl)
+    vec3 ao_lit = vec3(0.0);
     if ((pc.flags & 1u) != 0u) {
         color = to_linear(tex.rgb);
 #ifdef HAILSTONE_DISPLAY_CLASSIC
@@ -131,8 +134,10 @@ void main() {
         float sky_share;
         vec3 placed = probe_light(local_probe(v_world), lighting.sky.w, sky_share);
         if (lighting.detail.x > 0.5) water_sun *= sky_share;
-        vec3 light = hemisphere(sn, lighting.sky.rgb, lighting.ground.rgb) * (water_sky * sky_share) + placed +
-                     lighting.light.rgb * ndl * water_sun + to_linear(lighting.special_ambient.rgb) + lighting.vision.rgb;
+        // The shared terms, so the ambient sum and the colour's light do not each work them out.
+        vec3 sky_light = hemisphere(sn, lighting.sky.rgb, lighting.ground.rgb) * (water_sky * sky_share);
+        vec3 special_light = to_linear(lighting.special_ambient.rgb);
+        vec3 light = sky_light + placed + lighting.light.rgb * ndl * water_sun + special_light + lighting.vision.rgb;
         bool grid = LAMP_DIMS.x != 0u;
         if (grid) light += local_lamps(v_world, n, sn, 0.0);
         int count = int((grid ? lighting.params.z : lighting.params.y) + 0.5);
@@ -150,9 +155,18 @@ void main() {
                                        lighting.point_shadow_light, lighting.point_shadow_slot,
                                        lighting.point_shadow_params, v_world, n);
         }
-        light += ray_bounce(v_world, sn);
+        vec3 bounce = ray_bounce(v_world, sn);
+        light += bounce;
         light += carried_light_total(carried_sum, carried_top, lighting.carried);
-        vec3 surface = to_linear(tex.rgb) * max(light, vec3(lighting.params.w));
+        vec3 ao_unfloored = light;
+        light = max(light, vec3(lighting.params.w));
+        if (kScenePass == 0) {
+            ao_ambient = ao_luminance(sky_light + placed + special_light + lighting.vision.rgb + bounce +
+                                      (light - ao_unfloored));
+            ao_total = ao_luminance(light);
+        }
+        vec3 surface = to_linear(tex.rgb) * light;
+        if (kScenePass == 0) ao_lit = surface;
         if (pc.maps != 0u && slots.x == 0u && (slots.z & 1u) == 0u)
             surface += pack_specular(sn, normalize(lighting.camera.xyz - v_world), lighting.to_light.xyz,
                                      lighting.light.rgb * (sun * water_sun),
@@ -170,9 +184,12 @@ void main() {
             float open = sky_open(shadow_map, lighting.cover, lighting.cover_params, lighting.shadow_params.y, v_world + n * 0.5);
             if (open > 0.0) {
                 vec3 horizon = lighting.haze.z > 0.5 ? lighting.haze_color.rgb : to_linear(pc.fog_color.rgb);
-                surface = weather_surface(surface, to_linear(vec3(0.88, 0.9, 0.94)) * max(light, vec3(lighting.params.w)),
+                vec3 ao_dry = surface;
+                surface = weather_surface(surface, to_linear(vec3(0.88, 0.9, 0.94)) * light,
                                           v_world, sn, normalize(lighting.camera.xyz - v_world), lighting.weather, open,
                                           horizon, lighting.sky.rgb, 1.0);
+                // Snow and soak change the light: scale the lit part by the luminance's ratio, as the zone does.
+                if (kScenePass == 0) ao_lit *= ao_luminance(surface) / max(ao_luminance(ao_dry), 1e-6);
             }
         }
         if (glowing) surface += zone_surface_glow(to_linear(tex.rgb), native_surface.b, true);
@@ -191,10 +208,26 @@ void main() {
     if (placement != 0u) {
         vec3 marker = placement == 1u ? vec3(0.04, 0.8, 0.16) : vec3(0.85, 0.035, 0.02);
         color = mix(color, marker, 0.6);
+        if (kScenePass == 0) ao_lit *= 0.4; // what the marker leaves of it
     }
     o_color = vec4(color, out_alpha);
 #ifdef HAILSTONE_SCENE_MOTION
     o_motion = motion_uv(v_now, v_then);
     o_reactive = reactive_of(o_color);
 #endif
+    // Last, so o_reactive keeps the cover's alpha.
+    if (kScenePass == 2) {
+        // Additive: what this draw adds over the scene hides that much of the AO behind it.
+        o_color.a = ao_added_cover(color);
+    } else if (kScenePass == 0) {
+#ifdef HAILSTONE_OPENGL
+        // OpenGL's multisampled scene keeps coverage in the colour's alpha (coverage.glsl kAlphaToCoverage): about
+        // 1 inside a surface, so the AO darkens all of its light there as before.
+        if (!kAlphaToCoverage)
+#endif
+            o_color.a = (pc.flags & 1u) != 0u ? 0.0
+                        : lighting.params.x <= 0.5
+                            ? 1.0
+                            : ao_light_share(ao_ambient, ao_total, ao_lit, g_haze_through, color);
+    }
 }

@@ -754,15 +754,18 @@ void ObjectRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     struct Spec {
         VkBool32 coverage = VK_FALSE;
         std::int32_t samples = 1;
+        std::int32_t scene_pass = 0; // shaders/ao_share.glsl kScenePass
     } spec_value;
     spec_value.samples = static_cast<std::int32_t>(vk_.scene_samples());
     const VkSpecializationMapEntry spec_entries[] = {{0, offsetof(Spec, coverage), sizeof(VkBool32)},
-                                                     {1, offsetof(Spec, samples), sizeof(std::int32_t)}};
-    VkSpecializationInfo spec{2, spec_entries, sizeof(Spec), &spec_value};
+                                                     {1, offsetof(Spec, samples), sizeof(std::int32_t)},
+                                                     {6, offsetof(Spec, scene_pass), sizeof(std::int32_t)}};
+    VkSpecializationInfo spec{3, spec_entries, sizeof(Spec), &spec_value};
     stages[1].pSpecializationInfo = &spec;
 
     for (int pass = 0; pass < 3; ++pass) {
         spec_value.coverage = pass == 0 ? coverage : VK_FALSE;
+        spec_value.scene_pass = pass;
         ms.alphaToCoverageEnable = VK_FALSE;
         VkPipelineDepthStencilStateCreateInfo dss{VK_STRUCTURE_TYPE_PIPELINE_DEPTH_STENCIL_STATE_CREATE_INFO};
         dss.depthTestEnable = VK_TRUE;
@@ -770,12 +773,13 @@ void ObjectRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
         dss.depthCompareOp = VK_COMPARE_OP_GREATER_OR_EQUAL;
         VkPipelineColorBlendAttachmentState ba{};
         ba.colorWriteMask = 0xf;
+        // The scene's alpha holds the AO's share (shaders/ao_share.glsl): a see-through draw takes its cover off it.
         if (pass == 1) {
             ba.blendEnable = VK_TRUE;
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
             ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         } else if (pass == 2) {
@@ -783,8 +787,8 @@ void ObjectRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             ba.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
             ba.colorBlendOp = VK_BLEND_OP_ADD;
-            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
-            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+            ba.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+            ba.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE_MINUS_SRC_ALPHA;
             ba.alphaBlendOp = VK_BLEND_OP_ADD;
         }
         // The opaque pass draws the objects' own motion (a door swinging); the blended and additive ones the

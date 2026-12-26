@@ -562,6 +562,9 @@ private:
     // thread, before the slot's sets are bound.
     bool update_light_shade(std::uint32_t slot);
     VkPipeline pipelines_[3]{};
+    // pipelines_[1] and [2] for the overlays of the ground (zone_blended_ground): they leave the AO's share of it
+    // (the alpha) as it is. Null where the zone draws none.
+    VkPipeline ground_blend_pipelines_[2]{};
     // SceneOptions::depth_prepass: the depth-only pipeline, and the opaque colour pipeline that tests equal and writes
     // no depth (the pre-pass wrote it). Built with the zone whether the pre-pass is on or not, so
     // set_depth_prepass switches it from one frame to the next.
