@@ -57,6 +57,9 @@ struct HeadLookTargets {
     std::uint32_t pet = 0;              // the player's pet (PetState::focused), 0 none
     std::uint32_t pet_target = 0;       // its target (OP_PetHoTT), 0 none
     bool npcs = false;                  // display.npc_looks: NPCs look at player characters near them
+    // The zone's living player characters (head_look_players), gathered once a frame so that each NPC searches them
+    // and not every spawn; none: head_near_at searches the whole zone.
+    std::optional<std::vector<std::uint32_t>> players;
     // Whether nothing of the world (the zone, its objects, its doors) is between two points, eye to eye; null:
     // nothing ever is. Nobody looks at someone through a wall.
     std::function<bool(const glm::vec3& from, const glm::vec3& to)> in_sight;
@@ -123,6 +126,9 @@ glm::vec3 head_look_eye(const game::Spawn& s);
 // other, however far apart. The cone, the sight line and invisibility still hold.
 bool head_look_unlimited(std::uint32_t id, std::uint32_t at, const game::WorldState& world,
                          const HeadLookTargets& targets);
+
+// The living player characters of `world`, the player among them (HeadLookTargets::players).
+std::vector<std::uint32_t> head_look_players(const game::WorldState& world);
 
 // Whom NPC `id` looks at when it looks at nobody else, 0 nobody (kept in `state`): a living NPC that is not
 // aggressive looks at the nearest player character within kNearRange and within kMaxYaw of `front` (its body's

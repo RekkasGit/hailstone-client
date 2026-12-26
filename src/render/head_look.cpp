@@ -134,6 +134,13 @@ bool head_look_unlimited(std::uint32_t id, std::uint32_t at, const game::WorldSt
     return foe && (foe->player_state & kAggressive) != 0;
 }
 
+std::vector<std::uint32_t> head_look_players(const game::WorldState& world) {
+    std::vector<std::uint32_t> ids;
+    for (const auto& [id, s] : world.spawns)
+        if (!s.is_npc && alive(s)) ids.push_back(id);
+    return ids;
+}
+
 std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::WorldState& world,
                            const glm::vec3& front, const HeadLookTargets& targets) {
     const game::Spawn* self = find_spawn(world, id);
@@ -157,14 +164,20 @@ std::uint32_t head_near_at(HeadLookState& st, std::uint32_t id, const game::Worl
     }
     // The nearest player character in front, within reach.
     float best = lim::kNearRange;
-    for (const auto& [other_id, other] : world.spawns) {
-        if (other_id == id || other.is_npc || !alive(other)) continue;
+    const auto consider = [&](std::uint32_t other_id, const game::Spawn& other) {
+        if (other_id == id || other.is_npc || !alive(other)) return;
         const glm::vec3 to = head_look_eye(other) - eye;
         const float d = glm::length(to);
-        if (d > best || round_from(front, to) > lim::kMaxYaw) continue;
-        if (targets.invisible && targets.invisible(other_id)) continue;
+        if (d > best || round_from(front, to) > lim::kMaxYaw) return;
+        if (targets.invisible && targets.invisible(other_id)) return;
         best = d;
         st.near_at = other_id;
+    };
+    if (targets.players) {
+        for (const std::uint32_t other_id : *targets.players)
+            if (const game::Spawn* other = find_spawn(world, other_id)) consider(other_id, *other);
+    } else {
+        for (const auto& [other_id, other] : world.spawns) consider(other_id, other);
     }
     return st.near_at;
 }

@@ -898,3 +898,28 @@ TEST_CASE("Head tracking: animate_spawn turns an NPC's head toward a player clos
     frames(state, a);
     CHECK_FALSE(a.look.active());
 }
+
+TEST_CASE("Head tracking: an NPC searches the gathered player characters, and finds whom a search of the zone does") {
+    game::WorldState w;
+    w.player_id = 1;
+    add_spawn(w, 10, {0, 0, 0}).is_npc = true;
+    add_spawn(w, 1, {40, 0, 0});              // the player, far off
+    add_spawn(w, 2, {12, 0, 0});
+    add_spawn(w, 3, {8, 0, 0});
+    add_spawn(w, 4, {5, 0, 0}).is_npc = true; // an NPC
+    add_spawn(w, 5, {6, 0, 0}).is_corpse = true;
+    const glm::vec3 front(1, 0, 0);
+
+    auto ids = head_look_players(w);
+    CHECK(std::set<std::uint32_t>(ids.begin(), ids.end()) == std::set<std::uint32_t>{1, 2, 3});
+
+    HeadLookTargets targets;
+    HeadLookState zone, listed;
+    CHECK(head_near_at(zone, 10, w, front, targets) == 3);
+    targets.players = ids;
+    CHECK(head_near_at(listed, 10, w, front, targets) == 3);
+    // Only those gathered are searched; one gone from the zone since is passed over.
+    targets.players = std::vector<std::uint32_t>{2, 99};
+    HeadLookState only;
+    CHECK(head_near_at(only, 10, w, front, targets) == 2);
+}
