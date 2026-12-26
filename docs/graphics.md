@@ -2670,23 +2670,24 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
   nobody turns for someone further than `head_look_limits::kRange` (150 units, eye to eye), except the player and
   their target while it fights them (aggressive, its own target the player): they look at each other however far
   apart (`render::head_look_unlimited`).
-- **NPCs look at players near them** (`render::head_near_at`; option `npc_looks`, **NPCs Look at Players**,
-  `display.npc_looks`, default on, only with Head Tracking on). An NPC that follows nobody else, is alive and is not
-  aggressive looks at the nearest player character within `kNearRange` (15 units, eye to eye) and within `kMaxYaw`
-  of its front, with the same turn as a target's. It keeps looking at them while they stay within `kNearKeep`
-  (18 units) and `kReleaseYaw`, so a player at the edge, or a second one a little nearer, does not flick it. The
-  player comes first: an NPC looking at another player character turns to the player once they are within reach
-  (15 units and `kMaxYaw`), and once they leave (past 18 units or `kReleaseYaw`) goes back to the nearest one left.
+- **NPCs look at the player near them** (`render::HeadLookNear`, `render::head_near_at`; option `npc_looks`, **NPCs
+  Look at You**, `display.npc_looks`, default on, only with Head Tracking on). An NPC that follows nobody else, is
+  alive and is not aggressive looks at the player within `kNearRange` (15 units, eye to eye) and within the cone, with
+  the same turn as a target's, and keeps looking while they stay within `kNearKeep` (18 units), so a player at the
+  edge does not flick it. It does not look at other player characters: the search runs from the player's side (Cost,
+  below).
 - **In combat an NPC looks only at its target.** The player's target looks at its own target, the one it fights
   (a giant fighting the player looks down at them), else ahead; any other NPC in combat (`Spawn::player_state`
-  0x4 / 0x8) looks ahead, since the server does not say whom it fights. Neither looks at a player near it.
+  0x4 / 0x8) looks ahead, since the server does not say whom it fights. Neither looks at the player near it.
 - **Not at the invisible.** No NPC looks at a spawn the client knows is invisible or hidden, as the name plates mark
   it with "(Name)" (`HeadLookTargets::invisible`, `GameConnection::name_invisibility`: the spawn's HideMode, the
   player's own invisibility or Hide). The player still looks at their target.
 - **Not through walls** (`render::head_look_in_sight`). Nobody looks at someone the world hides: a sight line from
   the looker's head as drawn to the other's (as the aim, above) against the zone, its placed objects
   and its doors (`ClientApp::world_line_of_sight`, as the name plates use). It is cast again every 0.1 s
-  (`kSightEvery`), and at once for someone new; between casts the last answer holds. Hidden, the head eases back
+  (`kSightEvery`), and at once for someone new; between casts the last answer holds. The second cast for someone
+  new comes sooner by an amount that differs from spawn to spawn (`head_look_first_wait`), so a crowd that took up the
+  player in one frame does not cast in step, and none is cast for someone outside the cone. Hidden, the head eases back
   ahead.
 
 The turn:
@@ -2737,6 +2738,22 @@ The turn:
   at exactly zero, so the pose is the clip's own again.
 - **Not turned:** in first person (the camera is the eyes) and over `/debug_anipack_play`'s clip. Actions (attacks,
   casting, socials) keep the turn: it adds to them, and a repeated attack would otherwise flick it in and out.
+
+Cost:
+
+- **The distance first, from the player's side** (`render::HeadLookNear`, `ClientApp::update_head_look`). Every 0.1 s
+  (`kNearEvery`) one walk of the spawns compares their squared distance to the player and keeps the NPCs near them; the
+  player's own invisibility, which reads their buffs, is asked once, and only when an NPC is near. Between walks the
+  list holds, so an NPC may take up the player, or let go of them, up to 0.1 s late; one that turns aggressive or dies
+  lets go at once. The time is the frame section "head look near NPCs", the sight lines' "head look line of sight".
+- **Everybody else does nothing.** The player, their target and their pet are found by their ids. A spawn with nobody to
+  look at and its head at rest (`head_look_idle`) is not stepped, nor its model looked into; one let go in mid-turn is
+  stepped until its head is back ahead.
+- **Per model, once** (`render::HeadLookRig`, `head_look_rig`): the neck and head bones, the bones that turn with the
+  head and the head joint as the model stands, shared by the spawns that use it and freed with the last of them. It is
+  kept by the model's serial, and made again when a pack reload changes the model's clips
+  (`CharacterModel::clip_revision`) or `/debug_anipack` switches the packs, either of which can change the clip it stands
+  in. The turned pose is not kept: the clip under it moves every frame.
 
 The model viewer shows it with `--look-at-camera`: each model turns its head toward the camera within the cone.
 The log gives each model's neck and head bones, and on its first and last frames how far round and up the camera is
