@@ -15,6 +15,8 @@
 #include "core/byte_io.h"
 #include "core/worker_pool.h"
 #include "game_files.h"
+#include "render/cloth_room.h"
+#include "render/zone_geometry.h"
 #include "scratch_dir.h"
 #include "wld_fixtures.h"
 
@@ -190,7 +192,7 @@ TEST_CASE("WldFile reads which vertices a mesh's own animation moves") {
     CHECK(w.unknown_types().empty());
 }
 
-TEST_CASE("load_classic_zone marks the cloth of the Plane of Knowledge's flags, not its banners" *
+TEST_CASE("load_classic_zone marks the cloth of the Plane of Knowledge's flags and banners" *
           doctest::skip(!hailstone::test::game_dir())) {
     const auto zone = load_classic_zone(*hailstone::test::game_dir(), "poknowledge");
     for (const char* actor : {"POKFLAG500_ACTORDEF", "POKFLAG501_ACTORDEF", "POKFLAG502_ACTORDEF"}) {
@@ -200,9 +202,40 @@ TEST_CASE("load_classic_zone marks the cloth of the Plane of Knowledge's flags, 
         const auto& cloth = it->second.cloth;
         REQUIRE(cloth.size() == it->second.vertices.size());
         CHECK(std::count(cloth.begin(), cloth.end(), std::uint8_t{1}) == 49);
+        const auto flag = render::flag_cloth(it->second);
+        REQUIRE(flag);
+        CHECK_FALSE(flag->hangs);
     }
-    REQUIRE(zone.objects.contains("POKBANNER500_ACTORDEF"));
-    CHECK(zone.objects.at("POKBANNER500_ACTORDEF").cloth.empty());
+    // The banners hang, each a little before a wall; about half are indoors.
+    const render::ClothSurroundings surroundings(zone);
+    std::size_t banners = 0, free = 0, indoors = 0, outdoors = 0;
+    for (const char* actor : {"POKBANNER500_ACTORDEF", "POKBANNER501_ACTORDEF", "POKBANNER502_ACTORDEF"}) {
+        CAPTURE(actor);
+        const auto it = zone.objects.find(actor);
+        REQUIRE(it != zone.objects.end());
+        CHECK(std::count(it->second.cloth.begin(), it->second.cloth.end(), std::uint8_t{1}) == 60);
+        const auto banner = render::flag_cloth(it->second);
+        REQUIRE(banner);
+        CHECK(banner->hangs);
+        CHECK(banner->length == doctest::Approx(27.2f).epsilon(0.01));
+        for (const auto& p : zone.placements) {
+            if (p.actor != actor) continue;
+            const auto room = surroundings.room(*banner, p.transform);
+            CAPTURE(p.transform[3].x);
+            CAPTURE(p.transform[3].y);
+            CAPTURE(p.transform[3].z);
+            CHECK(std::max(room.front, room.back) > 0.05f);
+            free += std::max(room.front, room.back) > render::kClothSwing - 0.001f;
+            CHECK(std::min(room.front, room.back) > 0.0f);
+            ++banners;
+            indoors += room.open < 0.3f;
+            outdoors += room.open > 0.9f;
+        }
+    }
+    CHECK(banners == 128);
+    CHECK(free >= 120); // all but those by a lamp post
+    CHECK(indoors > 40);
+    CHECK(outdoors > 20);
 }
 
 TEST_CASE("build_mesh resolves runs positionally across empty slots and groups them per material") {

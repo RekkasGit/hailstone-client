@@ -162,13 +162,14 @@ struct SceneLighting {
     glm::vec4 camera{0.0f};
     glm::vec4 screen{0.0f}; // set_screen: the depth terms and the target's texel size, for the modern water
     glm::vec4 time{0.0f};   // x: seconds, wrapped every 1024 (the water's waves), y: the last frame's (the zone renderer
-                            // sets it, for zone.vert's motion), z: the lightning's flash, w: WeatherLook::storm_run. In
-                            // the zone's own block z is the last frame's w (set_clock_before); in the actors' w is
-                            // their material seconds mod 100
+                            // sets it, for zone.vert's motion), z: the lightning's flash; w: actor material seconds mod 100
     glm::vec4 wind{0.0f};   // xy: the way the wind blows (unit), z: its strength (0..1), w: the gusts' (render::wind_at)
     glm::vec4 cover{0.0f};  // the cover map (render/cover_map.h): its corner, 1 / its size, its top
     glm::vec4 cover_params{0.0f}; // x: 1 / its depth range, y: 1 the cover map drawn, z: 1 the water map drawn
     glm::vec4 weather{0.0f}; // render/weather_renderer.h set_weather: x wet, y snow, z rain falling, w puddles (0..1)
+    glm::vec4 cloth{1.0f};        // render/weather_look.h ClothSway: x, y the flags' strength and speed, z, w the banners'
+    glm::vec4 cloth_run{0.0f};    // xyz WeatherLook::cloth_run
+    glm::vec4 cloth_before{0.0f}; // the same a frame ago, in the zone's own block (set_clock_before)
     // The modern mode's infravision / ultravision (game::SceneLight::vision_lift): what the original's vision floor adds
     // to the ambient, which the modern lighting replaces with its sky. Added as linear light (x the vertex alpha on the
     // zone), so it shows against the modern night as the raise shows against the classic one. w: the zone lamps' pools

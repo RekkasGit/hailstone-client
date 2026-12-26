@@ -114,7 +114,7 @@ position in each frame:
 
 - 117 zones have some: flags, banners, tents, plants, fountains. In the Plane of Knowledge's six (three flags, three
   banners) the first frame is the still mesh and the last is the first again.
-- The client does not play them. It keeps which vertices move (`wld::MeshAnimation::moves`), to find a flag's cloth
+- The client does not play them. It keeps which vertices move (`wld::MeshAnimation::moves`), to find a flag's or banner's cloth
   (docs/graphics.md "Wind").
 
 ### 0x36 mesh

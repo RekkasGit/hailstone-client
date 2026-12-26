@@ -27,7 +27,8 @@ struct ClassicCanopy {
 };
 ClassicCanopy classic_canopy(const assets::Mesh& mesh);
 
-// A flag flying from a pole (assets::Mesh::cloth), its cloth cut finely enough to ripple (lighting.glsl flag_wave).
+// A flag flying from a pole, or a banner hanging from a bar (assets::Mesh::cloth), its cloth cut finely enough to ripple
+// (lighting.glsl flag_wave, banner_wave).
 struct FlagCloth {
     // The mesh with its cloth's triangles replaced by smaller ones, on vertices of their own behind the mesh's. Each
     // side of the cloth has its own, their normals the resting sheet's on that side.
@@ -38,12 +39,15 @@ struct FlagCloth {
     };
     std::vector<Corner> added;          // each new vertex's
     std::vector<std::uint32_t> sources; // and the nearest of those three
-    glm::vec3 fly{1.0f, 0.0f, 0.0f}; // from the pole along the cloth: level, unit length, model space
-    float hoist = 0.0f;              // where along it the cloth starts
-    float length = 0.0f;             // and how long it is
+    bool hangs = false;              // by its top edge
+    glm::vec3 fly{1.0f, 0.0f, 0.0f}; // along the cloth, from the pole when it has one: level, unit length, model space
+    float hoist = 0.0f;              // where along it the cloth starts; a hanging one's top
+    float length = 0.0f;             // and how long it is; a hanging one's height
+    // How far from the edge that holds it a point of the model lies, as a share of `length`.
+    float share(const glm::vec3& p) const { return (hangs ? hoist - p.z : glm::dot(p, fly) - hoist) / length; }
 };
-// None for a mesh without cloth, or whose cloth does not stand out sideways from an upright pole at one end of it: a
-// banner hanging from a crossbar would ripple from the wrong edge.
+// None for a mesh without cloth, or whose cloth neither stands out sideways from an upright pole at one end of it nor
+// hangs from a bar along its top.
 std::optional<FlagCloth> flag_cloth(const assets::Mesh& mesh);
 
 struct ZoneGpuVertex {
@@ -62,11 +66,22 @@ struct ZoneGpuVertex {
 };
 static_assert(sizeof(ZoneGpuVertex) == 60);
 
+// What a hanging cloth has about it (render/cloth_room.h): how far it may swing to each side, as a share of its height
+// (front: towards (-fly.y, fly.x)), at most kClothSwing; and how open to the wind it is, from about 0 (indoors) to 1.
+inline constexpr float kClothSwing = 0.18f;
+struct ClothRoom {
+    float front = kClothSwing, back = kClothSwing;
+    float open = 1.0f;
+};
+
 // The wind's data on a placed flag's new vertices, the last of `vertices` (the whole of flag.mesh as placed by
 // `transform`), and their baked colours blended between the corners'. In light_or_sway (lighting.glsl flag_wave):
 // xy the level direction across the cloth, 1 + the flag's own phase (0..1) long; z how far along the cloth, as a share
 // of its length, negated (always below 0, which no plant's is); w the cloth's length in world units.
-void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<ZoneGpuVertex> vertices);
+// A hanging one's (banner_wave): xy is longer by 0..7, the eighths of `room.open` less one; z is -2 - the share down the
+// cloth - 2 x (front + 16 x back), the room on each side in fifteenths of kClothSwing; w the cloth's height.
+void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<ZoneGpuVertex> vertices,
+               const ClothRoom& room = {});
 
 // WLD terrain only. Keep the authored UVs for classic lighting.
 bool repair_timber_uvs(std::vector<ZoneGpuVertex>& vertices, std::span<std::uint32_t> indices);

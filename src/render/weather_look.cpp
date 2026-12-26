@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 
+#include <glm/common.hpp>
+
 #include "render/scene_lighting.h"
 
 namespace hailstone::render {
@@ -23,10 +25,15 @@ glm::vec4 wind_at(double seconds, float storm) {
     return glm::vec4(std::cos(a), std::sin(a), kFairWind + (1.0f - kFairWind) * s, 0.6f + 0.8f * s);
 }
 
+// How fast WeatherLook::cloth_run runs, `storm` the storm's share.
+static glm::vec3 cloth_rate(float flag, float banner, float storm) {
+    return {flag * (1.0f + storm), banner, banner * storm};
+}
+
 void set_clock_before(SceneLighting& lighting, float seconds) {
     lighting.time.y = seconds;
-    lighting.time.z =
-        lighting.time.w - kStormPace * std::max(lighting.wind.z - kFairWind, 0.0f) * (lighting.time.x - seconds);
+    const float storm = kStormPace * std::max(lighting.wind.z - kFairWind, 0.0f), dt = lighting.time.x - seconds;
+    lighting.cloth_before = lighting.cloth_run - glm::vec4(cloth_rate(lighting.cloth.y, lighting.cloth.w, storm) * dt, 0.0f);
 }
 
 float lightning_flash(float age) {
@@ -38,9 +45,16 @@ float lightning_flash(float age) {
     return std::min(1.0f, pulse(0.0f, 1.0f) + pulse(0.07f, 0.55f) + pulse(0.19f, 0.8f) + 0.12f * std::exp(-age * 5.0f));
 }
 
+void WeatherLook::run_cloth(float dt) {
+    const glm::vec3 rate = cloth_rate(cloth.flag_speed, cloth.banner_speed, kStormPace * (1.0f - kFairWind) * storm);
+    cloth_run = glm::mod(cloth_run + std::max(dt, 0.0f) * rate, 1024.0f);
+}
+
 void WeatherLook::update(const game::Weather& weather, float dt, std::uint32_t zone) {
     if (zone != 0 && zone != zone_) {
+        const ClothSway kept = cloth;
         *this = WeatherLook{};
+        cloth = kept;
         zone_ = zone;
     }
     // Towards a target, about 95 % of the way in `seconds`.
@@ -53,7 +67,7 @@ void WeatherLook::update(const game::Weather& weather, float dt, std::uint32_t z
     const float target = std::clamp(falling * 10.0f, 0.0f, 1.0f);
     storm = ease(storm, target, target > storm ? kOvercastIn : kOvercastOut);
     if (target <= 0.0f && storm < 0.01f) storm = 0.0f;
-    storm_run = std::fmod(storm_run + std::max(dt, 0.0f) * kStormPace * (1.0f - kFairWind) * storm, 1024.0f);
+    run_cloth(dt);
     const bool is_snow = weather.kind() == game::WeatherKind::Snow;
     snowing = ease(snowing, is_snow ? 1.0f : 0.0f, 4.0f);
     const float drawn = std::clamp(precipitation * 10.0f, 0.0f, 1.0f);
@@ -70,7 +84,8 @@ void WeatherLook::update(const game::Weather& weather, float dt, std::uint32_t z
 void set_weather(SceneLighting& lighting, const WeatherLook& look) {
     lighting.weather = glm::vec4(look.wet, look.snow, look.rain, look.puddles);
     lighting.time.z = look.flash;
-    lighting.time.w = look.storm_run;
+    lighting.cloth = {look.cloth.flag, look.cloth.flag_speed, look.cloth.banner, look.cloth.banner_speed};
+    lighting.cloth_run = glm::vec4(look.cloth_run, 0.0f);
 }
 
 void apply_storm(Daylight& d, float storm) {

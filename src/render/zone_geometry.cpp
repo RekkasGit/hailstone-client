@@ -272,17 +272,29 @@ std::optional<FlagCloth> flag_cloth(const assets::Mesh& mesh) {
             pole.add(glm::dot(p, fly));
         }
     }
-    // A thin sheet with a thin pole at one end. The game's poles take up to 0.17 of the cloth's length and stand within
-    // 0.04 of its end; the crossbars its banners hang from are longer than the cloth is wide.
-    const float length = along.span(), stand = 0.5f * (pole.low + pole.high);
-    if (!(length > 0.5f) || !std::isfinite(length) || !(across.span() < 0.35f * length) ||
-        !(pole.span() < 0.35f * length) ||
-        !(std::min(std::abs(stand - along.low), std::abs(stand - along.high)) < 0.2f * length))
-        return std::nullopt;
     FlagCloth flag;
-    flag.length = length;
-    flag.hoist = along.low;
-    if (std::abs(stand - along.high) < std::abs(stand - along.low)) {
+    // Hanging: a thin sheet, and along its top edge something still over most of its width, the bar. The game's bars are
+    // longer than the cloth is wide; a pole beside or behind the cloth takes a small part of it.
+    Range height, bar;
+    for (std::size_t i = 0; i < count; ++i)
+        if (mesh.cloth[i]) height.add(mesh.vertices[i].position.z);
+    for (std::size_t i = 0; i < count; ++i) {
+        const glm::vec3& p = mesh.vertices[i].position;
+        if (!mesh.cloth[i] && std::abs(p.z - height.high) < 0.15f * height.span()) bar.add(glm::dot(glm::vec2(p), fly));
+    }
+    flag.hangs = height.span() > 0.5f && std::isfinite(height.span()) && across.span() < 0.35f * along.span() &&
+                 std::min(bar.high, along.high) - std::max(bar.low, along.low) >= 0.6f * along.span();
+    // Or flying: a thin sheet with a thin pole at one end. The game's poles take up to 0.17 of the cloth's length and
+    // stand within 0.04 of its end.
+    const float length = along.span(), stand = 0.5f * (pole.low + pole.high);
+    if (!flag.hangs &&
+        (!(length > 0.5f) || !std::isfinite(length) || !(across.span() < 0.35f * length) ||
+         !(pole.span() < 0.35f * length) ||
+         !(std::min(std::abs(stand - along.low), std::abs(stand - along.high)) < 0.2f * length)))
+        return std::nullopt;
+    flag.length = flag.hangs ? height.span() : length;
+    flag.hoist = flag.hangs ? height.high : along.low;
+    if (!flag.hangs && std::abs(stand - along.high) < std::abs(stand - along.low)) {
         fly = -fly;
         flag.hoist = -along.high;
     }
@@ -338,8 +350,8 @@ std::optional<FlagCloth> flag_cloth(const assets::Mesh& mesh) {
                 continue;
             }
             // The same number of cuts for every triangle, so edges meet: the game's cloths are regular grids, 6 to 8
-            // cells long, and need about 24 for the ripple's shorter wave.
-            constexpr std::uint32_t kCuts = 4;
+            // cells long, and need about 24 for the ripple's shorter wave. A hanging one's are longer: 10 do.
+            const std::uint32_t kCuts = flag.hangs ? 2 : 4;
             const auto position = [&](std::size_t k) { return mesh.vertices[v[k]].position; };
             const glm::vec3 turned = glm::cross(position(1) - position(0), position(2) - position(0));
             const bool front = (glm::dot(turned, face) >= 0.0f) == mesh.front_ccw; // WLD: clockwise from the front
@@ -362,7 +374,8 @@ std::optional<FlagCloth> flag_cloth(const assets::Mesh& mesh) {
     return flag;
 }
 
-void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<ZoneGpuVertex> vertices) {
+void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<ZoneGpuVertex> vertices,
+               const ClothRoom& room) {
     if (vertices.size() != flag.mesh.vertices.size() || flag.added.size() > vertices.size()) return;
     const std::size_t original = vertices.size() - flag.added.size();
     for (std::size_t i = 0; i < flag.added.size(); ++i) {
@@ -379,13 +392,28 @@ void wave_flag(const FlagCloth& flag, const glm::mat4& transform, std::span<Zone
     }
     const glm::vec3 fly = glm::mat3(transform) * flag.fly;
     const float scale = glm::length(fly), level = glm::length(glm::vec2(fly));
+    const glm::vec3 up = glm::mat3(transform) * glm::vec3(0.0f, 0.0f, 1.0f);
+    if (flag.hangs && !(up.z >= 0.9f * glm::length(up))) return;
     // The ripple goes across the cloth and level: one placed on its side stands still.
     if (!(scale > 0.0f) || !std::isfinite(scale) || level < 0.9f * scale) return;
     const float phase = glm::fract(glm::dot(glm::vec2(transform[3]), glm::vec2(0.0131f, 0.0173f)));
-    const glm::vec2 across = glm::vec2(-fly.y, fly.x) / level * (1.0f + phase);
+    glm::vec2 across = glm::vec2(-fly.y, fly.x) / level;
+    if (flag.hangs) {
+        // The phase keeps clear of the whole numbers `open` is in.
+        const float open = std::clamp(std::round(room.open * 8.0f) - 1.0f, 0.0f, 7.0f);
+        const auto side = [](float r) { return std::floor(std::clamp(r / kClothSwing, 0.0f, 1.0f) * 15.0f + 1e-3f); };
+        const float sides = side(room.front) + 16.0f * side(room.back);
+        across *= 1.05f + 0.9f * phase + open;
+        for (std::size_t i = original; i < vertices.size(); ++i)
+            vertices[i].light_or_sway =
+                glm::vec4(across, -2.0f - std::clamp(flag.share(flag.mesh.vertices[i].position), 0.0f, 1.0f) - 2.0f * sides,
+                          flag.length * glm::length(up));
+        return;
+    }
+    across *= 1.0f + phase;
     for (std::size_t i = original; i < vertices.size(); ++i) {
-        const float along = (glm::dot(flag.mesh.vertices[i].position, flag.fly) - flag.hoist) / flag.length;
-        vertices[i].light_or_sway = glm::vec4(across, -std::clamp(along, 1e-4f, 1.0f), flag.length * scale);
+        const float along = std::clamp(flag.share(flag.mesh.vertices[i].position), 1e-4f, 1.0f);
+        vertices[i].light_or_sway = glm::vec4(across, -along, flag.length * scale);
     }
 }
 

@@ -526,7 +526,6 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
                 render::set_screen(lighting, camera.near_plane, far_plane,
                                    effects.scene_pixels(static_cast<std::uint32_t>(w)),
                                    effects.scene_pixels(static_cast<std::uint32_t>(h)), seconds);
-                lighting.time.w = look.storm_run; // set_screen started the clocks over
                 effects.atlas_shadows(lighting);
                 finish_zone(lighting);
                 if (foliage) {

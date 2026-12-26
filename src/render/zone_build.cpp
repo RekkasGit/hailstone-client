@@ -43,6 +43,7 @@
 #include "core/worker_pool.h"
 #include "game/scene_light.h"
 #include "platform/process.h"
+#include "render/cloth_room.h"
 #include "render/cover_map.h"
 #include "render/culling.h"
 #include "render/horizon_scenery.h"
@@ -285,9 +286,12 @@ void sway_plant(const assets::Mesh& mesh, const glm::mat4& transform, std::span<
 // How far a vertex's sway (sway_plant) can move it, at most, for the culling boxes: lighting.glsl wind_offset leans it
 // by wind.xy x wind.z x (0.35 + wind.w x gust + rock) x sway.z, and wind_at keeps wind.z <= 1 and wind.w <= 1.4, gust
 // <= 1 and the rocking <= 0.35, so <= 2.1 x sway.z; its leaves flutter by <= 0.8 x 1.5 x sway.w. Rounded up.
-// A flag's cloth (wave_flag; sway.z below 0) goes by lighting.glsl flag_wave: at most 0.12 of its length across it and
-// 0.11 back towards the pole.
-float sway_reach(const glm::vec4& sway) { return sway.z < 0.0f ? 0.17f * sway.w : 2.5f * sway.z + 1.5f * sway.w; }
+// A flag's cloth (wave_flag; sway.z below 0) goes by lighting.glsl flag_wave: at most 0.36 of its length away, at
+// kMaxClothSway times the normal strength (0.15 at the normal one). A hanging one's (sway.z from -2 down) by
+// banner_wave: at most kClothSwing of its height across it, and 0.04 up.
+float sway_reach(const glm::vec4& sway) {
+    return sway.z < 0.0f ? (sway.z <= -2.0f ? 0.2f : 0.4f) * sway.w : 2.5f * sway.z + 1.5f * sway.w;
+}
 
 
 Mode mode_of(assets::EqgShader s) {
@@ -965,7 +969,8 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         }
     }
     std::unordered_map<const assets::Mesh*, std::optional<FlagCloth>> flags;
-    std::size_t waving_flags = 0;
+    std::size_t waving_flags = 0, hanging_cloths = 0;
+    std::optional<ClothSurroundings> surroundings; // for the hanging ones, made for the first
     std::size_t missing_objects = 0, replaced_objects = 0;
     std::uint32_t willow_model = 0; // the three extended trunks share a separate instance batch
     for (std::size_t pi = 0; pi < zone.placements.size(); ++pi) {
@@ -1126,8 +1131,13 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
             if (fresh) entry->second = flag_cloth(it->second);
             if (const auto& flag = entry->second) {
                 append(flag->mesh, p.transform, p.vertex_colors, false, false, nullptr, 0, nullptr, flag->sources);
-                wave_flag(*flag, p.transform, std::span(vertices).subspan(base));
-                ++waving_flags;
+                ClothRoom room;
+                if (flag->hangs) {
+                    if (!surroundings) surroundings.emplace(zone);
+                    room = surroundings->room(*flag, p.transform);
+                }
+                wave_flag(*flag, p.transform, std::span(vertices).subspan(base), room);
+                ++(flag->hangs ? hanging_cloths : waving_flags);
                 continue;
             }
         }
@@ -1146,6 +1156,7 @@ bool build_zone(ZoneBuild& prep, const assets::Zone& zone, const ZoneRenderOptio
         if (willow) extend_willow_base(std::span(vertices).subspan(base), p.transform[3].z);
     }
     if (waving_flags) log::info("zone renderer: {} flags ripple in the wind", waving_flags);
+    if (hanging_cloths) log::info("zone renderer: {} banners sway in the wind", hanging_cloths);
     if (layered_crowns) log::info("zone renderer: {} layered tree crowns", layered_crowns);
     if (plants) log::info("zone renderer: {} plants sway in the wind", plants);
     if (missing_objects) log::warn("{} placements name objects the zone does not define", missing_objects);

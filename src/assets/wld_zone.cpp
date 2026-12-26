@@ -499,10 +499,12 @@ void make_jungle_leaves_passable(std::string_view actor, Mesh& mesh) {
     }
 }
 
-// Mesh::cloth of an actor's mesh: the vertices a flag's own animation moves, empty for what is no animated flag. By
-// the name, as tents, plants and fountains have such animations too.
+// Mesh::cloth of an actor's mesh: the vertices a flag's or banner's own animation moves, empty for any other. By the
+// name (BAN, BNR and PENN: BANNER, BANR, PENNANT and the like), as tents, plants and fountains have such animations too.
 std::vector<std::uint8_t> flag_vertices(std::string_view actor, const wld::WldFile& w, const wld::MeshDef& def) {
-    if (actor.find("FLAG") == std::string_view::npos) return {};
+    static constexpr std::string_view kWords[] = {"FLAG", "BAN", "BNR", "PENN", "TAPEST"};
+    if (std::ranges::none_of(kWords, [&](std::string_view word) { return actor.find(word) != std::string_view::npos; }))
+        return {};
     const auto* ref = w.get<wld::MeshAnimationRef>(def.animation);
     const auto* animation = ref ? w.get<wld::MeshAnimation>(ref->animation) : nullptr;
     if (!animation || animation->moves.size() != def.positions.size()) return {};
