@@ -99,49 +99,54 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
     options.light_shadows = 0;
     vk.set_scene_options(options, shaders);
     SUBCASE("Target rings stay on the ground under a level character surface") {
-        render::TargetRingRenderer renderer(vk, shaders);
         render::TargetRingView view;
         view.camera = {0, 0, 10};
         view.forward = {0, 0, -1};
         view.view_proj = glm::perspectiveRH_ZO(glm::radians(60.0f), 4.0f / 3.0f, view.far_plane, view.near_plane)
                          * glm::lookAtRH(view.camera, glm::vec3(0), glm::vec3(0, 1, 0));
-        const auto capture = [&](bool character, float xray) {
-            REQUIRE(window.poll_events());
-            auto frame = vk.begin_frame_commands();
-            REQUIRE(frame);
-            vk.begin_scene(*frame, glm::vec4(0, 0, 0, 1));
-            // Directly overhead, both flat surfaces would pass the decal's slope and height checks.
-            const auto surface = [&](float z) {
-                const auto clip = view.view_proj * glm::vec4(0, 0, z, 1);
-                VkClearAttachment depth{};
-                depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
-                depth.clearValue.depthStencil.depth = clip.z / clip.w;
-                const VkClearRect rect{{{0, 0}, frame->extent}, 0, 1};
-                vkCmdClearAttachments(frame->cmd, 1, &depth, 1, &rect);
+        for (const std::uint32_t msaa : {1u, 4u}) {
+            options.msaa = msaa;
+            vk.set_scene_options(options, shaders);
+            if (msaa > 1 && vk.scene_samples() == 1) continue;
+            render::TargetRingRenderer renderer(vk, shaders);
+            const auto capture = [&](bool character, float xray) {
+                REQUIRE(window.poll_events());
+                auto frame = vk.begin_frame_commands();
+                REQUIRE(frame);
+                vk.begin_scene(*frame, glm::vec4(0, 0, 0, 1));
+                // Directly overhead, both flat surfaces would pass the decal's slope and height checks.
+                const auto surface = [&](float z) {
+                    const auto clip = view.view_proj * glm::vec4(0, 0, z, 1);
+                    VkClearAttachment depth{};
+                    depth.aspectMask = VK_IMAGE_ASPECT_DEPTH_BIT;
+                    depth.clearValue.depthStencil.depth = clip.z / clip.w;
+                    const VkClearRect rect{{{0, 0}, frame->extent}, 0, 1};
+                    vkCmdClearAttachments(frame->cmd, 1, &depth, 1, &rect);
+                };
+                surface(0.0f);
+                REQUIRE(vk.begin_depth_projectors(*frame));
+                if (character) surface(1.0f);
+                render::TargetRing ring;
+                ring.feet.x = -ring.radius; // the band crosses the centre pixel
+                ring.xray = xray;
+                render::TargetRingBatch batch;
+                batch.add(ring);
+                renderer.draw(*frame, view, batch);
+                vk.begin_translucent(*frame, false);
+                unsigned red = 0;
+                REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                    red = std::to_integer<unsigned>(pixels.at((std::size_t{h / 2} * w + w / 2) * 4));
+                }));
+                REQUIRE(vk.end_frame(*frame).submitted);
+                return red;
             };
-            surface(0.0f);
-            REQUIRE(vk.begin_depth_projectors(*frame));
-            if (character) surface(1.0f);
-            render::TargetRing ring;
-            ring.feet.x = -ring.radius; // the band crosses the centre pixel
-            ring.xray = xray;
-            render::TargetRingBatch batch;
-            batch.add(ring);
-            renderer.draw(*frame, view, batch);
-            vk.begin_translucent(*frame, false);
-            unsigned red = 0;
-            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
-                red = std::to_integer<unsigned>(pixels.at((std::size_t{h / 2} * w + w / 2) * 4));
-            }));
-            REQUIRE(vk.end_frame(*frame).submitted);
-            return red;
-        };
-        const auto ground = capture(false, 0.0f);
-        const auto hidden = capture(true, 0.0f);
-        const auto faint = capture(true, 0.2f);
-        CHECK(hidden < 5);
-        CHECK(faint > hidden);
-        CHECK(faint < ground);
+            const auto ground = capture(false, 0.0f);
+            const auto hidden = capture(true, 0.0f);
+            const auto faint = capture(true, 0.2f);
+            CHECK(hidden < 5);
+            CHECK(faint > hidden);
+            CHECK(faint < ground);
+        }
     }
     SUBCASE("Scene colour resolved at a split matches resolving it at the scene's end") {
         options.msaa = 4;

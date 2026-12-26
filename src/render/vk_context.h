@@ -169,8 +169,9 @@ struct FrameInfo {
 // image and leaves rendering open there (color_format(), one sample, no depth)
 // for the UI; end_frame presents. begin_frame is begin_frame_commands and
 // begin_scene together; end_frame calls begin_overlay itself when nothing did. Between begin_scene and
-// begin_overlay, begin_translucent may split the scene: what is drawn so far is copied for the modern water to
-// read (shadow_set() bindings 1 and 2) and drawing goes on into the same target.
+// begin_overlay, begin_translucent may split the scene: the colour and depth drawn so far are copied, or multisampled
+// resolved in place, for the modern water to read (shadow_set() bindings 1 and 2) and drawing goes on into the same
+// target.
 class VkContext {
 public:
     static constexpr std::uint32_t kFramesInFlight = 2;
@@ -216,8 +217,9 @@ public:
     virtual bool begin_hud_cache(const FrameInfo& frame);
     virtual void end_hud_cache(const FrameInfo& frame);
     virtual void composite_hud_cache(const FrameInfo& frame);
-    // Copies opaque depth for translucent effects, plus colour when visible water needs it, then resumes rendering.
-    // At most once per frame, inside the scene.
+    // Snapshots opaque depth for translucent effects (resolving it in place when multisampled, copied at one
+    // sample), plus colour when visible water needs it, then resumes rendering. At most once per frame, inside the
+    // scene.
     virtual void begin_translucent(const FrameInfo& frame, bool copy_color = true);
     // Read single-sample scene depth in a compute pass between dynamic renderings.
     using DepthPass = std::function<void(VkDescriptorImageInfo)>;
@@ -669,18 +671,21 @@ private:
     void create_point_shadow_map(std::uint32_t size, std::uint32_t slots);
     void destroy_point_shadow_map();
     void write_water_descriptors();
-    // `last`: the scene's last rendering (begin_translucent's): its multisampled colour and depth are resolved and not
-    // stored, nothing reading them after it. A rendering a split may follow resolves its multisampled colour only in
-    // the classic lighting; in the modern lighting resolve_scene_color does it when the colour is read.
+    // `last`: the scene's last rendering (begin_translucent's). Its multisampled colour and depth are resolved inside
+    // the rendering or stored as frame_sync.h's scene_rendering_ends says; multisampled depth is never resolved by a
+    // rendering, resolve_scene does it when it is read. A rendering a split may follow resolves its multisampled
+    // colour only in the classic lighting; otherwise resolve_scene does it when the colour is read.
     void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last = false);
-    // Resolves scene_msaa_ into scene_resolved_ with a fixed-function average resolve when the scene's colour is not
-    // resolved yet (multisampled, modern lighting); at once otherwise. Outside any rendering.
-    void resolve_scene_color(VkCommandBuffer cmd);
+    // Outside any rendering: resolves the multisampled colour into scene_resolved_ and/or depth_ into depth_resolved_
+    // with fixed-function resolves, skipping what is already resolved. depth_resolved_ rests in
+    // SHADER_READ_ONLY_OPTIMAL between resolves.
+    void resolve_scene(VkCommandBuffer cmd, bool color, bool depth);
     bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
                            const DepthPass& pass = {});
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
     bool scene_color_resolved_ = false; // the open or just ended scene rendering's colour is in scene_resolved_
+    bool scene_depth_resolved_ = false; // and its depth in depth_resolved_
 
     platform::VulkanWindowView window_;
     VkContextIO io_;
@@ -783,7 +788,7 @@ private:
     Image scene_msaa_;     // the multisampled colour target (msaa > 1 only)
     Image scene_resolved_; // the single-sampled scene the post pass reads
     Image depth_;          // scene_samples_ samples
-    Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
+    Image depth_resolved_; // its sample 0, the resolved snapshot for water, projectors, AO and post (msaa > 1 only)
     Image ao_;             // the ambient occlusion and its depth, packed (kAoFormat)
     // ao_'s size: the scene's, half its width (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO
     // is off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
@@ -913,7 +918,7 @@ private:
     glm::vec2 jitter_px_{0.0f};  // this frame's jitter, scene pixels
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
     Image water_color_; // begin_translucent's copies: the scene's colour,
-    Image water_depth_; // and its depth (sample 0)
+    Image water_depth_; // and its depth (sample 0; one sample only: multisampled resolves into depth_resolved_)
     bool water_copy_full_ = false; // water_color_ has the scene's size, not one texel
     bool water_copy_wanted_ = true; // set_water_copy's, taken up by the next begin_frame_commands
     Image zone_light_;  // zone_light_pass's target, where it can run (zone_light_image)

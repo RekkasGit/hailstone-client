@@ -1332,7 +1332,7 @@ VkContext::Image VkContext::create_target(VkFormat format, VkImageUsageFlags usa
 }
 
 void VkContext::name_target(const Image& image, const char* name) const {
-    name_image(device_, image.image, image.view, name);
+    if (image.image) name_image(device_, image.image, image.view, name);
 }
 
 void VkContext::name_scene_targets() const {
@@ -1419,7 +1419,8 @@ void VkContext::create_scene_targets() {
                                     VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT |
                                         VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
                                     VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
-    // The depth is kept for the AO and the post pass: multisampled, sample 0 resolves into depth_resolved_.
+    // Multisampled, the resolved depth is depth_resolved_ (the snapshot of the opaque world on demand, sample 0);
+    // water_depth_ is only made at one sample, where depth_ itself goes on being drawn into.
     bool msaa = scene_samples_ != VK_SAMPLE_COUNT_1_BIT;
     // Sampled when multisampled too, though only the resolve reads it: without that usage RADV keeps the depth in a
     // compression shaders cannot read and unpacks the whole image before every resolve.
@@ -1436,8 +1437,9 @@ void VkContext::create_scene_targets() {
     const auto use = scene_target_use(scene_options_);
     constexpr VkExtent2D placeholder{1, 1};
     create_water_copy();
-    water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                 VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
+    if (!msaa)
+        water_depth_ = create_target(depth_format_, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
+                                     VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_DEPTH_BIT);
     write_water_descriptors();
     if (zone_light_wanted())
         zone_light_ = create_target(kZoneLightFormat, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
@@ -2803,24 +2805,24 @@ void VkContext::begin_scene(const FrameInfo& frame, const glm::vec4& clear_color
                       VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
                       VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    // The depth targets: the previous frame's AO and post passes read them.
+    // The scene's depth target: at one sample the previous frame's AO and post passes read it.
     const auto depth_sync = depth_frame_sync(scene_samples_);
-    auto prepare_depth = [&](VkImage image, AttachmentSync sync) {
-        image_barrier(cmd, image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
-                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                      sync.stages | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, sync.access, sync.stages, sync.access);
-    };
-    prepare_depth(depth_.image, depth_sync.attachment);
-    if (depth_resolved_.image) prepare_depth(depth_resolved_.image, depth_sync.sampled);
+    image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_UNDEFINED,
+                  VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                  depth_sync.attachment.stages | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                  depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
 
     if (!opaque_copies_initialized_) {
-        // The snapshot copies restore this layout after writing, and the float stand-in is only ever read. Set it
-        // once, while the targets are new.
-        for (VkImage copy : {water_color_.image, water_depth_.image, float_stand_in_.image})
-            image_barrier(cmd, copy, copy == water_depth_.image ? VK_IMAGE_ASPECT_DEPTH_BIT : VK_IMAGE_ASPECT_COLOR_BIT,
-                          VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
-                          VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-                          VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+        // The snapshot copies restore this layout after writing, the resolved depth rests in it between resolves, and
+        // the float stand-in is only ever read. Set it once, while the targets are new.
+        for (VkImage copy : {water_color_.image, water_depth_.image, depth_resolved_.image, float_stand_in_.image})
+            if (copy)
+                image_barrier(cmd, copy,
+                              copy == water_depth_.image || copy == depth_resolved_.image ? VK_IMAGE_ASPECT_DEPTH_BIT
+                                                                                          : VK_IMAGE_ASPECT_COLOR_BIT,
+                              VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                              VK_PIPELINE_STAGE_2_NONE, 0, VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
+                              VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
         opaque_copies_initialized_ = true;
     }
     // The object motion and the reactive mask (under scene_motion()): the previous frame's prep pass read them.
@@ -2877,16 +2879,18 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
     color.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     color.clearValue.color = {{linear(clear_color.r), linear(clear_color.g), linear(clear_color.b), clear_color.a}};
-    // Stored, multisampled too: begin_translucent goes on drawing into the same targets. After the last rendering only
-    // the resolved images are read: the multisampled ones need not be written back.
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    // Stored as the resolves after the rendering need (frame_sync.h scene_rendering_ends). Multisampled depth is never
+    // resolved by a rendering: resolve_scene does it when it is read.
+    const SceneRenderingEnds ends =
+        scene_rendering_ends(scene_samples_, last, scene_options_.modern_lighting);
+    color.storeOp = ends.store_color ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
     scene_color_resolved_ = !scene_msaa_.image;
+    scene_depth_resolved_ = false;
     if (scene_msaa_.image) {
-        if (last) color.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
         color.imageView = scene_msaa_.view;
-        // Resolved here only when someone reads the colour before the next rendering; otherwise resolve_scene_color
-        // does it on demand, so a rendering that a split follows need not resolve colour nobody reads yet.
-        if (scene_rendering_resolves_color(scene_samples_, last, scene_options_.modern_lighting)) {
+        // Resolved here only when someone reads the colour before the next rendering; otherwise resolve_scene does
+        // it on demand, so a rendering that a split follows need not resolve colour nobody reads yet.
+        if (ends.resolve_color) {
             color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
             color.resolveImageView = scene_resolved_.view;
             color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -2900,13 +2904,7 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     depth.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     depth.loadOp = load ? VK_ATTACHMENT_LOAD_OP_LOAD : VK_ATTACHMENT_LOAD_OP_CLEAR;
     depth.clearValue.depthStencil = {0.0f, 0}; // reverse Z
-    depth.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    if (depth_resolved_.image) {
-        if (last) depth.storeOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-        depth.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
-        depth.resolveImageView = depth_resolved_.view;
-        depth.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
-    }
+    depth.storeOp = ends.store_depth ? VK_ATTACHMENT_STORE_OP_STORE : VK_ATTACHMENT_STORE_OP_DONT_CARE;
 
     // Under scene_motion(): the object motion (cleared to kMotionUnset) and the reactive mask (cleared to 0).
     VkRenderingAttachmentInfo colors[3] = {color, color, color};
@@ -2935,31 +2933,69 @@ void VkContext::begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm:
     if (!scene_secondary_) set_scene_state(cmd);
 }
 
-void VkContext::resolve_scene_color(VkCommandBuffer cmd) {
-    if (scene_color_resolved_) return;
-    // The multisampled colour was stored, not resolved: its writes go before this resolve's reads and writes.
-    image_barrier(cmd, scene_msaa_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
-                  VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                  VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
-                  VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
-    // An empty rendering resolves the colour with the same fixed-function average as begin_scene_rendering's: no
-    // draws, no depth, not from secondary buffers, so the picture stays identical.
-    VkRenderingAttachmentInfo color{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
-    color.imageView = scene_msaa_.view;
-    color.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
-    color.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
-    color.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
-    color.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
-    color.resolveImageView = scene_resolved_.view;
-    color.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+void VkContext::resolve_scene(VkCommandBuffer cmd, bool color, bool depth) {
+    // What the resolves after the last rendering need; the depth only where depth_resolved_ holds a snapshot of it.
+    const bool want_color = color && !scene_color_resolved_;
+    const bool want_depth = depth && depth_resolved_.image && !scene_depth_resolved_;
+    if (!want_color && !want_depth) return;
+    const auto depth_sync = depth_frame_sync(scene_samples_);
+    const AttachmentSync sampled_read{VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                                      VK_ACCESS_2_SHADER_SAMPLED_READ_BIT};
+    if (want_color) {
+        // The multisampled colour was stored, not resolved: its writes go before this resolve's reads and writes.
+        image_barrier(cmd, scene_msaa_.image, VK_IMAGE_ASPECT_COLOR_BIT, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT,
+                      VK_ACCESS_2_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
+    }
+    if (want_depth) {
+        // The ended rendering's depth writes before the resolve's read of depth_.
+        image_barrier(cmd, depth_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.attachment.stages,
+                      depth_sync.attachment.access, depth_sync.attachment.stages, depth_sync.attachment.access);
+        // depth_resolved_ is SHADER_READ_ONLY between resolves: its last readers, and the last resolve's write,
+        // before this resolve writes it as a depth attachment again.
+        image_barrier(cmd, depth_resolved_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                      VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, depth_sync.sampled.stages | sampled_read.stages,
+                      depth_sync.sampled.access | sampled_read.access, depth_sync.sampled.stages,
+                      depth_sync.sampled.access);
+    }
+    // An empty rendering resolves the due attachments with the same fixed-function resolves as begin_scene_rendering:
+    // colour average, depth sample 0; no draws, not from secondary buffers, so the picture stays identical.
+    VkRenderingAttachmentInfo color_attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    color_attachment.imageView = scene_msaa_.view;
+    color_attachment.imageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    color_attachment.resolveMode = VK_RESOLVE_MODE_AVERAGE_BIT;
+    color_attachment.resolveImageView = scene_resolved_.view;
+    color_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    VkRenderingAttachmentInfo depth_attachment{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
+    depth_attachment.imageView = depth_.view;
+    depth_attachment.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+    depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+    depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+    depth_attachment.resolveMode = VK_RESOLVE_MODE_SAMPLE_ZERO_BIT;
+    depth_attachment.resolveImageView = depth_resolved_.view;
+    depth_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
     VkRenderingInfo rendering{VK_STRUCTURE_TYPE_RENDERING_INFO};
     rendering.renderArea = {{0, 0}, scene_extent_};
     rendering.layerCount = 1;
-    rendering.colorAttachmentCount = 1;
-    rendering.pColorAttachments = &color;
+    if (want_color) {
+        rendering.colorAttachmentCount = 1;
+        rendering.pColorAttachments = &color_attachment;
+    }
+    if (want_depth) rendering.pDepthAttachment = &depth_attachment;
     vkCmdBeginRendering(cmd, &rendering);
     vkCmdEndRendering(cmd);
-    scene_color_resolved_ = true;
+    if (want_color) scene_color_resolved_ = true;
+    if (want_depth) {
+        // Readable again by fragment readers and after_zone_depth's compute pass.
+        image_barrier(cmd, depth_resolved_.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depth_sync.sampled.stages,
+                      depth_sync.sampled.access, sampled_read.stages, sampled_read.access);
+        scene_depth_resolved_ = true;
+    }
 }
 
 void VkContext::set_scene_state(VkCommandBuffer cmd) const {
@@ -2998,7 +3034,7 @@ bool VkContext::begin_depth_projectors(const FrameInfo& frame) {
 bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
                                   const DepthPass& pass) {
     if (!scene_open_ || !frame.cmd) return false;
-    // The last rendering's multisampled targets are not stored: nothing may split the scene after it.
+    // The scene's last rendering has begun (begin_translucent): nothing may split the scene after it.
     if (scene_last_) {
         static bool warned = false;
         if (!std::exchange(warned, true))
@@ -3009,8 +3045,9 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     // A scene drawn from secondary buffers has nothing but their execution in its rendering: no label there.
     if (!scene_secondary_) gpu_pass(frame, timing_section);
     vkCmdEndRendering(cmd);
-    // The colour is resolved at the split only when the water's colour copy reads it; otherwise at the scene's end.
-    if (copy_color) resolve_scene_color(cmd);
+    // Colour is resolved at the split only when the water's colour copy reads it, otherwise at the scene's end; the
+    // depth snapshot for every reader here.
+    resolve_scene(cmd, copy_color, true);
     // The split's resolve and copies, timed on their own.
     gpu_mark(frame, timing_section);
     // The copies (or the compute pass's own labels) under a label of their own, outside the timer's rows.
@@ -3030,6 +3067,11 @@ bool VkContext::copy_opaque_scene(const FrameInfo& frame, bool copy_color, const
     };
     for (const Copy& c : copies) {
         if (!copy_color && c.aspect == VK_IMAGE_ASPECT_COLOR_BIT) continue;
+        if (c.aspect == VK_IMAGE_ASPECT_DEPTH_BIT && scene_msaa_.image) {
+            // Multisampled there is no depth copy: depth_resolved_ is the snapshot itself.
+            if (pass) pass({water_depth_sampler_, depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL});
+            continue;
+        }
         if (pass) {
             // Single-sample prepass depth can be read in place between dynamic renderings.
             image_barrier(cmd, c.from, c.aspect, c.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
@@ -3190,25 +3232,28 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     VkCommandBuffer cmd = frame.cmd;
     if (!scene_secondary) gpu_pass(frame, "scene end (resolve)");
     vkCmdEndRendering(cmd);
-    // The colour, when no split resolved it for a reader (modern lighting's frames without a water colour copy).
-    resolve_scene_color(cmd);
+    // The colour, when no split resolved it for a reader, and the depth: after the scene the overlay's depth (the name
+    // plates) and, with an AO view, the AO and post passes read depth_resolved_.
+    resolve_scene(cmd, true, true);
     // The scene's last resolve (a worker-recorded scene's passes are marked inside its buffers: reserve_gpu_mark).
     gpu_mark(frame, "scene end (resolve)");
 
     const bool ao = taken && scene_options_.ambient_occlusion && ao_pipeline_;
-    // The depth for the AO and the post pass (a depth resolve runs in the colour output stage).
+    // The depth for the AO and the post pass (a depth resolve runs in the colour output stage); multisampled,
+    // depth_resolved_ rests SHADER_READ_ONLY_OPTIMAL from its resolve.
     const Image& depth = depth_resolved_.image ? depth_resolved_ : depth_;
     const auto depth_sync = depth_frame_sync(scene_samples_).sampled;
-    image_barrier(cmd, depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
-                  VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depth_sync.stages, depth_sync.access,
-                  VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
+    if (!depth_resolved_.image)
+        image_barrier(cmd, depth.image, VK_IMAGE_ASPECT_DEPTH_BIT, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL,
+                      VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, depth_sync.stages, depth_sync.access,
+                      VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT, VK_ACCESS_2_SHADER_SAMPLED_READ_BIT);
     if (ao && depth_resolved_.image) {
-        // An unconfirmed driver workaround: this repeats the scopes of the depth image barrier just above
-        // (frame_sync.h depth_frame_sync(...).sampled: the resolve's colour-output writes before fragment sampled
-        // reads), so by the Vulkan spec it adds nothing. It is kept because the AO flicker over grass on Radeon
-        // RX 9070 XT was reported gone with it, but the same change also stopped faded lawn blades sending NaN
-        // (shaders/lawn.vert blade_at), the more likely cure. docs/unknowns.md "World rendering" says what would
-        // settle it.
+        // An unconfirmed driver workaround: this repeats the scopes of resolve_scene's closing barrier on
+        // depth_resolved_ (frame_sync.h depth_frame_sync(...).sampled: the resolve's colour-output writes before
+        // fragment sampled reads), so by the Vulkan spec it adds nothing. It is kept because the AO flicker over
+        // grass on Radeon RX 9070 XT was reported gone with it, but the same change also stopped faded lawn blades
+        // sending NaN (shaders/lawn.vert blade_at), the more likely cure. docs/unknowns.md "World rendering" says
+        // what would settle it.
         VkMemoryBarrier2 barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
         barrier.srcStageMask = VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT;
         barrier.srcAccessMask = VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT;
@@ -4714,9 +4759,10 @@ void VkContext::create_shadow_resources() {
 
 void VkContext::write_water_descriptors() {
     if (!shadow_set_ || !water_color_.view) return;
+    const Image& depth = depth_resolved_.image ? depth_resolved_ : water_depth_;
     VkDescriptorImageInfo ii[2] = {
         {water_sampler_, water_color_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
-        {water_depth_sampler_, water_depth_.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
+        {water_depth_sampler_, depth.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL},
     };
     VkWriteDescriptorSet w[2]{};
     for (std::uint32_t i = 0; i < 2; ++i) {
