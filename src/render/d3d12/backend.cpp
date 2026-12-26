@@ -1,3 +1,4 @@
+#include "render/ao_half_extent.h"
 #include "render/rhi.h"
 #include "render/cloud_mask_choice.h"
 #include "render/heap_ranges.h"

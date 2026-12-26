@@ -196,7 +196,10 @@ void Renderer::finish_scene(const Frame& frame, std::uint32_t smaa) {
         if (!filters[Ambient])
             filters[Ambient] = filter_program(HAILSTONE_SHARED_FILTER HAILSTONE_AO_SHADER, {"depth_map", "mip_map"});
         const bool half = (p.flags & kAoHalf) != 0;
-        image(images[Occlusion], half ? (view_w + 1) / 2 : view_w, half ? (view_h + 1) / 2 : view_h, GL_R32UI);
+        const AoHalfExtent ao_size =
+            ao_half_extent(static_cast<std::uint32_t>(view_w), static_cast<std::uint32_t>(view_h));
+        image(images[Occlusion], half ? static_cast<GLsizei>(ao_size.width) : view_w,
+              half ? static_cast<GLsizei>(ao_size.height) : view_h, GL_R32UI);
         // Full-size depth at every radius (kAoMipBiasOff).
         const float push[12]{p.ao[0], p.ao[1], p.depth[0], p.depth[1],
                              p.ao[2], p.ao[3], 0.1f * static_cast<float>(view_h), p.horizons ? 1.0f : 0.0f,
