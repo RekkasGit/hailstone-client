@@ -402,16 +402,7 @@ void ClientApp::refresh_game_folders() {
 }
 
 void ClientApp::apply_classic_folder() {
-    std::string folder = opts_.classic_dir.empty() ? config_.get_string("assets.classic", "") : opts_.classic_dir;
-    std::optional<std::filesystem::path> classic;
-    if ((asset_source_ != AssetFolderSource::Override || !opts_.classic_dir.empty()) && !folder.empty()) {
-        if (check_classic_folder(folder).ok) classic = std::filesystem::path(folder);
-        else log::warn("classic folder {}: no classic zone files there; not used", folder);
-    }
-    if (classic == game_.classic()) return;
-    game_.set_classic(classic, is_live_asset_folder(game_) ? GameDir::PreferRule(classic_preferred_file)
-                                                           : GameDir::PreferRule());
-    if (classic) log::info("classic folder {}", classic->string());
+    apply_classic_asset_folder(game_, opts_, config_, asset_source_);
 }
 
 const std::vector<ui::FontFace>& ClientApp::font_faces() const {

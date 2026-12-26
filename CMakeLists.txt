@@ -646,6 +646,7 @@ add_library(hailstone_engine STATIC
   src/app/navigator_env.cpp
   src/app/client_app_box.cpp
   src/app/login_scene.cpp
+  src/app/login_startup.cpp
   src/app/login_scene_reach.cpp
   src/app/login_token_session.cpp
   src/app/updater.cpp

@@ -223,6 +223,12 @@ WindowGeometry Window::geometry() const {
     return g;
 }
 
+void Window::show() {
+    if (!window_ || (SDL_GetWindowFlags(window_) & SDL_WINDOW_HIDDEN) == 0) return;
+    SDL_ShowWindow(window_);
+    SDL_SyncWindow(window_);
+}
+
 void Window::set_geometry(const WindowGeometry& g) {
     SDL_RestoreWindow(window_);
     if (g.width > 0 && g.height > 0) {

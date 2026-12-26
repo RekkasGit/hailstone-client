@@ -22,6 +22,7 @@
 
 #include "app/addon_install.h"
 #include "app/client_app.h"
+#include "app/login_startup.h"
 #include "app/display_flags.h"
 #include "app/frame_pace.h"
 #include "app/update_install.h"
@@ -972,6 +973,7 @@ int main(int argc, char** argv) {
             log::warn("could not create a log file in {}", path_utf8(platform::logs_dir()));
         log_written = log::file_path();
         core::profile::log_start();
+        app::note_process_start(std::chrono::steady_clock::now());
         log::info("data folder {}: {}", platform::data_dir().string(), platform::data_dir_reason());
         // A crash leaves logs/crash-<time>.txt with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());

@@ -113,14 +113,7 @@ int ClientApp::run() {
     // drawn frame instead, as the original's code is written (docs/mechanics.md "Frame rate").
     step_clock_.set_fixed(config_.get_bool("game.fixed_step", true));
     {
-        // The frame's worker threads: display.worker_threads, -1 (the default) for core::default_worker_count, 0 for
-        // none (every loop on the main thread, as before they came).
-        const int wanted = config_.get_int("display.worker_threads", -1);
-        const unsigned count = wanted < 0 ? core::default_worker_count()
-                                          : static_cast<unsigned>(std::min(wanted, core::kMaxWorkerThreads));
-        workers_ = std::make_unique<core::WorkerPool>(count);
-        core::set_workers(workers_.get());
-        log::info("worker threads: {}", count);
+        // The frame's worker threads were made before the window for the early login scene preparation.
         // The scene's draws recorded on them (render/scene_recorder.h): display.parallel_record, 0 for inline.
         parallel_record_ = config_.get_bool("display.parallel_record", true);
         particle_offscreen_hold_ = config_.get_bool("display.particle_offscreen_hold", true);
@@ -165,6 +158,7 @@ int ClientApp::run() {
         // A lost GPU device: made again, with everything drawn with it, between
         // frames (docs/research/device-loss.md).
         if (display_.device_lost()) {
+            release_login_hold(LoginHoldRelease::DeviceLost);
             recovering = true;
             recover_device();
             recovering = false;
@@ -184,16 +178,17 @@ int ClientApp::run() {
         // A login/loading screen keeps an unlimited cap at kLightScreenCap so it does not spin; that includes the
         // settle after zone-in, where screen_ is already InGame but the loading overlay is still drawn.
         const bool light_screen = is_light_screen(screen_ == Screen::InGame, zone_settling());
+        const bool window_focused = window_.focused() || login_window_hidden_;
         const FramePace pace =
-            frame_pace(max_fps, background_fps_, window_.focused(), light_screen, window_.minimized());
-        perf_ui_.set_held_cap((!window_.focused() || window_.minimized()) && pace.cap != max_fps ? pace.cap : 0);
+            frame_pace(max_fps, background_fps_, window_focused, light_screen, window_.minimized());
+        perf_ui_.set_held_cap((!window_focused || window_.minimized()) && pace.cap != max_fps ? pace.cap : 0);
         // The frame's deadline (the cap's grid, next_frame_deadline), to the microsecond on every system
         // (platform/precise_sleep.h). Under a cap in play the frame's work runs first and the wait comes before
         // display_.frame (finish_wait), so the frame presents on its deadline; elsewhere the wait comes here,
         // as before. display.wait_first 1 keeps that order in play too, to compare the two in one session.
         const bool wait_first = config_.get_bool("display.wait_first", false);
         const bool work_first =
-            work_before_wait(pace.cap, wait_first, window_.focused(), light_screen, window_.minimized());
+            work_before_wait(pace.cap, wait_first, window_focused, light_screen, window_.minimized());
         if (pace.cap > 0) {
             frame_deadline = next_frame_deadline(frame_deadline, Clock::now(),
                                                  std::chrono::microseconds(1000000 / pace.cap));
@@ -1001,6 +996,12 @@ int ClientApp::run() {
         }
         if (display_.portable()) weather_.discard_particle_steps();
         if (in_game && automation_ && !display_.portable()) automation_->world_finish(outcome->submitted, outcome->presented);
+        if (outcome->presented && !login_first_frame_logged_ && screen_ == Screen::Login && !login_window_hidden_) {
+            login_first_frame_logged_ = true;
+            const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - process_start()).count();
+            log::info("login screen: first frame presented after {} ms (character scene: {})", elapsed,
+                      login_scene_shown_ ? "yes" : "no");
+        }
         perf_ui_.set_outcome(*outcome);
         perf_ui_.mark(FramePhase::Present);
         settle_frame_.scene = in_game && (!display_.portable() || outcome->presented);

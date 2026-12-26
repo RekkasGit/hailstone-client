@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Modern interface: the picked character on the login screen now appears together with the login screen on a normal start. Hailstone starts reading the character archives before it makes the window, opens the global and zone character archives in parallel, and keeps the window hidden until the scene is ready, for at most 1.25 s before showing the login picture without it. Starts with the option off, the first-start setup or no saved look are unchanged.
 - M2 models: `/debug_m2_creature_change`, `/debug_m2_creature_grip` and `/debug_m2_item_change` work with Direct3D 12 and OpenGL too (they answered "no target" outside Vulkan), and so do `/debug_animinfo` and `/debug_animtrace`.
 - Head tracking (Options, Animations, **Head Tracking**; on by default): characters and creatures turn their heads toward whom they look at (the Luclin, old-world, EQG and M2 models, and most creatures). You look at your target, your target at you while it is not fighting, and at whom it fights while it is, and your pet at its target. The head follows within a natural range and eases back ahead when the other is behind or behind a wall. A target fighting you and you looking back at it do so from any distance.
 - NPCs look at players (Options, Animations, **NPCs Look at Players**; on by default, with Head Tracking): an NPC that is not fighting turns its head toward the nearest player standing close in front of it, and toward you first when you come close. No NPC looks at someone invisible.
