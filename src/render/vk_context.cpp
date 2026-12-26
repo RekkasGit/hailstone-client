@@ -142,7 +142,9 @@ struct PostPush {
     std::uint32_t tonemap = 0;
     std::uint32_t flags = 0;
     std::uint32_t frame = 0;
-    glm::vec4 depth{0.0f}; // the projection's depth terms: view depth = y / (d + x); z: the AO's strength; w: far
+    // The projection's depth terms: view depth = y / (d + x); z: unused, pushed 0 (the share of a pixel the AO may
+    // darken is the scene's alpha); w: far.
+    glm::vec4 depth{0.0f};
     glm::vec4 grade{0.0f, 1.0f, 1.0f, 0.0f}; // brightness, contrast, gamma; w: the bloom's share (0 none)
     glm::vec4 sun{0.0f};       // the shafts: the sun's UV, strength (0 none)
     glm::vec4 sun_color{0.0f}; // their light, linear
@@ -189,7 +191,8 @@ SmaaPush smaa_push(VkExtent2D extent) {
 // shaders/temporal_prep.frag's push constants.
 struct PrepPush {
     glm::mat4 reproject{1.0f}; // this frame's clip space (unjittered) to the last frame's (render/temporal.h)
-    glm::vec4 depth{0.0f};     // view depth terms x, y (as PostPush::depth); z: the AO's strength; w: 0 off, 1 full, 2 half-size AO
+    // View depth terms x, y (as PostPush::depth); z: unused, pushed 0; w: 0 off, 1 full, 2 half-size AO.
+    glm::vec4 depth{0.0f};
     glm::vec4 jitter{0.0f};    // xy: this frame's jitter in NDC
     glm::vec4 offset{0.0f}, sun{0.0f};
 };
@@ -1843,14 +1846,15 @@ void VkContext::create_post_pipeline(const std::filesystem::path& shader_dir) {
     uai.pSetLayouts = &zone_fog_set_layout_;
     vk_check(vkAllocateDescriptorSets(device_, &uai, &zone_fog_up_set_), "vkAllocateDescriptorSets (zone fog upsample)");
     write_post_descriptors(); // the call above ran before this set was made
-    // Over the scene: rgb the fog's light + the scene x what shows through (the shader's alpha); the alpha kept.
+    // Over the scene: rgb the fog's light + the scene x what shows through (the shader's alpha); the fog's cover
+    // lowers the alpha, the share of a pixel the AO may darken.
     VkPipelineColorBlendAttachmentState over{};
     over.blendEnable = VK_TRUE;
     over.srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
     over.dstColorBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     over.colorBlendOp = VK_BLEND_OP_ADD;
     over.srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
-    over.dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+    over.dstAlphaBlendFactor = VK_BLEND_FACTOR_SRC_ALPHA;
     over.alphaBlendOp = VK_BLEND_OP_ADD;
     over.colorWriteMask = 0xf;
     const PipelineShader fvs(device_, shader_dir / "post.vert.spv");
@@ -3281,7 +3285,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
     if (ao_test.term && !taa)
         push.flags = (push.flags & (kPostEncodeOutput | kPostAo | kPostAoHalf)) | kPostAoTerm;
     push.frame = post_frame_++;
-    push.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, taken ? taken->far_plane : 0.0f);
+    push.depth = glm::vec4(depth_x, depth_y, 0.0f, taken ? taken->far_plane : 0.0f);
     // The bloom is mixed in at up to 8 %.
     push.grade = glm::vec4(scene_options_.brightness, scene_options_.contrast, std::max(scene_options_.gamma, 0.1f),
                            bloom ? std::max(std::min(scene_bloom, 1.0f) * 0.08f, weather_bloom * 0.25f) : 0.0f);
@@ -3315,7 +3319,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         PrepPush prep;
         if (history_valid_) prep.reproject = reprojection(prev_view_.view, prev_view_.proj, view->view, view->proj);
         fg_reproject_ = prep.reproject;
-        prep.depth = glm::vec4(depth_x, depth_y, scene_options_.ao_strength, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
+        prep.depth = glm::vec4(depth_x, depth_y, 0.0f, ao ? (ao_half_ ? 2.0f : 1.0f) : 0.0f);
         // z: the draws' own motion and the reactive mask were drawn (scene_motion()); else those bindings hold float_stand_in_.
         if (taken && scene_options_.quality.indirect) {
             prep.offset = glm::vec4(taken->far_plane, static_cast<float>(push.frame % 8), push.offset.z, push.offset.w);

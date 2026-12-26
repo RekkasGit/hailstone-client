@@ -15,7 +15,7 @@ layout(push_constant) uniform Push {
     uint tonemap;   // 0 none, 1 AgX, 2 ACES, 3 soft (render::Tonemap)
     uint flags;
     uint frame;
-    vec4 depth;     // view depth = y / (d + x); z: the AO's strength; w: the far plane
+    vec4 depth;     // view depth = y / (d + x); z: unused, pushed 0 (the AO goes by the scene's alpha); w: far
     vec4 grade;     // brightness, contrast, gamma (render/vk_context.h SceneOptions); w: the bloom's share
     vec4 sun;       // the shafts (render/vk_context.h SunShafts): the sun's UV, strength (0 none)
     vec4 sun_color; // their light, linear
@@ -163,7 +163,8 @@ void main() {
     // (Under the temporal upscaler temporal_prep.frag applied it, at the scene's size, and kAo is not set.)
     if ((pc.flags & kAo) != 0u) {
         float d = texelFetch(depth_map, p, 0).r;
-        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), pc.depth.z);
+        // The scene's alpha is the share of the pixel the AO may darken.
+        if (d > 0.0) c *= mix(1.0, filtered_ao(p, d), texelFetch(scene, p, 0).a);
     }
     if ((pc.flags & kLightingPlus) != 0u && texelFetch(depth_map, depth_texel(p), 0).r > 0.0)
         c = indirect_light(p, c, pc.depth.w, 0.0, 10);
