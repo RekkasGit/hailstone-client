@@ -2454,7 +2454,7 @@ Who looks at whom is limited to what the client knows (`render::head_look_at`):
   it with "(Name)" (`HeadLookTargets::invisible`, `GameConnection::name_invisibility`: the spawn's HideMode, the
   player's own invisibility or Hide). The player still looks at their target.
 - **Not through walls** (`render::head_look_in_sight`). Nobody looks at someone the world hides: a sight line from
-  the looker's eye to the other's (`head_look_eye`, ViewHeight above the feet) against the zone, its placed objects
+  the looker's head as drawn to the other's (as the aim, above) against the zone, its placed objects
   and its doors (`ClientApp::world_line_of_sight`, as the name plates use). It is cast again every 0.1 s
   (`kSightEvery`), and at once for someone new; between casts the last answer holds. Hidden, the head eases back
   ahead.
@@ -2494,7 +2494,11 @@ The turn:
   the shoulders do not turn; a jaw hung from the neck (`JA*`, the global6 wolf's) or an EQG `HEAD_*` bone there
   (HRS's `HEAD_PTAIL_TOP`, KNG's `HEAD_HAIR01`) turns with the head.
 - **Aim.** From the head joint as the model stands (its P01, else O01, else its rest pose; `prepare_head_look`), placed
-  as the model is, to the other's eye. Not the rest pose: an EQG model's need not stand (AHF's lies on its side, sunk
+  as the model is, to the other's head as it was drawn last (its head joint as it stands, placed with its size and
+  position as seen: `HeadLookTargets::head_at`, from the renderer), so a pet drawn small is looked at where its head
+  is; to its eye (`head_look_eye`, ViewHeight above the feet) for one without a head bone; to a dead spawn's body lying on
+  the ground instead (`kLyingEye`, 15 % of its ViewHeight above its feet), since a corpse's z stays the standing one's
+  and its eye height would turn a look at it up rather than down. Not the rest pose: an EQG model's need not stand (AHF's lies on its side, sunk
   to its middle, until its clips stand it up), and a head placed by it aims steeply up.
 - **Cone.** Yaw up to 55° either side of the body's front, pitch 40° up and 30° down. Once following, an aim keeps
   being followed until it is 70° round, so one at the edge does not flick in and out; beyond that the head eases back

@@ -119,7 +119,10 @@ bool head_look_in_sight(HeadLookState& st, std::uint32_t at, const glm::vec3& fr
 
 glm::vec3 head_look_eye(const game::Spawn& s) {
     const glm::vec3 at = s.display_valid ? s.display_position : s.position;
-    return at + glm::vec3(0.0f, 0.0f, s.heights.view_height - s.heights.avatar_height + s.debug_model_rise);
+    // A dead spawn lies on the ground: its body, a little above its feet, not where its eyes were standing (its z is
+    // still the standing one's, AvatarHeight above the feet), so a look at a corpse goes down to it.
+    const float eye = alive(s) ? s.heights.view_height : head_look_limits::kLyingEye * s.heights.view_height;
+    return at + glm::vec3(0.0f, 0.0f, eye - s.heights.avatar_height + s.debug_model_rise);
 }
 
 bool head_look_unlimited(std::uint32_t id, std::uint32_t at, const game::WorldState& world,
