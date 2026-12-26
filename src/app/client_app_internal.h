@@ -722,7 +722,8 @@ public:
                 if (!targets.enabled) about = "off";
                 else if (const std::uint32_t at = render::head_look_at(id, w, targets))
                     about = std::format("looks at {}{}", spawn_name(at), at == w.player_id ? " (you)" : "");
-                else about = "looks at nobody it is told to (an NPC may look at a player near it)";
+                else if (render::head_near_at(id, w, targets)) about = "near you: looks at you when you are in front of it";
+                else about = "looks at nobody";
                 if (id == w.target_id)
                     about += conn_->target_of_target_known()
                                  ? (conn_->target_of_target() ? "; its target: " + spawn_name(conn_->target_of_target())
@@ -2201,6 +2202,11 @@ private:
     // Hailstone's head tracking (render/head_look.h): who looks at whom this frame, for either renderer; nobody
     // before the game (character select) or with display.head_tracking off.
     render::HeadLookTargets head_look_targets(bool in_game) const;
+    // One frame of the NPCs near the player (display.npc_looks), before head_look_targets.
+    void update_head_look(bool in_game, float dt);
+    render::HeadLookNear head_look_near_;
+    // Invisible or hidden as the name plates mark it (GameConnection::name_invisibility).
+    bool head_look_invisible(std::uint32_t id) const;
     // The viewer's see-invisible rank for a batch of spawn_invisible tests: GameConnection::see_invisible_rank
     // builds the character sheet, so it is asked only when some spawn is hidden at a rank (0 otherwise, which no
     // test then reads). Drawing asks once a frame; lighting reads market_hidden_.
@@ -3130,7 +3136,7 @@ private:
     bool show_invis_undead_ = false; // Hailstone: "[Name]" for known invisibility versus undead (display.show_invis_undead)
     bool plate_overlap_fade_ = true; // Hailstone: a covered name fades (display.plate_overlap_fade)
     bool head_tracking_ = true; // Hailstone: models turn their heads to whom they look at (display.head_tracking)
-    bool npc_looks_ = true;     // Hailstone: NPCs look at players near them (display.npc_looks)
+    bool npc_looks_ = true;     // Hailstone: NPCs look at the player near them (display.npc_looks)
     bool target_plate_through_walls_ = false; // Hailstone: the target's name shown behind walls (display.target_plate_through_walls)
     bool target_plate_highlight_ = true; // Hailstone: the target's name on a dark plate with a marker (display.target_plate_highlight)
     game::PlateStyle plate_style_;    // Hailstone: the name plates' font, size, edge and shrink (game/nameplate_style.h)

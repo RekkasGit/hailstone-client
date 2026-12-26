@@ -1259,8 +1259,8 @@ local function graphicsTab()
     check("head_tracking", "Head Tracking",
       "Characters and creatures turn their heads toward whom they look at: you at your target, your target at its "
         .. "target (or at you), your pet at its target.")
-    check("npc_looks", "NPCs Look at Players",
-      "With Head Tracking on, NPCs that are not fighting look at the nearest player standing close in front of them.")
+    check("npc_looks", "NPCs Look at You",
+      "With Head Tracking on, NPCs that are not fighting look at you when you stand close in front of them.")
   end)
   -- The scene behind character select (display.select_scene): Hailstone's, the original's, then each of select-scenes/.
   local scene = API.settings.Option("select_scene")
