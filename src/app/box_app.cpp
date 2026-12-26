@@ -240,6 +240,9 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
         body_reset();
         key_events_.clear(); // (the zone-in lets go of the controls' keys: PlayerStep::enter_zone)
         key_releases_.clear();
+        // The door riders' reach reads the zone's WorldObjects, which load frees; the new zone's doors are processed
+        // (GameConnection::update_doors) before the first step here sets them again.
+        conn.set_door_riders(nullptr);
         load(*z);
     }
     // From the request on (OP_ZoneChange sent, the answer awaited), as well: the display's motions stop counting.

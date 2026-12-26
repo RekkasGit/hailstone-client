@@ -1275,6 +1275,25 @@ TEST_CASE("box: a zone change while the display moves the body is the box's unti
     CHECK(conn.player_position().x == doctest::Approx(there.x));
 }
 
+TEST_CASE("box: a zone change takes the last zone's door objects from the connection") {
+    // The door riders' reach reads the zone's WorldObjects. The connection kept it over the zone load that frees them
+    // and asked it for the next zone's doors, processed before the body's first step there: every box that zoned
+    // crashed when a door there was moving.
+    BoxRig rig("Gennro");
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.body().ready(); }));
+    auto& conn = *rig.box.connection();
+    REQUIRE(rig.until([&] { return conn.door_riders() != nullptr; })); // (the body's steps set it)
+    const std::string first = rig.box.body().zone();
+    rig.server.request_zone_change(1, 20.0f, 10.0f, 3.0f);
+    // The pass that loaded the next zone, its doors yet to come.
+    REQUIRE(rig.until([&] { return rig.box.body().zone() != first; }));
+    REQUIRE_FALSE(rig.box.body().ready());
+    CHECK(conn.door_riders() == nullptr);
+    // Standing in it, the body is the doors' rider again.
+    CHECK(rig.until([&] { return rig.box.body().ready() && conn.door_riders() != nullptr; }));
+}
+
 TEST_CASE("box: an item on a hot button acts in the box, as in a window") {
     // The hot buttons' reach outside the actions code (HotButtonHooks) was the window's alone: an item's button did
     // nothing in a box (its socials worked). A right click on one is the item's right click: a bag opens.
