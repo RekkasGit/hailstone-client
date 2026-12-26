@@ -765,6 +765,7 @@ void VkContext::pick_physical_device() {
         if (timestamp_bits_ == 0) timestamp_period_ns_ = 0.0f;
     }
     caps_.msaa_counts = props.limits.framebufferColorSampleCounts & props.limits.framebufferDepthSampleCounts;
+    caps_.sampled_depth_counts = props.limits.sampledImageDepthSampleCounts;
     caps_.fsr3 = Fsr3Upscaler::supported(physical_);
     VkPhysicalDeviceDriverProperties driver{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES};
     VkPhysicalDeviceVulkan12Properties p12{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_PROPERTIES};
@@ -1420,9 +1421,12 @@ void VkContext::create_scene_targets() {
                                     VK_SAMPLE_COUNT_1_BIT, VK_IMAGE_ASPECT_COLOR_BIT);
     // The depth is kept for the AO and the post pass: multisampled, sample 0 resolves into depth_resolved_.
     bool msaa = scene_samples_ != VK_SAMPLE_COUNT_1_BIT;
-    depth_ = create_target(depth_format_,
-                           VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT |
-                               (msaa ? 0u : static_cast<std::uint32_t>(VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT)),
+    // Sampled when multisampled too, though only the resolve reads it: without that usage RADV keeps the depth in a
+    // compression shaders cannot read and unpacks the whole image before every resolve.
+    VkImageUsageFlags depth_usage = VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT;
+    if (!msaa) depth_usage |= VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    if (!msaa || (caps_.sampled_depth_counts & scene_samples_)) depth_usage |= VK_IMAGE_USAGE_SAMPLED_BIT;
+    depth_ = create_target(depth_format_, depth_usage,
                            scene_samples_, VK_IMAGE_ASPECT_DEPTH_BIT);
     if (msaa)
         depth_resolved_ = create_target(depth_format_,

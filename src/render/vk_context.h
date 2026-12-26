@@ -89,6 +89,7 @@ struct DeviceCaps {
     std::uint32_t max_pool_descriptors = 0; // global update-after-bind pool budget
     bool memory_budget = false; // driver-reported usage, otherwise VMA's estimate
     VkSampleCountFlags msaa_counts = VK_SAMPLE_COUNT_1_BIT; // colour and depth framebuffer sample counts
+    VkSampleCountFlags sampled_depth_counts = VK_SAMPLE_COUNT_1_BIT; // depth images shaders can read
     // AMD FSR 3.1's upscaler can run (render/fsr3_upscaler.h supported): FSR's storage formats and quad subgroup
     // operations in compute. Without it display.upscaler fsr3 falls back to taa.
     bool fsr3 = false;
