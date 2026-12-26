@@ -939,6 +939,18 @@ std::vector<std::string> ActorRenderer::describe_animation(std::uint32_t id) con
     return describe_pose(*it->second.model, pose_input(it->second));
 }
 
+void ActorRenderer::set_head_look(const HeadLookTargets& targets) {
+    head_look_ = targets;
+    head_look_.head_at = [this](std::uint32_t id) -> std::optional<glm::vec3> {
+        const auto drawn = last_draws_.find(id);
+        const auto state = spawns_.find(id);
+        if (drawn == last_draws_.end() || state == spawns_.end() || !drawn->second.model) return std::nullopt;
+        const HeadLookState& look = state->second.look;
+        if (look.head < 0 || look.model != drawn->second.model) return std::nullopt;
+        return glm::vec3(actor_draw_matrix(drawn->second) * glm::vec4(look.head_rest, 1.0f));
+    };
+}
+
 std::string ActorRenderer::trace_animation(std::uint32_t id) const {
     auto it = last_draws_.find(id);
     if (it == last_draws_.end() || !it->second.model) return {};
@@ -2098,6 +2110,7 @@ void ActorRenderer::animate_spawns(UploadBatch& upload, const glm::vec3& camera_
             if (!dead) dc->second.fresh = false;
         }
         step.rng = &rng_;
+        step.look_targets = &head_look_;
         ActorDraw a = animate_spawn(st, step);
         if (auto cached = bone_cache_.find(id); cached != bone_cache_.end()) cached->second.valid = false;
         if (hands_only) {
