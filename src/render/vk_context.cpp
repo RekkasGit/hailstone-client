@@ -216,7 +216,7 @@ constexpr VkDeviceSize kMemoryBlockBytes = VkDeviceSize{8} * 1024 * 1024;
 // shaders/ao.frag's push constants.
 struct AoPush {
     glm::vec4 projection{0.0f}; // tan_half_x, tan_half_y, depth terms x, y (as PostPush::depth)
-    glm::vec4 params{0.0f};     // radius (world units), intensity, max radius in pixels, horizon phase plus one
+    glm::vec4 params{0.0f};     // radius (world units), fade end, max radius in pixels, horizon phase plus one
     glm::vec4 options{0.0f};    // x: the depth mips' bias (kAoMipBiasOff or more: none); y: 1 for the reference;
                                 // z: the highest mip level a sample reads (0 none); w: 1 at half size (ao_half_)
 };
@@ -3215,7 +3215,7 @@ void VkContext::begin_overlay(const FrameInfo& frame) {
         AoPush push;
         push.projection = glm::vec4(taken->tan_half_x, taken->tan_half_y, depth_x, depth_y);
         // In scene pixels at either size: the pass works on the full-size depth.
-        push.params = glm::vec4(taken->radius, taken->intensity, 0.1f * static_cast<float>(scene_extent_.height),
+        push.params = glm::vec4(taken->radius, taken->fade_end, 0.1f * static_cast<float>(scene_extent_.height),
                                 scene_options_.quality.horizons ? 1.0f + static_cast<float>(taa ? post_frame_ % 8 : 0) : 0.0f);
         // Without the mips drawn every sample reads the full-size depth.
         const int bias = ao_test.mip_bias < 0 ? ao_mips::kAoMipBias : std::min(ao_test.mip_bias, ao_mips::kAoMipBiasOff);

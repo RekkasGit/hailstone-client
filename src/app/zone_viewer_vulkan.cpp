@@ -1013,7 +1013,12 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
         };
         pipeline.prepare({prepare_lighting, {}, prepare_clouds, reflection, begin_scene});
         if (zone_renderer && opts.modern) {
-            vk.set_ao_view(camera.ao_view(width, height, draw_view.far_plane));
+            render::AoView ao_view = camera.ao_view(width, height, draw_view.far_plane);
+            // As the client's: the AO fades out by the haze's length.
+            const float haze_per_unit = frame_lighting.haze.x;
+            ao_view.fade_end =
+                render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, draw_view.far_plane);
+            vk.set_ao_view(ao_view);
             if (zone_renderer->horizon_build() != zone_fog_build) {
                 zone_fog_build = zone_renderer->horizon_build();
                 zone_fog_field =

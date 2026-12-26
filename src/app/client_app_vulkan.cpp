@@ -371,7 +371,11 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
     };
     choice_.scene().prepare({prepare_lighting, prepare_previews, prepare_sky, prepare_reflection, begin});
     if (scene && modern) {
-        vk_.set_ao_view(camera_.ao_view(width, height, lit.far_plane));
+        render::AoView ao_view = camera_.ao_view(width, height, lit.far_plane);
+        // The AO fades out by the haze's length, where there is haze.
+        const float haze_per_unit = frame_lighting_.haze.x;
+        ao_view.fade_end = render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, lit.far_plane);
+        vk_.set_ao_view(ao_view);
         // The zone's fog field, made again when the land was built anew (a new zone) or went.
         auto build = zone_renderer_ ? zone_renderer_->horizon_build() : nullptr;
         if (build != zone_fog_build_) {
