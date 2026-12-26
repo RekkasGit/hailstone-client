@@ -97,7 +97,8 @@ hailstone_shader_text(lighting lighting.glsl shadow_filter.glsl classic_light.gl
 # The zone (zone_passes.inc), with lighting.glsl in front of the two that start from it.
 hailstone_shader_text(zone_vert zone.vert detail_fade.glsl zone_motion.glsl scene_clip.glsl VULKAN SKIP lighting.glsl motion.glsl)
 hailstone_shader_text(zone_frag zone.frag coverage.glsl sample_coverage.glsl weather.glsl puddle_cover.glsl zone_surface.glsl detail_fade.glsl
-                      zone_textures.glsl light_grid.glsl VULKAN PARTS SKIP lighting.glsl motion.glsl texture_indexing.glsl)
+                      ao_share.glsl zone_textures.glsl light_grid.glsl VULKAN PARTS
+                      SKIP lighting.glsl motion.glsl texture_indexing.glsl)
 hailstone_shader_text(zone_depth zone_depth.frag coverage.glsl sample_coverage.glsl zone_textures.glsl VULKAN
                       SKIP lighting.glsl texture_indexing.glsl)
 hailstone_shader_text(zone_shadow_vert zone_shadow.vert zone_motion.glsl VULKAN SKIP lighting.glsl)
@@ -109,7 +110,7 @@ hailstone_shader_text(zone_mirror_frag zone_mirror.frag zone_textures.glsl VULKA
 # The world's objects (object_passes.inc): doors and ground objects, with lighting.glsl in front of object.frag.
 hailstone_shader_text(object_vert object.vert scene_clip.glsl VULKAN SKIP motion.glsl)
 hailstone_shader_text(object_frag object.frag coverage.glsl sample_coverage.glsl weather.glsl puddle_cover.glsl zone_surface.glsl
-                      object_textures.glsl light_grid.glsl local_light.glsl equipment_surface.glsl VULKAN PARTS
+                      ao_share.glsl object_textures.glsl light_grid.glsl local_light.glsl equipment_surface.glsl VULKAN PARTS
                       SKIP lighting.glsl motion.glsl texture_indexing.glsl)
 hailstone_shader_text(object_shadow_vert object_shadow.vert VULKAN)
 hailstone_shader_text(object_shadow_frag object_shadow.frag object_textures.glsl VULKAN SKIP texture_indexing.glsl)
@@ -120,7 +121,7 @@ hailstone_shader_text(object_mirror_frag dynamic_mirror.frag object_textures.gls
 # The characters (actor_passes.inc), with lighting.glsl in front of the shaders that include it.
 hailstone_shader_text(actor_vert actor.vert actor_view.glsl actor_bones.glsl scene_clip.glsl VULKAN SKIP motion.glsl)
 hailstone_shader_text(actor_frag actor.frag carried_even.glsl coverage.glsl sample_coverage.glsl weather.glsl
-                      puddle_cover.glsl preview_alpha.glsl zone_surface.glsl actor_lava.glsl actor_view.glsl
+                      puddle_cover.glsl preview_alpha.glsl zone_surface.glsl actor_lava.glsl ao_share.glsl actor_view.glsl
                       actor_surface.glsl actor_textures.glsl light_grid.glsl local_light.glsl actor_lamps.glsl
                       equipment_surface.glsl VULKAN PARTS SKIP lighting.glsl motion.glsl texture_indexing.glsl)
 hailstone_shader_text(actor_shadow_vert actor_shadow.vert actor_view.glsl actor_bones.glsl VULKAN)
@@ -134,9 +135,9 @@ hailstone_shader_text(actor_mirror_vert actor_mirror.vert actor_view.glsl actor_
 hailstone_shader_text(actor_mirror_frag actor_mirror.frag actor_view.glsl actor_textures.glsl
                       VULKAN SKIP texture_indexing.glsl)
 hailstone_shader_text(flora_vert flora.vert scene_clip.glsl VULKAN SKIP lighting.glsl motion.glsl)
-hailstone_shader_text(flora_frag flora.frag blade_shadow.glsl VULKAN SKIP lighting.glsl motion.glsl coverage.glsl texture_indexing.glsl)
+hailstone_shader_text(flora_frag flora.frag ao_share.glsl blade_shadow.glsl VULKAN SKIP lighting.glsl motion.glsl coverage.glsl texture_indexing.glsl)
 hailstone_shader_text(lawn_vert lawn.vert lawn_shape.glsl scene_clip.glsl VULKAN SKIP lighting.glsl motion.glsl)
-hailstone_shader_text(lawn_frag lawn.frag blade_shadow.glsl VULKAN SKIP lighting.glsl motion.glsl)
+hailstone_shader_text(lawn_frag lawn.frag ao_share.glsl blade_shadow.glsl VULKAN SKIP lighting.glsl motion.glsl)
 hailstone_shader_text(ring_vert target_ring.vert scene_clip.glsl VULKAN)
 hailstone_shader_text(ring_frag target_ring.frag VULKAN SKIP reactive.glsl)
 hailstone_shader_text(particle_vert particle.vert scene_clip.glsl VULKAN)

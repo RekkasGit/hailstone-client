@@ -20,6 +20,7 @@
 
 #include "platform/window_vulkan.h"
 #include "render/ao_view.h"
+#include "render/ground_shade.h"
 #include "render/scene_options.h"
 #include "render/device_status.h"
 #include "render/render_quality.h"
@@ -52,6 +53,7 @@
 namespace hailstone::render {
 
 class GpuSharedCache;
+class GroundShadeRenderer;
 struct SceneServices;
 
 // Only the client owns the disk cache and file thread. A module passes an empty
@@ -267,6 +269,9 @@ public:
     bool shadows_enabled() const { return scene_options_.shadow_size > 0 && shadow_size_ > 1; }
     // Turns on the AO and the distance blur for this frame (the modern lighting's 3D view); call before begin_overlay.
     void set_ao_view(const AoView& view) { ao_view_ = view; }
+    // This frame's characters for the soft shade under them, with the view matrix (world to eye) the scene is drawn
+    // with; call before begin_overlay.
+    virtual void set_ground_shades(const glm::mat4& view, std::span<const GroundShade> shades);
     // The sun's shafts for this frame (shaders/sun_shafts.frag marches from each pixel toward the sun over the sky
     // cover: the sky lets the light through, everything else blocks it); call before begin_overlay.
     void set_sun_shafts(const SunShafts& shafts) { shafts_ = shafts; }
@@ -664,12 +669,17 @@ private:
     void destroy_point_shadow_map();
     void write_water_descriptors();
     // `last`: the scene's last rendering (begin_translucent's): its multisampled colour and depth are resolved and not
-    // stored, nothing reading them after it.
+    // stored, nothing reading them after it. A rendering a split may follow resolves its multisampled colour only in
+    // the classic lighting; in the modern lighting resolve_scene_color does it when the colour is read.
     void begin_scene_rendering(VkCommandBuffer cmd, bool load, const glm::vec4& clear_color, bool last = false);
+    // Resolves scene_msaa_ into scene_resolved_ with a fixed-function average resolve when the scene's colour is not
+    // resolved yet (multisampled, modern lighting); at once otherwise. Outside any rendering.
+    void resolve_scene_color(VkCommandBuffer cmd);
     bool copy_opaque_scene(const FrameInfo& frame, bool copy_color, const char* timing_section, bool last,
                            const DepthPass& pass = {});
     bool scene_last_ = false; // the open scene rendering is the last (begin_scene_rendering's `last`)
     bool scene_secondary_ = false; // set_scene_secondary
+    bool scene_color_resolved_ = false; // the open or just ended scene rendering's colour is in scene_resolved_
 
     platform::VulkanWindowView window_;
     VkContextIO io_;
@@ -774,8 +784,8 @@ private:
     Image depth_;          // scene_samples_ samples
     Image depth_resolved_; // its sample 0, for the AO and the post pass (msaa > 1 only)
     Image ao_;             // the ambient occlusion and its depth, packed (kAoFormat)
-    // ao_'s size: the scene's, half of it (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO is
-    // off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
+    // ao_'s size: the scene's, half its width (shaders/ao_half.glsl ao_half_size) with ao_half_, 1 x 1 where the AO
+    // is off. ao_half_: the AO target was made at half size (SceneTargetUse::ao_half), so the AO pass and its filters
     // work at half size.
     VkExtent2D ao_extent_{1, 1};
     bool ao_half_ = false;
@@ -938,11 +948,13 @@ private:
     VkDescriptorSet ao_set_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_mips_layout_ = VK_NULL_HANDLE;
     VkPipeline ao_mips_pipeline_ = VK_NULL_HANDLE; // none without shaders/ao_depth_mips.frag: no mips
-    // The AO pass's: 0 the depth, 1 the depth mips (ao_depth_).
+    // The AO pass's: 0 the depth, 1 the depth mips (ao_depth_), 2 the shade under characters (ao_ground_).
     VkDescriptorSetLayout ao_pass_set_layout_ = VK_NULL_HANDLE;
     VkDescriptorSet ao_pass_set_ = VK_NULL_HANDLE;
     VkPipelineLayout ao_layout_ = VK_NULL_HANDLE;
     VkPipeline ao_pipeline_ = VK_NULL_HANDLE;
+    Image ao_ground_;                                   // the shade under characters, ao_extent_
+    std::unique_ptr<GroundShadeRenderer> ground_shade_; // draws into it
     bool ao_term_logged_ = false; // the warning that --ao-term needs the plain path
     // The zone's fog (set_zone_fog_field): its own pool, a set per field (0 the depth, 1 the field), retired with it.
     VkDescriptorSetLayout zone_fog_set_layout_ = VK_NULL_HANDLE;

@@ -49,9 +49,11 @@ struct SceneOptions {
     std::uint32_t light_shadows = 8;
     std::uint32_t light_shadow_size = 512;
     bool ambient_occlusion = true;    // screen-space AO (shaders/ao.frag) in frames that give set_ao_view
-    float ao_strength = 0.85f;        // how far the AO darkens the scene (0..1)
-    // Half-size AO (display.ao_half; the modern lighting, with ambient_occlusion on): the AO is worked out for one
-    // pixel of every 2 x 2 block and brought up to the scene's size by depth. On by default; off draws the sharper
+    // How far the simple darkening of a renderer without the AO passes darkens the scene (0..1). The AO passes
+    // go by the scene's alpha instead (shaders/post.frag).
+    float ao_strength = 0.85f;
+    // Half-size AO (display.ao_half; the modern lighting, with ambient_occlusion on): the AO is worked out for every
+    // row and every other pixel and brought up to the scene's size by depth. On by default; off draws the sharper
     // full-size AO.
     bool ao_half = true;
     bool distance_blur = true;        // soften the far distance a little, with the AO's frames

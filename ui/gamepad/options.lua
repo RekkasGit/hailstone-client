@@ -1075,6 +1075,7 @@ local PAGES = {
       particleRow("Your spell particles", "spell_particles_self"),
       particleRow("Other players' spell particles", "spell_particles_players"),
       particleRow("NPC spell particles", "spell_particles_npcs"),
+      optionRow("Thin crowded spell effects", "spell_crowd_limit", "bool"),
       particleRow("Environment particle density", "environment_particle_density"),
       particleRow("Actor particle density", "actor_particle_density"),
       -- the picture (not the UI): 21 ticks each, 10 the middle

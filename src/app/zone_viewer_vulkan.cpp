@@ -1,3 +1,4 @@
+#include "render/ground_shade.h"
 #include "render/scene_services.h"
 #include <algorithm>
 #include <chrono>
@@ -1013,7 +1014,22 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
         };
         pipeline.prepare({prepare_lighting, {}, prepare_clouds, reflection, begin_scene});
         if (zone_renderer && opts.modern) {
-            vk.set_ao_view(camera.ao_view(width, height, draw_view.far_plane));
+            render::AoView ao_view = camera.ao_view(width, height, draw_view.far_plane);
+            // As the client's: the AO fades out by the haze's length.
+            const float haze_per_unit = frame_lighting.haze.x;
+            ao_view.fade_end =
+                render::ao_fade_end(haze_per_unit > 0.0f ? 1.0f / haze_per_unit : 0.0f, draw_view.far_plane);
+            if (fog_frame.sky) {
+                render::Daylight sun = render::daylight(sky_hour, true, moon_phase, blood_moon);
+                render::apply_storm(sun, weather_look.storm);
+                if (sun.light != glm::vec3(0.0f)) ao_view.to_sun = glm::mat3(camera.view()) * sun.to_sun;
+            }
+            vk.set_ao_view(ao_view);
+            if (crowd && vk.scene_options().ambient_occlusion) { // the soft shade under them, as the client's
+                std::vector<render::GroundShade> shades;
+                render::spawn_ground_shades(crowd->world, *crowd->actors, shades);
+                vk.set_ground_shades(camera.view(), shades);
+            }
             if (zone_renderer->horizon_build() != zone_fog_build) {
                 zone_fog_build = zone_renderer->horizon_build();
                 zone_fog_field =

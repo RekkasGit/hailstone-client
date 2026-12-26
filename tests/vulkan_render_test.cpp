@@ -143,6 +143,71 @@ TEST_CASE("Vulkan renderer: zone changes, failed UI uploads and simulated device
         CHECK(faint > hidden);
         CHECK(faint < ground);
     }
+    SUBCASE("Scene colour resolved at a split matches resolving it at the scene's end") {
+        options.msaa = 4;
+        options.modern_lighting = true;
+        options.dither = false;
+        vk.set_scene_options(options, shaders);
+        if (vk.scene_samples() == 1) return;
+        // Paints a vertical band of the open scene rendering one linear colour.
+        const auto band = [](VkCommandBuffer cmd, VkExtent2D extent, std::uint32_t x, std::uint32_t width, float r,
+                             float g, float b) {
+            VkClearAttachment attachment{};
+            attachment.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+            attachment.colorAttachment = 0;
+            attachment.clearValue.color.float32[0] = r;
+            attachment.clearValue.color.float32[1] = g;
+            attachment.clearValue.color.float32[2] = b;
+            attachment.clearValue.color.float32[3] = 1.0f;
+            const VkClearRect rect{{{static_cast<std::int32_t>(x), 0}, {width, extent.height}}, 0, 1};
+            vkCmdClearAttachments(cmd, 1, &attachment, 1, &rect);
+        };
+        enum class Split { None, TranslucentDepth, TranslucentColor, Projectors };
+        using Point = std::array<unsigned, 4>;
+        using Points = std::array<Point, 3>;
+        const auto capture = [&](Split split) {
+            REQUIRE(window.poll_events());
+            auto frame = vk.begin_frame_commands();
+            REQUIRE(frame);
+            if (split == Split::TranslucentColor) vk.set_water_copy(true);
+            vk.begin_scene(*frame, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
+            // Left half before the split, far-right quarter after it: both must show in the final resolved colour.
+            const VkExtent2D extent = frame->extent;
+            band(frame->cmd, extent, 0, extent.width / 2, 0.25f, 0.1f, 0.05f);
+            switch (split) {
+                case Split::None: break;
+                case Split::TranslucentDepth: vk.begin_translucent(*frame, false); break;
+                case Split::TranslucentColor: vk.begin_translucent(*frame, true); break;
+                case Split::Projectors:
+                    REQUIRE(vk.begin_depth_projectors(*frame));
+                    vk.begin_translucent(*frame, false);
+                    break;
+            }
+            band(frame->cmd, extent, extent.width * 3 / 4, extent.width - extent.width * 3 / 4, 0.6f, 0.4f, 0.9f);
+            Points points{};
+            REQUIRE(vk.request_frame([&](std::vector<std::byte> pixels, std::uint32_t w, std::uint32_t h) {
+                const std::array<std::uint32_t, 3> xs{w / 4, w * 5 / 8, w * 7 / 8};
+                for (std::size_t i = 0; i < xs.size(); ++i) {
+                    const std::size_t at = (std::size_t{h / 2} * w + xs[i]) * 4;
+                    REQUIRE(pixels.size() > at + 3);
+                    for (std::size_t c = 0; c < 4; ++c) points[i][c] = std::to_integer<unsigned>(pixels[at + c]);
+                }
+            }));
+            REQUIRE(vk.end_frame(*frame).submitted);
+            return points;
+        };
+        const Points none = capture(Split::None);
+        CHECK(capture(Split::TranslucentDepth) == none);
+        CHECK(capture(Split::TranslucentColor) == none);
+        CHECK(capture(Split::Projectors) == none);
+        CHECK(none[0] != none[1]);
+        CHECK(none[1] != none[2]);
+        CHECK(none[0] != none[2]);
+        options.modern_lighting = false;
+        vk.set_scene_options(options, shaders);
+        const Points classic_none = capture(Split::None);
+        CHECK(capture(Split::TranslucentDepth) == classic_none);
+    }
     SUBCASE("Queued JPEG metadata and immediate frame callbacks survive interleaved captures") {
         REQUIRE(vk.can_screenshot());
         const auto draw = [&] {
