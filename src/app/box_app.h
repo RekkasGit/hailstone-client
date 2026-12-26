@@ -164,6 +164,7 @@ public:
 
 private:
     void hand_back();
+    bool room_to_stand() const;
     void place_by_server(net::GameConnection& conn);
     // The queued /keypress presses and releases on the body's controls (movement_key), at a pass's start.
     void apply_movement_keys(net::GameConnection& conn);

@@ -377,11 +377,14 @@ void BoxBody::duck(net::GameConnection& conn) {
     if (st == net::kStandStanding) {
         conn.set_stand_state(net::kStandCrouching);
     } else if (st == net::kStandCrouching) {
-        // ClientApp::room_to_stand: a clear line from the feet to the body's top.
-        const bool room = !collision_ || collision_->line_of_sight(step_.feet + glm::vec3(0, 0, 0.5f),
-                                                                   step_.feet + glm::vec3(0, 0, step_.floor_offset + 0.5f));
-        conn.set_stand_state(net::kStandStanding, room);
+        conn.set_stand_state(net::kStandStanding, room_to_stand());
     }
+}
+
+bool BoxBody::room_to_stand() const {
+    // ClientApp::room_to_stand: a clear line from the feet to the body's top.
+    return !collision_ || collision_->line_of_sight(step_.feet + glm::vec3(0, 0, 0.5f),
+                                                    step_.feet + glm::vec3(0, 0, step_.floor_offset + 0.5f));
 }
 
 bool BoxBody::box_moves(const net::GameConnection& conn) const {
@@ -605,6 +608,11 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
                               step_.floor_offset, &world, ch, st.elapsed_ms);
     stepped_since_keys_ = true;
     step_.melee_after(conn, *actions_, ch, melee, frame);
+    // What the step asks of the character, as the window's update_player: the standing jump's crouch, and the forward
+    // key's standing up from a sit and closing the loot window.
+    if (frame.stand_state) conn.set_stand_state(*frame.stand_state, room_to_stand());
+    if (frame.sit_toggle) conn.sit_toggle();
+    if (frame.close_loot) conn.end_loot();
     step_.pitch = std::clamp(frame.pitch, -1.5f, 1.5f);
     const glm::vec3 feet_before = step_.feet;
     step_.feet = frame.feet;
