@@ -31,6 +31,8 @@ inline constexpr float kMaxPitchUp = 40.0f * kDegrees;
 inline constexpr float kMaxPitchDown = 30.0f * kDegrees;
 // The share of the turn the neck takes; the head takes the rest.
 inline constexpr float kNeckShare = 0.3f;
+// A HEAD_NECK chain (HeadLook::neck_chain) is followed this many bones down at most.
+inline constexpr std::int32_t kMaxNeckChain = 8;
 // The easing: a critically damped spring of about this time, no faster than kMaxSpeed.
 inline constexpr float kSmoothSeconds = 0.25f;
 inline constexpr float kMaxSpeed = 300.0f * kDegrees; // radians a second
@@ -67,6 +69,9 @@ struct HeadLook {
     // The joints the turns are about: each bone's model-space matrix applied to its point (CharacterModel::key_neck_at,
     // key_head_at: an M2 bone's pivot; zero, its matrix's origin, for WLD and EQG bones).
     glm::vec3 neck_at{0.0f}, head_at{0.0f};
+    // The neck bones kNeckShare is spread over evenly, `neck` and its parents (head_look_neck_chain): 1, or an EQG
+    // HEAD_NECK chain's length (a dragon's five), so a long neck curves rather than bends behind the head.
+    std::int32_t neck_chain = 1;
     bool active() const { return head >= 0 && (yaw != 0.0f || pitch != 0.0f); }
 };
 
@@ -79,6 +84,7 @@ struct HeadLookState {
     const assets::CharacterModel* model = nullptr;
     std::int32_t neck = -1, head = -1;
     glm::vec3 neck_at{0.0f}, head_at{0.0f}; // HeadLook's
+    std::int32_t neck_chain = 1;            // HeadLook's
     glm::vec3 head_rest{0.0f};
     std::uint32_t near_at = 0; // the player character an NPC looks at (head_near_at), 0 nobody
     // The last sight cast (head_look_in_sight): for whom, the seconds until the next, and whether it was clear.
@@ -116,6 +122,10 @@ std::uint32_t head_near_at(HeadLookState& state, std::uint32_t id, const game::W
 // bone (NE* past the code; NECK* on EQG); an M2 creature's from its key bones (CharacterModel::key_head). False for a
 // model without the head bone, or one whose head hangs from something else (the chest, the pelvis).
 bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& neck, std::int32_t& head);
+
+// How many neck bones a turn spreads over from `neck` (find_head_look_bones'): on an EQG model whose neck is a
+// HEAD_NECK bone, it and the HEAD_NECK bones below it (up to kMaxNeckChain); else 1.
+std::int32_t head_look_neck_chain(const assets::CharacterModel& model, std::int32_t neck);
 
 // Fills `state`'s bones for `model` when it changed; false when the model turns no head.
 bool prepare_head_look(HeadLookState& state, const assets::CharacterModel& model);

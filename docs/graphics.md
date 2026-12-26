@@ -2463,9 +2463,15 @@ The turn:
   `NE*` and 21 `HEHEAD` under `NENECK*`. A head on the chest or the pelvis (a spider's, a fish's, some humanoid
   creatures') is its body's front and does not turn, nor does a model without the head bone.
   On an EQG model (no model code in its bone names) the head is `HEAD_HEAD`, `HEAD_HEAD01` (HYC, KNG, MKG) or `HEAD`
-  (GBM, MBE, PGM), and its parent must start with `NECK` (`NECK_NECK`, `NECK_NECK01`, `NECK01`). Of the 320 EQG
-  models `chrdump` builds from the game folder (2026-12-25), 196 turn. Those that do not have no head bone (76) or
-  one on something else: a `HEAD_NECK` chain on the chest (DRG, BAT and 17 more), a head on the pelvis or the root.
+  (GBM, MBE, PGM), and its parent must start with `NECK` (`NECK_NECK`, `NECK_NECK01`, `NECK01`) or `HEAD_NECK`:
+  the last of a `HEAD_NECK` chain on the chest, one to five bones long (19 models: BAT, BTN, FRD, FRY, MUR, TGO, TLN
+  with one, the clavicles under it; CLV, RTN, SNK with two; DDM, GRN, LDR, WYR with three; DRG, DRL, MDR, SDR, SHD
+  with five). Of the 320 EQG models `chrdump` builds from the game folder (2026-12-25), 215 turn. Those that do not
+  have no head bone (76) or one on something else: on the pelvis or the root.
+- **A neck chain** (`render::head_look_neck_chain`, `HeadLook::neck_chain`). On a `HEAD_NECK` chain the neck's 30 %
+  is spread evenly over the chain's bones (a dragon's five take 6 % of the turn each), each about its own
+  joint, base first, so a long neck curves rather than bending just behind the head. Every other rig has one neck
+  bone (the froglok's second, `NENECK02`, alone).
   An M2 creature's bones (`CHEST_M2_<n>`) name nothing; its key bones give them instead
   (`assets::m2_head_look_bones`, `CharacterModel::key_neck` / `key_head`): the head is key bone 6 (the wowdev wiki's
   M2 key-bone list, checked against real files: at the front of the head, with the jaw's key bone 7 under it), the

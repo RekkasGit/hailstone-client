@@ -259,7 +259,7 @@ TEST_CASE("Head tracking: a WLD model turns its <code>HEHEAD_TRACK or <code>HE_T
     eqg.bone_names[3] = "HEAD";
     CHECK(find_head_look_bones(eqg, neck, head));
     CHECK(neck == 2);
-    // A dragon's HEAD_NECK chain on the chest, or a head straight on the chest: nothing turns.
+    // A HEAD_NECK bone is not a head, and a head straight on the chest does not turn.
     eqg.bone_names[3] = "HEAD_NECK01";
     CHECK_FALSE(find_head_look_bones(eqg, neck, head));
     eqg.bone_names[2] = "CHEST_CHEST02";
@@ -293,6 +293,75 @@ TEST_CASE("Head tracking: a WLD model turns its <code>HEHEAD_TRACK or <code>HE_T
     HeadLookState stood;
     CHECK(prepare_head_look(stood, lying));
     check_near(stood.head_rest, {0, 0, 3.5f});
+}
+
+TEST_CASE("Head tracking: an EQG HEAD_NECK chain (a dragon's) spreads the neck's share along it") {
+    // The chest, three HEAD_NECK bones up +Z a unit apart, the head, a nose in front of the head and a clavicle under
+    // the chain's base.
+    assets::CharacterModel m;
+    m.code = "DRG";
+    m.eqg = true;
+    m.bone_names = {"ROOT_BONE",   "CHEST_CHEST04", "HEAD_NECK01", "HEAD_NECK02",
+                    "HEAD_NECK03", "HEAD_HEAD",     "HEAD_JAW",    "ARML_CLAV"};
+    m.parents = {-1, 0, 1, 2, 3, 4, 5, 2};
+    m.order = {0, 1, 2, 3, 4, 5, 6, 7};
+    const glm::vec3 at[] = {{0, 0, 0}, {0, 0, 2}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0, 0, 1}, {0.3f, 0, 0}, {0, 1, 0}};
+    auto& clip = m.clips[""];
+    clip.frame_count = 1;
+    clip.tracks.resize(8);
+    for (std::size_t b = 0; b < 8; ++b) {
+        assets::BonePose p;
+        p.translation = at[b];
+        clip.tracks[b].push_back(p);
+    }
+    std::int32_t neck = -1, head = -1;
+    REQUIRE(find_head_look_bones(m, neck, head));
+    CHECK(neck == 4); // the chain's last, the head's parent
+    CHECK(head == 5);
+    CHECK(head_look_neck_chain(m, neck) == 3);
+    HeadLookState st;
+    REQUIRE(prepare_head_look(st, m));
+    CHECK(st.neck_chain == 3);
+
+    // A quarter turn left: each neck bone a third of the neck's share (9 degrees), the head the rest; the nose ends
+    // to the left, the clavicle stays.
+    const auto rest = rest_pose(m);
+    auto world = rest;
+    st.yaw = 90.0f * kDeg;
+    HeadLook look = head_look_pose(st);
+    apply_head_look(m, look, world);
+    for (int i = 0; i < 3; ++i) {
+        const float a = 9.0f * static_cast<float>(i + 1) * kDeg;
+        check_near(glm::vec3(world[static_cast<std::size_t>(2 + i)][0]), {std::cos(a), std::sin(a), 0.0f});
+        check_near(origin_of(world[static_cast<std::size_t>(2 + i)]), origin_of(rest[static_cast<std::size_t>(2 + i)]));
+    }
+    check_near(origin_of(world[6]), {0.0f, 0.3f, 6.0f});
+    CHECK(world[7] == rest[7]);
+
+    // Looking up 30 degrees: the chain curves back, the nose points up 30 all the same.
+    world = rest;
+    st.yaw = 0.0f;
+    st.pitch = 30.0f * kDeg;
+    look = head_look_pose(st);
+    apply_head_look(m, look, world);
+    const glm::vec3 nose = origin_of(world[6]) - origin_of(world[5]);
+    check_near(nose, 0.3f * glm::vec3(std::cos(30.0f * kDeg), 0.0f, std::sin(30.0f * kDeg)));
+    CHECK(origin_of(world[5]).x < 0.0f); // the head tipped back with the neck
+
+    // One HEAD_NECK bone with the clavicles under it (the bat's): a chain of one, the clavicles staying.
+    m.bone_names[2] = "CHEST_CHEST05";
+    m.bone_names[3] = "SPINE_SPINE01";
+    CHECK(head_look_neck_chain(m, 4) == 1);
+    m.parents[7] = 4;
+    HeadLookState bat;
+    REQUIRE(prepare_head_look(bat, m));
+    CHECK(bat.neck == 4);
+    CHECK(bat.neck_chain == 1);
+    world = rest_pose(m);
+    const auto bat_rest = world;
+    bat.yaw = 90.0f * kDeg;
+    apply_head_look(m, head_look_pose(bat), world);
+    CHECK(world[7] == bat_rest[7]);
 }
 
 TEST_CASE("Head tracking: the turn moves the head and what hangs from it, not the shoulders") {

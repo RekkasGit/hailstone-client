@@ -1,6 +1,7 @@
 #include "render/head_look.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <string_view>
 
@@ -73,7 +74,8 @@ bool eqg_head(std::string_view name) {
 // A child of the neck beside the head that is the head's: a WLD jaw (JA*, the wolf's), an EQG HEAD_* bone (HRS's
 // HEAD_PTAIL_TOP, KNG's HEAD_HAIR01).
 bool part_of_head(const assets::CharacterModel& model, std::string_view name) {
-    return model.eqg ? istarts_with(name, "HEAD_") : tag_of(name).starts_with("JA");
+    if (model.eqg) return istarts_with(name, "HEAD_") && !istarts_with(name, "HEAD_NECK");
+    return tag_of(name).starts_with("JA");
 }
 
 // Turns `m` by `r` about the point `pivot` (all in the model's space).
@@ -185,10 +187,28 @@ bool find_head_look_bones(const assets::CharacterModel& model, std::int32_t& nec
     // froglok's second neck bone), NE, NE2, NE20 (the old-world rigs). A head on the chest or the pelvis (a spider's,
     // a fish's, a dragon's HEAD_NECK chain) is its body's front: it does not turn.
     const std::string_view neck_name = model.bone_names[static_cast<std::size_t>(parent)];
-    if (model.eqg ? !istarts_with(neck_name, "NECK") : !tag_of(neck_name).starts_with("NE")) return false;
+    // On EQG also HEAD_NECK, HEAD_NECK05: the last of a HEAD_NECK chain on the chest (a dragon's, a bat's;
+    // head_look_neck_chain).
+    if (model.eqg ? !istarts_with(neck_name, "NECK") && !istarts_with(neck_name, "HEAD_NECK")
+                  : !tag_of(neck_name).starts_with("NE"))
+        return false;
     neck = parent;
     head = h;
     return true;
+}
+
+std::int32_t head_look_neck_chain(const assets::CharacterModel& model, std::int32_t neck) {
+    const auto name = [&](std::int32_t b) -> std::string_view {
+        if (b < 0 || static_cast<std::size_t>(b) >= model.bone_names.size()) return {};
+        return model.bone_names[static_cast<std::size_t>(b)];
+    };
+    if (!model.eqg || !istarts_with(name(neck), "HEAD_NECK")) return 1;
+    std::int32_t count = 1;
+    for (std::int32_t at = model.parents[static_cast<std::size_t>(neck)];
+         count < head_look_limits::kMaxNeckChain && istarts_with(name(at), "HEAD_NECK");
+         at = model.parents[static_cast<std::size_t>(at)])
+        ++count;
+    return count;
 }
 
 bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
@@ -196,6 +216,7 @@ bool prepare_head_look(HeadLookState& st, const assets::CharacterModel& model) {
         st = {};
         st.model = &model;
         if (find_head_look_bones(model, st.neck, st.head)) {
+            if (st.neck >= 0) st.neck_chain = head_look_neck_chain(model, st.neck);
             if (model.key_head >= 0) {
                 st.neck_at = model.key_neck_at;
                 st.head_at = model.key_head_at;
@@ -246,6 +267,7 @@ HeadLook head_look_pose(const HeadLookState& st) {
     look.head = st.head;
     look.neck_at = st.neck_at;
     look.head_at = st.head_at;
+    look.neck_chain = st.neck_chain;
     look.yaw = st.yaw;
     look.pitch = st.pitch;
     return look;
@@ -277,14 +299,29 @@ void apply_head_look(const assets::CharacterModel& model, const HeadLook& look, 
                            glm::angleAxis(-look.pitch, glm::vec3(0.0f, 1.0f, 0.0f));
     glm::quat head_turn = turn;
     if (look.neck >= 0 && static_cast<std::size_t>(look.neck) < n) {
-        const auto neck = static_cast<std::size_t>(look.neck);
-        const glm::quat neck_turn = glm::slerp(glm::quat(1.0f, 0.0f, 0.0f, 0.0f), turn, head_look_limits::kNeckShare);
-        const glm::vec3 pivot(world[neck] * glm::vec4(look.neck_at, 1.0f));
-        world[neck] = about(world[neck], neck_turn, pivot);
-        for (std::size_t b = 0; b < n; ++b)
-            if (under[b]) world[b] = about(world[b], neck_turn, pivot);
+        // The neck bones from the base of a chain (HeadLook::neck_chain) up to the head's parent.
+        std::array<std::size_t, head_look_limits::kMaxNeckChain> chain{};
+        std::size_t count = 0;
+        for (std::int32_t at = look.neck; at >= 0 && static_cast<std::size_t>(at) < n &&
+                                          count < static_cast<std::size_t>(std::max(look.neck_chain, 1)) &&
+                                          count < chain.size();
+             at = model.parents[static_cast<std::size_t>(at)])
+            chain[count++] = static_cast<std::size_t>(at);
+        std::reverse(chain.begin(), chain.begin() + static_cast<std::ptrdiff_t>(count));
+        // The neck's share spread evenly over them, each about its own joint, base first, carrying the ones above
+        // it and the head; the last's joint is HeadLook::neck_at (an M2 neck's pivot).
+        const glm::quat identity(1.0f, 0.0f, 0.0f, 0.0f);
+        const glm::quat each = glm::slerp(identity, turn, head_look_limits::kNeckShare / static_cast<float>(count));
+        for (std::size_t i = 0; i < count; ++i) {
+            const std::size_t bone = chain[i];
+            const glm::vec3 at = i + 1 == count ? look.neck_at : glm::vec3(0.0f);
+            const glm::vec3 pivot(world[bone] * glm::vec4(at, 1.0f));
+            for (std::size_t j = i; j < count; ++j) world[chain[j]] = about(world[chain[j]], each, pivot);
+            for (std::size_t b = 0; b < n; ++b)
+                if (under[b]) world[b] = about(world[b], each, pivot);
+        }
         // The head takes the rest, so the whole turn is `turn`.
-        head_turn = turn * glm::inverse(neck_turn);
+        head_turn = turn * glm::inverse(glm::slerp(identity, turn, head_look_limits::kNeckShare));
     }
     const glm::vec3 pivot(world[head] * glm::vec4(look.head_at, 1.0f));
     for (std::size_t b = 0; b < n; ++b)
