@@ -1,5 +1,6 @@
 #include "render/ao_half_extent.h"
 #include "render/rhi.h"
+#include "render/opengl/shadow_stubs.h"
 #include "render/sun_shafts.h"
 
 #include <algorithm>
@@ -604,7 +605,7 @@ struct Renderer {
 
     void attach(GLuint program, GLenum stage, const char* source) {
         const auto shader = gl.CreateShader(stage);
-        std::string text = source;
+        std::string text = opengl::with_shadow_stubs(source);
         if constexpr (kWeb) // the same shaders pass as GLSL ES 3.00, which wants its precisions named
             text.replace(0, text.find('\n'), "#version 300 es\nprecision highp float;\nprecision highp int;\n"
                                              "precision highp sampler2D;\nprecision highp sampler3D;\n"
