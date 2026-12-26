@@ -732,7 +732,7 @@ public:
         // (/debug_animinfo) cannot catch; 5 seconds unless given (1 to 30), `off` stops it, and so does leaving the
         // zone (poll_debug_animtrace).
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_animtrace", [this](std::string_view args) {
-            if (!conn_ || !actor_renderer_) return;
+            if (!conn_ || !drawn_actors()) return;
             if (screen_ != Screen::InGame) return conn_->ui_message("[debug_animtrace] Only in a zone.");
             // One word: "1 0" is not 10.
             const auto first = args.find_first_not_of(" \t");

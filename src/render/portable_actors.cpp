@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <limits>
 #include <numeric>
 #include <random>
@@ -1606,6 +1607,16 @@ std::vector<std::string> PortableActors::describe_animation(std::uint32_t id) co
     const assets::CharacterModel* model = drawn_model(id);
     if (!model) return {};
     return describe_pose(*model, state_->actors.at(id).pose);
+}
+
+std::string PortableActors::trace_animation(std::uint32_t id) const {
+    if (!drawn_model(id)) return {};
+    const Actor& actor = state_->actors.at(id);
+    const ActorDraw& a = actor.draw;
+    std::string line;
+    for (const auto& part : describe_clips(*drawn_model(id), actor.pose)) line += part + "; ";
+    return line + std::format("at ({:.2f}, {:.2f}, {:.2f}) heading {:.3f}", a.position.x, a.position.y, a.position.z,
+                              a.yaw);
 }
 
 bool PortableActors::drawn_transform(std::uint32_t id, glm::mat4& world) const {
