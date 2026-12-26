@@ -288,6 +288,12 @@ public:
     // (render/temporal.h jittered), zero without it. Valid from begin_frame_commands. Picking, the name plates and the
     // sun's place on the screen take the projection without it.
     glm::vec2 projection_jitter() const { return jitter_ndc_; }
+    // The calm distance beside SMAA (shaders/far_steady.glsl): whether this context draws with it, so the zone takes its
+    // builds of zone.vert and zone.frag (steady_*). Changes in set_scene_options only.
+    bool far_steady() const { return far_steady_; }
+    // This frame's jitter of the zone's far ground and buildings alone, in NDC; zero without far_steady and while the
+    // camera rests. Valid from begin_frame_commands.
+    glm::vec2 far_jitter() const { return far_jitter_ndc_; }
     // This frame's camera without the jitter: the motion vectors and the history follow it. A frame that does not give
     // it is drawn without the temporal upscaler (FSR 1 below a render scale of 1) and the history is dropped. Call
     // before begin_overlay.
@@ -911,6 +917,8 @@ private:
     std::uint32_t history_index_ = 0;
     glm::vec2 jitter_px_{0.0f};  // this frame's jitter, scene pixels
     glm::vec2 jitter_ndc_{0.0f}; // the same in NDC (projection_jitter)
+    bool far_steady_ = false;
+    glm::vec2 far_jitter_ndc_{0.0f};
     Image water_color_; // begin_translucent's copies: the scene's colour,
     Image water_depth_; // and its depth (sample 0)
     bool water_copy_full_ = false; // water_color_ has the scene's size, not one texel

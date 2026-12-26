@@ -7,6 +7,7 @@
 #include "render/ray_lighting.h"
 #include "render/actor_renderer.h"
 #include "render/object_renderer.h"
+#include "render/far_reach.h"
 #include "render/depth_tiles_pass.h"
 #include "render/zone_visibility.h"
 #include "render/lighting_plus.h"
@@ -616,23 +617,31 @@ ZoneRenderer::~ZoneRenderer() {
 
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
                                                 std::uint32_t max_images, ZoneStreamLimits limits, bool gpu_mips,
-                                                bool drop_empty_leaves) {
+                                                bool drop_empty_leaves, bool far_reach) {
     PreparedPtr prepared(new Prepared, {[](Prepared* p) { delete p; }});
     if (!build_zone(*prepared, zone, options, max_images, limits, drop_empty_leaves)) return nullptr;
     prepare_zone_texture_levels(prepared->images, gpu_mips);
     zone_build_mark("texture levels", prepared->started);
+    if (far_reach) {
+        // Last: it writes light_or_sway.w, which the build reads.
+        const auto start = std::chrono::steady_clock::now();
+        render::far_reach(*prepared);
+        log::debug("zone build: far reach in {:.1f} ms",
+                   std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
     return prepared;
 }
 
 ZoneRenderer::DeviceInputs ZoneRenderer::device_inputs(VkContext& vk) {
-    return {vk.caps().max_sampled_images, texture_stream_limits(vk), zone_gpu_mips(vk),
-            vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT};
+    const bool one_sample = vk.scene_samples() == VK_SAMPLE_COUNT_1_BIT;
+    return {vk.caps().max_sampled_images, texture_stream_limits(vk), zone_gpu_mips(vk), one_sample,
+            one_sample && vk.scene_options().upscaler == Upscaler::Fsr1};
 }
 
 ZoneRenderer::PreparedPtr ZoneRenderer::prepare(const assets::Zone& zone, const ZoneRenderOptions& options,
                                                 const DeviceInputs& device) {
     return prepare(zone, with_ground_layers(options), device.max_images, device.limits, device.gpu_mips,
-                   device.drop_empty_leaves);
+                   device.drop_empty_leaves, device.far_reach);
 }
 
 void ZoneRenderer::prepare_light_grid(Prepared& prep, const assets::Zone& zone, bool shadow_keys) {
@@ -1054,6 +1063,22 @@ void ZoneRenderer::set_lighting(const SceneLighting& lighting) {
     l.direction = scene_.lighting.direction;
     l.bounce = scene_.lighting.bounce;
     scene_.lighting = l;
+    follow_far_steady();
+}
+
+void ZoneRenderer::follow_far_steady() {
+    if (!layout_ || pipelines_steady_ == vk_.far_steady()) return;
+    std::vector<VkPipeline> old;
+    for (VkPipeline* p : {&pipelines_[0], &pipelines_[1], &pipelines_[2], &ground_blend_pipelines_[0],
+                          &ground_blend_pipelines_[1], &depth_pipeline_, &depth_solid_pipeline_,
+                          &opaque_equal_pipeline_, &light_pipeline_, &opaque_light_pipeline_, &ground_pipeline_,
+                          &ground_equal_pipeline_, &ground_light_pipeline_}) {
+        if (*p) old.push_back(std::exchange(*p, VK_NULL_HANDLE));
+    }
+    vk_.retire([d = vk_.device(), old = std::move(old)] {
+        for (VkPipeline p : old) vkDestroyPipeline(d, p, nullptr);
+    });
+    create_pipelines(shader_dir_);
 }
 
 void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
@@ -1065,10 +1090,16 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
     li.pSetLayouts = set_layouts;
     li.pushConstantRangeCount = 1;
     li.pPushConstantRanges = &pc;
-    check_created(vkCreatePipelineLayout(d, &li, nullptr, &layout_), layout_, "vkCreatePipelineLayout");
+    if (!layout_)
+        check_created(vkCreatePipelineLayout(d, &li, nullptr, &layout_), layout_, "vkCreatePipelineLayout");
 
-    PipelineShader vs(d, scene_shader(vk_, shader_dir, "zone.vert.spv"));
-    PipelineShader fs(d, scene_shader(vk_, shader_dir, "zone.frag.spv"));
+    // The calm distance's builds are never the temporal upscaler's (scene_motion): it needs a frame without one.
+    shader_dir_ = shader_dir;
+    pipelines_steady_ = vk_.far_steady();
+    PipelineShader vs(d, pipelines_steady_ ? shader_dir / "steady_zone.vert.spv"
+                                           : scene_shader(vk_, shader_dir, "zone.vert.spv"));
+    PipelineShader fs(d, pipelines_steady_ ? shader_dir / "steady_zone.frag.spv"
+                                           : scene_shader(vk_, shader_dir, "zone.frag.spv"));
     VkPipelineShaderStageCreateInfo stages[2]{};
     stages[0] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_VERTEX_BIT, vs, "main", nullptr};
     stages[1] = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO, nullptr, 0, VK_SHADER_STAGE_FRAGMENT_BIT, fs, "main", nullptr};
@@ -1267,7 +1298,7 @@ void ZoneRenderer::create_pipelines(const std::filesystem::path& shader_dir) {
             create_light_pipelines(shader_dir, info, spec_value.light_only, spec_value.light_fetched,
                                    [&] { make_ground_pipeline(ground_light_pipeline_, "zone ground (light read)"); });
     }
-    if (mirror_slot_) {
+    if (mirror_slot_ && !mirror_pipeline_) {
         PipelineShader mirror_vs(d, shader_dir / "zone_mirror.vert.spv");
         PipelineShader mirror_fs(d, shader_dir / "zone_mirror.frag.spv");
         stages[0].module = mirror_vs;
@@ -1454,6 +1485,7 @@ std::uint64_t ZoneRenderer::begin_draw(const FrameInfo& frame, const glm::mat4& 
     scene_.view_proj = view_proj;
     scene_.fog_color = glm::vec4(view.fog_color, 1.0f);
     scene_.camera_pos = glm::vec4(camera_pos, 1.0f);
+    scene_.far_jitter = glm::vec4(vk_.far_jitter(), 0.0f, 0.0f);
     lod_eye_ = camera_pos;
     scene_.fog = glm::vec4(view.fog_start, view.fog_end, effect_scroll_seconds(time_ms), view.fog_density);
     if (wind_frame_ != vk_.frames_begun()) {
