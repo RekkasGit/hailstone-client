@@ -289,6 +289,61 @@ These are not in the original client.
 | `/chattabs left`, `/chattabs right` | Move the current tab one place in its window. |
 | `/chattabs detach`, `/chattabs move <window ID>`, `/chattabs combine` | Give the current tab its own window, move it to another window, or bring all tabs into the current window. |
 
+## Broadcast commands
+
+Hailstone's own: run a command on your other clients on this computer, whether they have a window or run as headless
+boxes. They are E3's `/e3bc` commands under another name, and need neither E3 nor any script. They reach Hailstone
+clients on this computer only, playing on the same server; E3 on MacroQuest does not hear them.
+
+| Your other clients | This one too | Which characters |
+|---|---|---|
+| `/hsbc <line>`, `/hsbca <line>` | `/hsbcaa <line>` | All |
+| `/hsbcz <line>` | `/hsbcza <line>` | Those in your zone |
+| `/hsbcg <line>` | `/hsbcga <line>` | Your group |
+| `/hsbcgz <line>` | `/hsbcgza <line>` | Your group, in your zone |
+| `/hsbcr <line>` | `/hsbcra <line>` | Your raid |
+| `/hsbcrz <line>` | `/hsbcraz <line>` | Your raid, in your zone |
+
+| Command | What it does |
+|---|---|
+| `/hsbct <character> <line>` | Run the line on the client that plays that character. It says so when none does. |
+| `/hsbcchannel <channel> <line>` | Run the line on the characters that joined the channel, yours too if it did. |
+| `/hsbcjoin <channel>`, `/hsbcjoin`, `/hsbcleave <channel>` | Join a channel, list those joined, leave one. Kept for each character. |
+
+**The line.** A line that starts with `/` is a command; anything else is shown as a chat line on those clients and
+yours. Quotes are kept: `/hsbcaa /cast "Complete Heal"`.
+
+**Filters** pick characters out of those a command reaches. Put them anywhere in the line, in quotes when they hold
+more than one word: `/hsbcga /stand "/only|toon01 war clr"`.
+
+| Filter | Who runs the line |
+|---|---|
+| `/only\|<who>` | Nobody but these. |
+| `/not\|<who>` | Everybody but these. |
+| `/include\|<who>` | These too, though `/only` or `/not` leaves them out. |
+| `/exclude\|<who>` | Not these, though the others let them in. |
+
+`<who>` is names, class short names (`WAR`, `CLR`), `me` (the sender) and the groups `Healers`, `Tanks`, `Melee`,
+`Casters`, `Ranged`, `Plate`, `Chain`, `Leather` and `Silk`, in any case. A filter that gives the character's name counts
+over one that gives its class or group.
+
+**`${...}`** is read by the client that sends the line. Write `$\{...}` to have each client that runs it read its own:
+`/hsbcaa /hsbc My mana is $\{Me.PctMana}`.
+
+**When it runs.** On the next frame, casting or not; a command of E3's then waits for E3, as `/e3bc` does. There is no
+age limit: what comes while a character zones runs once it is in, and the zone commands then ask whether it is in the
+sender's zone. Commands still waiting when a character camps out or loses its connection are dropped.
+
+**Rules.** The server's command rules hold on both ends: for the broadcast command where it is sent (the
+`broadcast_commands` group, docs/plugins.md "Command policy") and for the line where it runs. A line a script or
+plugin sends runs with that add-on's permissions.
+
+**Differences from E3:** quotes survive; `/include` and `/exclude` work beside a class name, and `/exclude` on its own; a
+group or raid is the sender's as it stands when the line is sent; text without a `/` is a chat line in every command.
+`/e3GlobalBroadcast` has no counterpart: use `/hsbcaa`.
+
+`hailstone.ini` `broadcast.network = off` turns them off for a client, at its next start.
+
 ## Add-on and script commands
 
 The client's MacroQuest-style layer adds these (docs/plugins.md, docs/navigation.md). When a script or plugin runs

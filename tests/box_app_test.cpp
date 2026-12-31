@@ -142,6 +142,7 @@ struct BoxRig {
             s.plugin_autoload = "";
             s.script_autoload = std::move(scripts);
             s.actors_network = false;
+            s.broadcast_network = false;
         }
         s.host = "127.0.0.1";
         s.port = server.login.port();

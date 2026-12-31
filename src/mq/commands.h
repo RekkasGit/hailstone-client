@@ -96,6 +96,9 @@ public:
     // .cfg files due at one moment (app/automation.cpp: AutoExec, InGame, zoned ...), in order, as the player's lines,
     // under one budget of kMaxCfgLines. A refused file's chat line is said instead.
     void run_cfg_files(const std::vector<CfgLoad>& files);
+    // A command line whose ${...} were read already (a broadcast command's, by the client that sent it): run as it
+    // is, for whoever is the caller now. What the command runs in turn (a bind's own lines) is parsed as always.
+    void run_expanded(const std::string& line);
 
 private:
     void filter(std::string& line, plugin::Flow& flow);

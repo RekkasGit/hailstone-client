@@ -769,7 +769,8 @@ A handler cannot wait: `mq.delay` there is an error ("an actor handler cannot wa
 line, and the script runs on, as in MQ. `mq.exit` in a handler ends the script.
 
 **Between clients.** Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
-file, `actors/<uuid>.peer`, holding its process, port, account, server and character. The file is written when the
+file, `actors/<uuid>.peer`, holding its process, port, account, server and character, and whether it takes the
+actors' messages and the broadcast commands. The file is written when the
 client starts and again when one of those changes; nothing rewrites it to say the client is still there.
 
 - **Liveness.** While it runs, a client holds an OS lock on `actors/<uuid>.lock`, which the system lets go when the
@@ -788,8 +789,10 @@ client starts and again when one of those changes; nothing rewrites it to say th
 - Any program you run can read the presence files and listen in, as it can read the rest of Hailstone's folder.
 - A message sent before another client has subscribed does not reach it. ZeroMQ connects in the background, within
   about a second of the new client's first presence file.
-- `hailstone.ini` `actors.network = off` keeps a client's scripts to themselves.
-- A build made with `-DHAILSTONE_ACTORS_ZMQ=OFF` has no mesh at all.
+- `hailstone.ini` `actors.network = off` keeps a client's scripts to themselves. The broadcast commands
+  (docs/commands.md "Broadcast commands") go over the same sockets on a topic of their own, which no script can send on
+  or read, with a switch of their own, `broadcast.network`.
+- A build made with `-DHAILSTONE_ACTORS_ZMQ=OFF` has no mesh at all, and no broadcast commands.
 
 **Hailstone changes** from MQ:
 
@@ -3428,6 +3431,7 @@ The built-in groups are:
 | `non_rof2` | Hailstone's built-in extended commands |
 | `movement_automation` | `/nav`, `/afollow`, `/moveto`, `/stick`, `/face`, `/look`, `/keypress` |
 | `command_helpers` | `/beep`, `/ctrlkey`, `/docommand`, `/echo`, `/invoke`, `/loadcfg`, `/nomodkey`, `/noparse`, `/popcustom`, `/popup`, `/popupecho`, `/shiftkey`, `/squelch`, `/timed` |
+| `broadcast_commands` | `/hsbc` and the other commands that run a line on the player's other clients (docs/commands.md "Broadcast commands") |
 | `addon_commands` | Commands registered by add-ons |
 
 Use `default = deny` and `allow` or `allow_groups` for an allowlist. Without command rules, all commands retain
