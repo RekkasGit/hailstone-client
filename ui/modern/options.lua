@@ -1328,6 +1328,8 @@ local function graphicsTab()
           "How far the blades of Hailstone's grass turn their flat side to the camera, which makes it look fuller (modern lighting). 0% is not at all.")
         slider("grass_moss_height", "Moss Grass Height", 25, 100, pct,
           "How tall Hailstone's grass stands on moss, next to its height on other ground. Only the Ruined City of Dranik, the Bloodfields and the Causeway say where their moss is. 100% is as tall as the rest; shorter shows more of the ground.")
+        check("grass_snow", "Snow Buries Grass",
+          "As snow settles, Hailstone's grass shortens and thins to one length and density near and far, so white ground shows between the blades and none appear or change size as you run. It grows back as the snow melts (modern lighting).")
         slider("grass_fade_amount", "Fade Out Amount", 0, 100, pct,
           "How far the grass shrinks into the ground at End Distance (Grass - Far) and past Slope Fade Distance, and the other plants at the edge of Flora Distance. 100% is all the way, so none appears suddenly as you move. 0% turns the fade off: grass keeps its full height all the way, and appears at the edge as you move.")
         if API.settings.Option("grass_fade_amount") ~= 0 then

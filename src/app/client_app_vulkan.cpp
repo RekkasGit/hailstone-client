@@ -618,7 +618,7 @@ void ClientApp::record_scene(const SceneFrame& input, render::FrameInfo& target,
             }
             if (flora_renderer_ && grass_) {
                 flora_renderer_->set_reach(flora_reach_);
-                flora_renderer_->set_density({static_cast<float>(grass_density_) / 100.0f, static_cast<float>(grass_density_far_) / 100.0f});
+                flora_renderer_->set_density(lawn_density(modern));
                 flora_renderer_->set_lawn_look(lawn_look_);
                 flora_renderer_->set_moss_height(static_cast<float>(grass_moss_height_) / 100.0f);
                 flora_renderer_->set_length(static_cast<float>(grass_length_) / 100.0f, static_cast<float>(grass_length_far_) / 100.0f);

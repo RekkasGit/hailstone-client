@@ -1368,6 +1368,7 @@ local PAGES = {
       optionRow("Blade width", "grass_blade_width", { 25, 300, 5, " %" }),
       optionRow("Face camera", "grass_face", { 0, 100, 10, " %" }),
       optionRow("Moss grass height", "grass_moss_height", { 25, 100, 5, " %" }),
+      optionRow("Snow buries grass", "grass_snow", "bool"),
       optionRow("Fade out amount", "grass_fade_amount", { 0, 100, 10, " %" }),
       optionRow("Fade out length", "grass_fade_length", { 0, 100, 5, " %" }),
       optionRow("Slope limit (Apply)", "grass_slope_limit", { 45, 90, 5, " degrees" }),

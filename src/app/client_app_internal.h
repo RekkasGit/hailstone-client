@@ -1553,6 +1553,20 @@ public:
             conn_->ui_message(left_out.empty() ? "[debug_tile_memory] every part on (parts: " + names + ")"
                                                : "[debug_tile_memory] off: " + left_out + " (/debug_tile_memory on)");
         });
+        // /debug_snowgrass [on|off]: the grass as under settled snow, to look at it in any weather.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_snowgrass", [this](std::string_view args) {
+            const auto first = args.find_first_not_of(" \t");
+            const std::string_view word =
+                first == std::string_view::npos ? std::string_view{} : args.substr(first, args.find_last_not_of(" \t") - first + 1);
+            if (!word.empty() && word != "on" && word != "off") {
+                if (conn_) conn_->ui_message("Usage: /debug_snowgrass [on | off]");
+                return;
+            }
+            debug_snow_grass_ = word.empty() ? !debug_snow_grass_ : word == "on";
+            if (conn_)
+                conn_->ui_message(debug_snow_grass_ ? "[debug_snowgrass] on: the grass is drawn as under settled snow (/debug_snowgrass off)"
+                                                    : "[debug_snowgrass] off: the grass goes by the weather");
+        });
         // /debug_perf_gather [quick|stop]: the steps of app/perf_gather.h, each measured with the card's
         // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
@@ -3267,6 +3281,12 @@ private:
     // Close Grass Length and Far Grass Length (display.grass_length, display.grass_length_far; percent, render::lawn_length).
     int grass_length_ = GrassTweaks{}.length, grass_length_far_ = GrassTweaks{}.length_far;
     int grass_moss_height_ = GrassTweaks{}.moss_height; // display.grass_moss_height, percent (render::moss_grass_height)
+    // Snow Buries Grass (display.grass_snow; render::LawnDensity::snowed), and /debug_snowgrass: the grass as under settled
+    // snow, whatever the weather. Not saved.
+    bool grass_snow_ = GrassTweaks{}.snow != 0;
+    bool debug_snow_grass_ = false;
+    // The densities with the snow lying now, for either renderer's flora.
+    render::LawnDensity lawn_density(bool modern) const;
     render::LawnLook lawn_look_; // the lawn on slopes and from above (render::kLawnLookOptions)
     // Hailstone's Slope Limit (display.grass_slope_limit, degrees), and the limit the loaded zone's grass was grown by:
     // where they differ, Apply (Option "apply_graphics") has the frame loop load the zone again in place.

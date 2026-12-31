@@ -17,7 +17,7 @@ layout(push_constant) uniform Push {
     vec4 time; // x seconds, y the last frame's (the motion's); render::LawnTuning's z far_widening, w slope_start
     vec4 lod;    // x this draw's blades, y segments, z kLawnCell, w kLawnBladeWidth
     vec4 curve;  // x kLawnFull, y kLawnNear, z kLawnMid, w render::LawnLook::lean
-    vec4 counts; // xyz kLawnLods' blades at the grass densities (render::lawn_lod_blades), w render::LawnLook::face, and
+    vec4 counts; // xyz kLawnLods' blades at the grass densities (render::lawn_lod_count), w render::LawnLook::face, and
                  // render::kNativeLawn more in a native world, whose modern lawn is shaded as a meadow
 } pc;
 

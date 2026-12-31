@@ -65,19 +65,35 @@ inline constexpr float kLawnBladeWidth = 0.24f;
 // and [2]). The blades keep their width, so less is sparser (and cheaper) and more is thicker. One number is both.
 // `far_off` may be 0: the lawn then ends where it would have thinned to [1].
 inline constexpr float kMinGrassDensity = 0.25f, kMaxGrassDensity = 3.0f;
+// `snowed` (0..1, lawn_snowed): how far lying snow has buried it (Hailstone's own). It thins to one count of blades at every
+// distance and shortens to kSnowGrassLength, so white ground shows between the stubble and no blade comes, goes or
+// changes size as the player runs.
 struct LawnDensity {
     float full = 1.0f, far_off = 1.0f;
+    float snowed = 0.0f;
     constexpr LawnDensity(float both = 1.0f) : full(both), far_off(both) {}
-    constexpr LawnDensity(float near_by, float beyond) : full(near_by), far_off(beyond) {}
+    constexpr LawnDensity(float near_by, float beyond, float under_snow = 0.0f)
+        : full(near_by), far_off(beyond), snowed(under_snow) {}
 };
+// How far lying snow (WeatherLook::snow) has buried the lawn: from a tenth, and all the way by a half, the most a light
+// snowfall leaves on the ground.
+float lawn_snowed(float snow);
+// The share of that on ground of `slope` (dz/dx, dz/dy): snow lies on what faces up (shaders/weather.glsl snow_cover).
+float lawn_snow_lies(glm::vec2 slope);
+// Under it, near and far: the blades' length as a share of the ground's own height, and how much of the far count stands.
+inline constexpr float kSnowGrassLength = 0.25f, kSnowGrassDensity = 0.14f;
 // The options in percent (the Options window's sliders), clamped to 25 .. 300, and the far one's to 0 .. 300.
 inline int grass_density_percent(int percent) { return percent < 25 ? 25 : percent > 300 ? 300 : percent; }
 inline int grass_far_density_percent(int percent) { return percent < 0 ? 0 : percent > 300 ? 300 : percent; }
 // kLawnLods[k]'s blades at `density` (clamped to the bounds above): at least one but for a far density of 0, and never
-// more than kLawnLods[0]'s, as the lawn only thins with distance.
+// more than kLawnLods[0]'s, as the lawn only thins with distance. Under snow, lawn_lod_count's rounded up.
 std::uint32_t lawn_lod_blades(std::size_t k, LawnDensity density = {});
+// The same while snow settles or melts: from the level's own count to the one all levels share under it, [1]'s by
+// kSnowGrassDensity and at least one. A fraction, so the last blade shrinks away instead of vanishing. A far density of 0
+// still leaves nothing far off; the near lawn then goes by [1]'s usual count.
+float lawn_lod_count(std::size_t k, LawnDensity density = {});
 // How many of a patch's blades stand at distance `d`, smoothly fewer: kLawnLods[0]'s count to kLawnFull, [1]'s at
-// kLawnNear, [2]'s from kLawnMid (each at `density`, lawn_lod_blades). Fractional: the last one is part grown.
+// kLawnNear, [2]'s from kLawnMid (each at `density`, lawn_lod_count). Fractional: the last one is part grown.
 float lawn_blades(float d, LawnDensity density = {});
 // A blade's width at distance `d`: wider as there are fewer than the nearest draw's (by the square root), so a patch
 // keeps its cover, but no wider than one density for both would have it (lawn_widening, shaders/lawn_shape.glsl);
