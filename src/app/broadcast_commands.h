@@ -15,7 +15,8 @@
 //   one character      /hsbct <name>
 //   a channel          /hsbcchannel <channel>, /hsbcjoin [channel], /hsbcleave <channel>
 //
-// - The sender reads the line's ${...}; a $\{...} is read by each client that runs the line.
+// - The sender reads the line's ${...}; a $\{...} is read by each client that runs the line, and so is every ${...} of
+//   a command sent under /noparse, as in E3.
 // - /only|, /not|, /include| and /exclude| choose the characters (game/broadcast_filter.h).
 // - Text without a '/' is shown as a chat line rather than run.
 //
@@ -57,6 +58,7 @@ struct BroadcastEnv {
     std::function<void(const std::string& text)> say;       // a chat line, MQ's colour codes kept
     std::function<void(const std::string& line)> run;       // a line whose ${...} were read (mq::Commands::run_expanded)
     std::function<std::string(std::string_view)> expand;    // "${...}" read here
+    std::function<bool()> unparsed; // /noparse runs the line being sent (mq::Commands::unparsed); null: never
     // The other clients. Null `send`: broadcast commands are off or this build has no mesh, and the commands say so.
     std::function<void(std::vector<std::byte>)> send;
     std::function<std::vector<std::vector<std::byte>>()> receive;

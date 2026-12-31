@@ -327,8 +327,9 @@ more than one word: `/hsbcga /stand "/only|toon01 war clr"`.
 `Casters`, `Ranged`, `Plate`, `Chain`, `Leather` and `Silk`, in any case. A filter that gives the character's name counts
 over one that gives its class or group.
 
-**`${...}`** is read by the client that sends the line. Write `$\{...}` to have each client that runs it read its own:
-`/hsbcaa /hsbc My mana is $\{Me.PctMana}`.
+**`${...}`** is read by the client that sends the line, so everyone runs it with the sender's values. To have each client
+that runs it read its own, put `/noparse` in front, as with E3: `/noparse /hsbcaa /gsay ${Me.AltCurrency[2]}`. Or mix
+the two in one line, writing `$\{...}` for what each reads itself: `/hsbca /tell ${Me.Name} I have $\{Me.PctMana} mana`.
 
 **When it runs.** On the next frame, casting or not; a command of E3's then waits for E3, as `/e3bc` does. There is no
 age limit: what comes while a character zones runs once it is in, and the zone commands then ask whether it is in the

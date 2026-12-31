@@ -17,6 +17,8 @@
 #include "core/ini_file.h"
 #include "game/broadcast_filter.h"
 #include "game/mq_colors.h"
+#include "mq/commands.h"
+#include "mq/tlo.h"
 #include "mq_test_world.h"
 #include "net/actor_mesh.h"
 #include "net/broadcast_message.h"
@@ -57,6 +59,7 @@ struct Client {
     };
     std::vector<Ran> ran;
     std::vector<std::string> said;
+    std::function<bool()> unparsed;
     std::unique_ptr<app::BroadcastCommands> commands;
 
     Client(Machine& m, std::string name, std::uint32_t class_id) : machine(m) {
@@ -75,6 +78,7 @@ struct Client {
             hooks.command(l); // (a line that is a broadcast command itself goes on)
         };
         env.expand = [this](std::string_view text) { return text == "${Me.Name}" ? this->name() : std::string("NULL"); };
+        env.unparsed = [this] { return unparsed && unparsed(); };
         env.send = [this](std::vector<std::byte> bytes) {
             for (Client* c : machine.clients)
                 if (c != this) c->in.push_back(bytes);
@@ -187,6 +191,47 @@ TEST_CASE("Broadcast: only a $\\{...} is read by the client that runs the line")
     CHECK(game::expand_delayed_macros(R"(/say $\{Spawn[${Me.Name}].ID})", expand) == R"(/say $\{Spawn[${Me.Name}].ID})");
     CHECK(game::expand_delayed_macros(R"(/say $\{Me.Name)", expand) == R"(/say $\{Me.Name)");
     CHECK(asked.empty());
+}
+
+TEST_CASE("Broadcast: under /noparse each client that runs the line reads its ${...}, else the sender does") {
+    CHECK(game::delay_macros("/gsay ${Me.AltCurrency[${Me.Level}]} $5 {x}") ==
+          R"(/gsay $\{Me.AltCurrency[$\{Me.Level}]} $5 {x})");
+    CHECK(game::delay_macros(R"(/say $\{Me.Name})") == R"(/say $\{Me.Name})"); // marked already
+
+    Machine pc;
+    Client alice(pc, "Alice", kCleric), bob(pc, "Bob", kWarrior);
+    // MacroQuest's own command handling for the sender: /noparse, and ${...} read in any other line.
+    mq::Registry registry;
+    registry.add_tlo("Who", [](const mq::Context&, std::string_view) { return mq::Value::string("sender"); });
+    mq::Context context;
+    context.registry = &registry;
+    mq::CommandEnv ce;
+    ce.hooks = &alice.hooks;
+    ce.registry = &registry;
+    ce.context = [&]() -> const mq::Context& { return context; };
+    ce.run = [&](const std::string& line) {
+        std::string l = line;
+        alice.hooks.command(l);
+    };
+    mq::Commands commands(ce);
+    alice.unparsed = [&] { return commands.unparsed(); };
+
+    alice.type("/noparse /hsbcaa /gsay ${Me.Name}");
+    CHECK(alice.frame() == Lines{"/gsay Alice"});
+    CHECK(bob.frame() == Lines{"/gsay Bob"});
+    CHECK(alice.heard("=> all: /gsay ${Me.Name}")); // as typed
+    CHECK_FALSE(commands.unparsed());               // for that line alone
+    alice.type("/noparse /docommand /hsbct Bob /gsay ${Me.Name}");
+    CHECK(bob.frame() == Lines{"/gsay Bob"});
+
+    alice.type("/hsbcaa /gsay ${Who}");
+    CHECK(alice.frame() == Lines{"/gsay sender"});
+    CHECK(bob.frame() == Lines{"/gsay sender"});
+
+    // Text is shown as typed, as E3 shows it.
+    alice.type("/noparse /hsbc I have ${Me.Name}");
+    CHECK(bob.frame().empty());
+    CHECK(bob.heard("I have ${Me.Name}"));
 }
 
 TEST_CASE("Broadcast: a message goes through its bytes whole, and no prefix or junk of them decodes") {

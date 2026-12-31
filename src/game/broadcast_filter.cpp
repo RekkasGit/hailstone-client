@@ -163,6 +163,15 @@ bool broadcast_filters_take(std::span<const std::string> filters, std::string_vi
     return take;
 }
 
+std::string delay_macros(std::string_view line) {
+    std::string out;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        out += line[i];
+        if (line.substr(i).starts_with("${")) out += '\\';
+    }
+    return out;
+}
+
 std::string expand_delayed_macros(std::string_view line, const std::function<std::string(std::string_view)>& expand) {
     constexpr std::string_view kOpen = "$\\{";
     std::string out;

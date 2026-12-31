@@ -585,6 +585,7 @@ BroadcastEnv Automation::Impl::broadcast_env() {
     };
     b.run = [this](const std::string& line) { commands->run_expanded(line); };
     b.expand = [this](std::string_view text) { return mq::parse_macro_data(context(), text); };
+    b.unparsed = [this] { return commands->unparsed(); };
     if (mesh && env.broadcast_network) {
         b.send = [this](std::vector<std::byte> bytes) { mesh->send_command(std::move(bytes)); };
         b.receive = [this] { return mesh->receive_commands(); };

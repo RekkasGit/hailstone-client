@@ -135,10 +135,6 @@ void BroadcastCommands::send(const Scope& scope, std::string_view args) {
     m.server = env_.server_name ? env_.server_name() : std::string();
     m.same_zone = scope.zone;
     m.line = game::name_me_in_filters(rest, m.sender);
-    if (m.line.size() > net::broadcast::kMaxLine) {
-        say(std::format("{}: the line is too long.", scope.name));
-        return;
-    }
     if (plugin::caller_caps() != plugin::kCapAll || !plugin::caller_name().empty()) {
         m.restricted = true;
         m.caps = plugin::caller_caps();
@@ -198,6 +194,14 @@ void BroadcastCommands::send(const Scope& scope, std::string_view args) {
     // Text is shown to the sender as the others see it, below, so only a command is reported.
     const bool command = what.front() == '/';
     if (command) say(std::format("\at[hsbc]\ax => \ay{}\ax: {}", plain(audience), plain(m.line)));
+    // Under /noparse the ${...} are still as typed, and each client that runs the command reads its own. Marked here,
+    // where that is known: any other "${" in the line is a value's text, which no client may read. Text stays as
+    // typed, as in E3.
+    if (command && env_.unparsed && env_.unparsed()) m.line = game::delay_macros(m.line);
+    if (m.line.size() > net::broadcast::kMaxLine) {
+        say(std::format("{}: the line is too long.", scope.name));
+        return;
+    }
     if (others) env_.send(net::broadcast::encode(m));
     if (me || !command) {
         // The sender's own runs next frame, as the others' do, not inside the command that sent it.

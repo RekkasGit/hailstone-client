@@ -39,4 +39,7 @@ bool broadcast_filters_take(std::span<const std::string> filters, std::string_vi
 // does a $\{ that is not closed or that holds such text.
 std::string expand_delayed_macros(std::string_view line, const std::function<std::string(std::string_view)>& expand);
 
+// The line with each ${...} written $\{...}, so the clients that run it read it: a line sent under /noparse.
+std::string delay_macros(std::string_view line);
+
 } // namespace hailstone::game

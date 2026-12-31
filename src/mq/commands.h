@@ -99,6 +99,8 @@ public:
     // A command line whose ${...} were read already (a broadcast command's, by the client that sent it): run as it
     // is, for whoever is the caller now. What the command runs in turn (a bind's own lines) is parsed as always.
     void run_expanded(const std::string& line);
+    // /noparse is running the line now: a command it runs has its ${...} as written, not read yet.
+    bool unparsed() const { return noparse_; }
 
 private:
     void filter(std::string& line, plugin::Flow& flow);
