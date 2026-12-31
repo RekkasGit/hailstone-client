@@ -4116,8 +4116,16 @@ std::optional<bool> UiApi::child_checked(std::string_view screen, std::string_vi
     return c.checked;
 }
 
+std::string UiApi::window_name(std::string_view window) const {
+    std::string name = game::canonical_window(window);
+    if (impl_->window(name)) return name;
+    for (const auto& w : impl_->windows)
+        if (iequals(w->screen(), name)) return std::string(w->screen());
+    return name;
+}
+
 std::optional<mq::WindowChild> UiApi::window_child(std::string_view window, std::string_view child, bool rows) {
-    StockWindow* w = impl_->window(game::canonical_window(window));
+    StockWindow* w = impl_->window(window_name(window));
     if (!w) return std::nullopt;
     auto read = [&](std::string_view id) {
         mq::WindowChild out;
@@ -4145,10 +4153,10 @@ std::optional<mq::WindowChild> UiApi::window_child(std::string_view window, std:
     return out;
 }
 
-bool UiApi::window_shown(std::string_view window) const { return shown(game::canonical_window(window)); }
+bool UiApi::window_shown(std::string_view window) const { return shown(window_name(window)); }
 
 bool UiApi::show_window(std::string_view window, bool show) {
-    const std::string screen = game::canonical_window(window);
+    const std::string screen = window_name(window);
     if (!impl_->window(screen)) return false;
     this->show(screen, show);
     return true;

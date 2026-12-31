@@ -671,6 +671,10 @@ client):
   slots can be clicked with the window closed, which is what a script opens it for).
 - `bank1`..`bank24` (the window of the bag in that bank slot, `BankPack<n>`) and `enviro` (the open world container's,
   `WorldContainer`), as MacroQuest's. `/notify` takes these names too.
+- `inventory` is Hailstone's short name for `InventoryWindow`, in `/notify` too. MacroQuest does not know it: a script
+  that also runs there should use `InventoryWindow`.
+
+Names match in any letter case, as in MacroQuest.
 
 Any other name asks the client's stock windows (their own open state, kept whether or not anything is drawn), and
 is FALSE for a window the client does not have.

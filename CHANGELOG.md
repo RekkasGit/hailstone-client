@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scripts: `${Window[...]}` and `/notify` now find a window by its name in any letter case, as MacroQuest does. `${Window[inventorywindow].Open}` used to be FALSE with the window open. `inventory` also works, as Hailstone's short name for `InventoryWindow`.
 - Scripts: `${FindItem[...]}`, `${FindItemCount[...]}` and `${Me.ItemReady[...]}` now find an augment in an item inside a bag, and `${FindItemBank[...]}` and `${FindItemBankCount[...]}` one in an item inside a banked bag, as MacroQuest's do. Counts can be higher than before. `FindItem` and `Me.ItemReady` look at the cursor first.
 - Box sets start faster: a new set waits 1 second between starts and lets 6 characters log in or load at once (before, 3 seconds and 4). Sets you already have keep their own numbers; change them under **Options** on the Box set screen. The Gamepad interface's **Start** choices gain **Wait until ready, 6 at once**.
 - Zoning with an animation pack takes less time on **Dressing characters**. Hailstone keeps a pack's animations in memory after you leave a zone instead of reading them again for the next one, reads each file on several processor threads, and skips a donor race's animations when the race's own file has them. The kept animations stay in memory until you change or reload the pack.
