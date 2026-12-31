@@ -102,11 +102,9 @@ public:
     // An indexed impact effect attached to the single actor in an offscreen preview.
     void play_preview(std::uint32_t effect, const render::ActorDraw& draw, float height);
     void step_preview(const render::ActorDraw& draw, float dt);
-    // SpellParticleDensity (the Options window's combo): the emitters made from now on. initial_density() is the
-    // ini's, read at the start.
+    // SpellParticleDensity (the Options window's combo): the emitters made from now on.
     void set_density(float density) { settings_.density = std::clamp(density, 0.0f, 1.0f); }
     float density() const { return settings_.density; }
-    float initial_density() const { return initial_density_; }
     // Hailstone: crowded spell effects are thinned (render/spell_fill.h); `player` is the player's spawn id.
     void set_spell_fill(bool limited, std::uint32_t player) {
         spell_fill_.limited = limited;
@@ -173,7 +171,6 @@ private:
     game::ParticleSystem particles_;
     render::SpellFill spell_fill_;
     game::SpellParticleSettings settings_;
-    float initial_density_ = 1.0f;
     std::array<float, game::kSpellFxSourceCount> source_density_{1.0f, 1.0f, 1.0f};
     std::unique_ptr<render::ParticleRenderer> renderer_;
     std::unique_ptr<render::PortableParticles> portable_;

@@ -17,6 +17,7 @@
 #include <glm/packing.hpp>
 #include <glm/vec2.hpp>
 
+#include "app/light_tweak_book.h"
 #include "app/light_tweaks.h"
 #include "assets/model.h"
 #include "game/fog.h"
@@ -837,11 +838,12 @@ TEST_CASE("light tweaks: the presets, Default first, and Custom for sliders matc
     const LightTweaks o = kLightTweakPresets[1].values;
     CHECK(o == LightTweaks{40, 300, 700, 90, 80, 0, 10, 10});
     // Which the sliders match; one moved off them is Custom (past the presets).
-    CHECK(app::light_tweak_preset(d) == 0);
-    CHECK(app::light_tweak_preset(o) == 1);
+    const app::LightTweakBook book;
+    CHECK(book.entry(d) == 0);
+    CHECK(book.entry(o) == 1);
     LightTweaks moved = o;
     moved.ambient_light = 41;
-    CHECK(app::light_tweak_preset(moved) == kLightTweakPresets.size());
+    CHECK(book.entry(moved) == kLightTweakPresets.size());
     // Every preset's values lie in their sliders' ranges.
     for (const auto& p : kLightTweakPresets) {
         const LightTweaks& v = p.values;

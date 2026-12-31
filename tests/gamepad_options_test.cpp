@@ -447,6 +447,51 @@ TEST_CASE("UI packs (gamepad): Options > Display says Texture Studio is switched
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Options > Display adds a light tweak of the player's own and removes it") {
+    PackFixture f({{"options.section", "Display"}});
+    f.options = {{"light_tweaks", 2}, {"light_tweaks_own", 0}};
+    f.choices = {{"light_tweaks", {"Default", "True Dark", "Custom"}}};
+    std::string saved, removed;
+    f.s->host.save_light_tweak = [&](std::string_view name) -> std::string {
+        if (name == "q") return "Not that one.";
+        saved = name;
+        f.choices["light_tweaks"] = {"Default", "True Dark", saved, "Custom"};
+        f.options["light_tweaks_own"] = 1;
+        return {};
+    };
+    f.s->host.remove_light_tweak = [&](std::string_view name) {
+        removed = name;
+        f.choices["light_tweaks"] = {"Default", "True Dark", "Custom"};
+        f.options["light_tweaks_own"] = 0;
+        return true;
+    };
+    f.s->api.show("OptionsWindow", true);
+    f.s->frames(3);
+    REQUIRE(f.no_errors());
+    REQUIRE(f.drew("Add a light tweak"));
+    CHECK_FALSE(f.drew("Remove light tweak"));
+    f.click_row("light-tweak-add");
+    f.click("##kb2_1"); // q
+    f.click("##kbok");
+    CHECK(saved.empty());
+    CHECK(f.drew("Not that one."));
+    f.click_row("light-tweak-add");
+    f.click("##kb2_2"); // w
+    f.click("##kbok");
+    CHECK(saved == "w");
+    CHECK_FALSE(f.drew("Not that one."));
+    REQUIRE(f.drew("Remove light tweak"));
+    f.click_row("light-tweak-remove");
+    CHECK(removed.empty()); // asked first
+    f.click("##confirmno");
+    CHECK(removed.empty());
+    f.click_row("light-tweak-remove");
+    f.click("##confirmyes");
+    CHECK(removed == "w");
+    CHECK_FALSE(f.drew("Remove light tweak"));
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options > Display steps the animation pack, from hailstone.ini's own list too") {
     PackFixture f({{"options.section", "Display"}});
     f.options = {{"animation_pack", -1}};

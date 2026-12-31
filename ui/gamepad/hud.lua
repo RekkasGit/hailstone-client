@@ -719,7 +719,7 @@ end)
 local RANGES = { 150, 300, 600, 1200, 2400 }
 local mini = {
   zoom = tonumber(ui.GetSetting("minimap.zoom", "3")) or 3,
-  rotate = ui.GetSetting("minimap.rotate", "0") == "1",
+  rotate = ui.GetSetting("minimap.rotate", "1") == "1",
 }
 
 local function miniZoom(step)

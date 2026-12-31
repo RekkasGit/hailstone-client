@@ -340,13 +340,27 @@ TEST_CASE("Renderer module: a saved renderer that cannot be used falls back to V
         REQUIRE_FALSE(choice.menu().empty());
         CHECK(choice.menu().front().key == "vulkan");
     }
-    for (const char* name : {"vulkan", ""}) {
-        CAPTURE(name);
-        const RendererChoice choice(name, HAILSTONE_RENDERER_TREE);
-        CHECK(choice.name() == "vulkan");
-        CHECK(choice.notice().empty());
-        CHECK(std::string_view(choice.scene().build) == build_version());
-    }
+    const RendererChoice vulkan("vulkan", HAILSTONE_RENDERER_TREE);
+    CHECK(vulkan.name() == "vulkan");
+    CHECK(vulkan.notice().empty());
+    CHECK(std::string_view(vulkan.scene().build) == build_version());
+}
+
+TEST_CASE("Renderer module: with none saved the platform's default draws, or Vulkan without a notice where it is not installed") {
+    const RendererChoice choice("", HAILSTONE_RENDERER_TREE);
+    CHECK(choice.name() == choice.default_name());
+    CHECK(choice.notice().empty());
+    const auto installed = [&](std::string_view key) {
+        return std::ranges::any_of(choice.menu(), [&](const auto& option) { return option.key == key; });
+    };
+    CHECK(choice.default_name() == (installed(kDefaultRenderer) ? kDefaultRenderer : kFallbackRenderer));
+#ifdef _WIN32
+    CHECK(kDefaultRenderer == "dx12");
+#else
+    CHECK(kDefaultRenderer == "vulkan");
+#endif
+    REQUIRE_FALSE(choice.menu().empty());
+    CHECK(choice.menu().front().key == "vulkan"); // the list's order does not change with the default
 }
 
 #ifdef HAILSTONE_OPENGL_MODULE

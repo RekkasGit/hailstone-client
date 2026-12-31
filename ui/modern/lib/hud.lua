@@ -521,7 +521,7 @@ local function fadesMenuItem(key, opts)
   end
   if ui.MenuItem("Fades", on) then ui.SetSetting("hud.fades." .. key, on and "0" or "1") end
   if ui.IsItemHovered() then
-    ui.SetTooltip("Fade to the Options window's Fade-to Transparency when the mouse leaves (Options > Interface > Windows)")
+    ui.SetTooltip("Fade to the Options window's Fade-to Transparency when the mouse leaves (Options > Interface > HUD & Windows - Transparency)")
   end
 end
 

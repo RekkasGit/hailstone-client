@@ -3,7 +3,8 @@
 // Hailstone: particle sets. The six particle settings of the Options window (the spell, environment and actor
 // densities and the three per-source spell densities) can differ by the player's grouping: solo, in a group, in a
 // raid. Solo is the normal settings (display.<option>); the group and raid sets hold an entry per setting
-// (display.group.<option>, display.raid.<option>, a choice 0..3), and a setting with no entry follows the solo value.
+// (display.group.<option>, display.raid.<option>, a choice 0..3, or -1 to follow the solo value), and a setting with no
+// entry has its set's default.
 // The original has one value per setting; this is Hailstone's own (docs/graphics.md "Particle sets").
 
 #include <array>
@@ -30,9 +31,20 @@ inline constexpr std::array<std::string_view, kParticleSetOptionCount> kParticle
 
 // Each setting's value, 0 none .. 1 all (a density, or a choice's particle_density_value).
 using ParticleSetValues = std::array<float, kParticleSetOptionCount>;
-// A group or raid set's entries: a choice 0..3, or -1 for none (the solo value).
+// A group or raid set's entries: a choice 0..3, or -1 for the solo value.
 inline constexpr int kParticleSetSameAsSolo = -1;
 using ParticleSetChoices = std::array<int, kParticleSetOptionCount>;
+
+// What each setting is until the player picks one (0 off .. 3 high), in kParticleSetOptions' order. Fewer spell
+// particles than the original's full density, and in a raid the environment's alone.
+inline constexpr ParticleSetChoices kSoloParticleDefaults = {2, 2, 2, 2, 3, 2};
+inline constexpr ParticleSetChoices kGroupParticleDefaults = {2, 2, 2, 2, 3, 3};
+inline constexpr ParticleSetChoices kRaidParticleDefaults = {0, 0, 0, 0, 3, 0};
+inline constexpr int particle_set_default(ParticleSet s, std::size_t option) {
+    return s == ParticleSet::Raid    ? kRaidParticleDefaults[option]
+           : s == ParticleSet::Group ? kGroupParticleDefaults[option]
+                                     : kSoloParticleDefaults[option];
+}
 
 // The set in force: a raid over a group over solo.
 inline ParticleSet particle_set_for(bool in_group, bool in_raid) {
@@ -65,9 +77,9 @@ inline std::string particle_set_key(ParticleSet s, std::size_t option) {
     return "display." + std::string(particle_set_name(s)) + "." + std::string(kParticleSetOptions[option]);
 }
 
-// A saved entry's choice: 0..3, else (none, out of range) the solo value.
-inline int particle_set_choice(std::optional<int> saved) {
-    return saved && *saved >= 0 && *saved <= 3 ? *saved : kParticleSetSameAsSolo;
+// A saved entry's choice: 0..3 or kParticleSetSameAsSolo, else (none, out of range) `fallback`, the set's default.
+inline int particle_set_choice(std::optional<int> saved, int fallback) {
+    return saved && *saved >= kParticleSetSameAsSolo && *saved <= 3 ? *saved : fallback;
 }
 
 // The values in force: each set entry's choice over the solo value.

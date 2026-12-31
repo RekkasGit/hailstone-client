@@ -280,8 +280,8 @@ sweep a 0.25 sphere from the player's eye toward the camera's intended position 
 - **Toggle camera view** (TOGGLECAM, F9 by default) cycles first person → right shoulder → left shoulder →
   overhead → chase → user 1 → user 2 → tether → first person. From centered wheel-follow it goes to the right
   shoulder, and from isometric to overhead. FIRST_PERSON_CAMERA .. TETHER_CAMERA still pick their original views.
-- **Shoulder Offset** under Options > Controls > View (Gamepad: Options > Camera) sets the sideways distance as
-  a percentage of the zoom distance, saved per character as `display.shoulder_offset` (0–40%, default 25%).
+- **Shoulder Offset** under Options > Graphics & Display > Camera (Gamepad: Options > Camera) sets the
+  sideways distance as a percentage of the zoom distance, saved per character as `display.shoulder_offset` (0–40%, default 25%).
   Zero skips both shoulders for the original cycle and centers an active shoulder view. The offset follows the
   camera's horizontal right axis. A single sweep from the eye tests the full diagonal, including the offset.
 - Both shoulders use wheel-follow mouse look and zoom. From first person they start 8 units back and remember
@@ -862,7 +862,7 @@ worn stacks, then an empty worn slot, and only then calls PcZoneClient_AutoInven
 the stacks in the general slots in slot order, then in each bag that takes the item (merging only, @0x7e58a0, repeated
 by @0x7e5ee0 while a merge was partial), before it looks for a free general slot and then a free bag slot. So arrows
 with an empty ammo slot and a part stack in a quiver fill the ammo slot in RoF2 and top up the quiver in Hailstone.
-The option `pack_stacks_first` (hailstone.ini `game.pack_stacks_first`, Options > Gameplay "Auto-inventory Fills Pack
+The option `pack_stacks_first` (hailstone.ini `game.pack_stacks_first`, Options > Gameplay > Items & Loot "Auto-inventory Fills Pack
 Stacks First", on by default) switches it: off, the steps run in RoF2's order (1, 3, 2, 4).
 
 Each top-up is OP_MoveItem {cursor, slot, count moved}, which EQEmu's SwapItem merges; the last move is a whole one
@@ -882,7 +882,7 @@ the player's own bard song (`bard_song`), no OP_MoveItem goes out from a slot ot
 (Hailstone's line); a split, a stack merge or a move made for the player (sort, scripts) does nothing. A drop or swap
 from the cursor goes on, unlike RoF2's, as does OP_MoveMultipleItems, which EQEmu does not test.
 
-The option `cast_put_down` (hailstone.ini `game.cast_put_down`, Options > Gameplay "Put Down Items While Casting", on
+The option `cast_put_down` (hailstone.ini `game.cast_put_down`, Options > Gameplay > Casting & Buffs "Put Down Items While Casting", on
 by default) switches the slot click: off, `click_slot` does RoF2's test first and a left click on any slot it handles
 (a pickup, a put-down or swap, a trade or a corpse slot) does nothing, silently, during such a cast
 (`bard_cast_bard` on the player's class). The right click (`right_click_item_original`) already has RoF2's test in
@@ -1065,7 +1065,7 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - `can_use_memorized_spell_slot`: gems < 8, then g - 8 < the SPA 326 total. No profile or profile +0x340c: all.
 - The click needs now > gem timer and now > recovery; the tint needs not casting, a valid spell, now >= both and the
   linked timer ready. The focus reuse mod only shortens the overlay's total.
-- Hailstone (option `cast_reply_timeout`, hailstone.ini `game.cast_reply_timeout`, Options > Gameplay "Unlock Gems
+- Hailstone (option `cast_reply_timeout`, hailstone.ini `game.cast_reply_timeout`, Options > Gameplay > Casting & Buffs "Unlock Gems
   the Server Never Answers" in Modern or Options > Game in Gamepad, on by default): the client waits for the
   server's OP_ManaChange until the cast time plus the spell's recovery, at least 1.5 s
   (`GameConnection::kCastReplyGraceMs`), have passed since OP_CastSpell went out. A song is not timed. Past that the
@@ -1076,7 +1076,7 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
 - Hailstone: hovering a memorized gem shows a countdown ("Recast in") while its recast overlay is active. Both
   shipped packs and the C++ spell bar read it from the same display timer as the overlay (`hs.UI.spells.GemInfo`'s
   `left` field, in milliseconds), so the global recovery alone shows none.
-- Hailstone: **Spell Slot Details** (`show_extended_spell_data`, Modern Options > Interface or Gamepad Options > QoL; per character, on by default) adds recovery and recast times, range, area
+- Hailstone: **Spell Slot Details** (`show_extended_spell_data`, Modern Options > Interface > Items & Spells or Gamepad Options > QoL; per character, on by default) adds recovery and recast times, range, area
   range, each effect slot (MacroQuest's ParseSpellEffect text) and the landing and wear-off messages to Spell Info and
   the books' details. CSpellDisplayWnd::SetSpell shows none of them. With it, a detrimental spell also shows its
   resist type and adjustment (MacroQuest's names), and an instant one with mana its damage per mana: the losses of
@@ -1102,7 +1102,7 @@ hides the book unless it was open before, mode 2 goes on, else the cast window r
   Effect:" periwinkle `#8AA3FF`, and the words of an effect slot line pale aqua `#BFE6DC` (its numbers nested in
   gold). Those lines of
   the original's are coloured with Spell Slot Details off too; the extra lines come and go with it. Each colour can be
-  changed under **Nameplate, spell and map conveniences** in Modern's Options > Interface or in Gamepad's Options > QoL (`qol_color_label`, `_number`, `_duration`, `_message`, `_description`, `_recast`, `_effect`,
+  changed under **Items & Spells - Text Colors** in Modern's Options > Interface or in Gamepad's Options > QoL (`qol_color_label`, `_number`, `_duration`, `_message`, `_description`, `_recast`, `_effect`,
   `_slot_text`, 0xRRGGBB;
   hailstone.ini `qol.color_*` as RRGGBB, written only when not the default; -1 or Default Colors restores it). The
   older C++ item window shows plain text.
@@ -1129,7 +1129,7 @@ keepcasting), so this is how a bard changes songs (`GameConnection::cast_gem`).
 
 Buffs of an unknown spell are cleared on the way. GetEffect gives slot 0 for an index outside 0..96.
 
-A deliberate change from RoF2, option `emu_stacking` (hailstone.ini `game.emu_stacking`, Options > Gameplay "Server
+A deliberate change from RoF2, option `emu_stacking` (hailstone.ini `game.emu_stacking`, Options > Gameplay > Casting & Buffs "Server
 Buff Stacking", on by default): in steps 1 and 3 an SPA 254 is an empty effect slot that is passed over, as EQEmu's
 Mob::CheckStackConflict does, instead of the end of the spell's effects. The server decides whether a buff lands, and
 spells whose files leave empty slots before a real effect otherwise disagree with it: Project Lazarus's Brell's
@@ -1147,7 +1147,7 @@ overwrites the slot.
 The original memorizes a book spell onto a gem only when the gem is empty. Checked: HandleSpellLeftClick,
 StartSpellMemorization(slot, gem, bReplace 0) @0x75bf30.
 
-Enhancement (option `replace_gem_spell`, hailstone.ini `spells.replace_gem`, Options > Interface "Drop Replaces a
+Enhancement (option `replace_gem_spell`, hailstone.ini `spells.replace_gem`, Options > Interface > Items & Spells "Drop Replaces a
 Memorized Spell", on by default; `UiHost::gem_takes_book_spell`): a usable full gem takes it too. The gem keeps the
 old spell until 0 ticks; stock EQEmu's `Client::MemSpell` then forgets the old one (OP_MemorizeSpell 2, no "You
 forget") and memorizes the new.
@@ -1674,7 +1674,7 @@ Inspect. Each row runs its command's path (`/invite`, `/raidinvite`, the trade r
 /toggleinspect) and does nothing once the player has left. Invite to Group is greyed while we hold a group invitation
 (`/invite` would accept it).
 
-Modern Options > Interface "Player Right-Click Menu" (hailstone.ini `mouse.player_menu`, on by default) switches it off. With
+Modern Options > Interface > Targeting - Right-Click "Player Right-Click Menu" (hailstone.ini `mouse.player_menu`, on by default) switches it off. With
 context menus off (the ContextMenus option, or the player down) the original's right click happens; the gamepad's
 Interact keeps the original's.
 
@@ -1686,7 +1686,7 @@ target, as in RoF2 (CEverQuest::RightClickedOnPlayer, call at 0x537cf8). Merchan
 boat controls and corpse looting take priority. Click-to-move still walks into range before acting.
 
 The setting is on by default and saved in `hailstone.ini` as `mouse.right_click_consider`. In Modern it is under
-Options > Interface. In Gamepad it is under Options > Interface and applies to the mouse. The controller's
+Options > Interface > Targeting - Right-Click. In Gamepad it is under Options > Interface and applies to the mouse. The controller's
 Interact button and the `/click right target` command keep their existing interactions.
 
 A mouse right click on a corpse considers it when looting cannot start locally, such as when it is out of range or
@@ -2034,7 +2034,7 @@ spawn on the zone floor, the draw reuses that landing instead of a second zone-m
 
 #### Riding with classic models and illusions
 
-Hailstone lets players in playable forms ride with either classic or Luclin models, including when Options > Gameplay
+Hailstone lets players in playable forms ride with either classic or Luclin models, including when Options > Gameplay > Movement
 "Ride While Illusioned" (`game.illusion_mounts`, on by default) is off. Turning the option on also allows other forms
 to bypass the stock rider checks. With it off, those forms still need to satisfy PlayerClient_AttachRiderToMount
 (game/mounts.cpp): a model with a tunic point (races 1, 367 and 522 pass this check), and no human fallback for a
@@ -2274,7 +2274,7 @@ returned to the zone is targeted even if their corpse is still there.
 ## Click casting
 
 Open **EQ → Character → Click Casting** or type `/clickcast` to show or hide the editor. On Gamepad,
-use **All Windows → Character → Click Casting**. Both packs also offer **Options → Controls → Click Casting**.
+use **All Windows → Character → Click Casting**. Both packs also offer **Options → Controls → Click Casting** (Modern: in **Mouse - Clicking**).
 It starts off for each character. Enable it for the group, the raid or both.
 Add-on windows that [support click casting](ui-api.md#add-on-group-and-raid-frames) share these settings.
 Pick a memorized beneficial single-target spell and record a mouse shortcut.
@@ -2689,7 +2689,7 @@ items 11050, 10099 and 14383, or a two-hander (item type 1, 4 or 35) with SPA 22
 
 #### More Hot Button States
 
-Enhancement (option `hotbutton_extras`, hailstone.ini `ui.hotbutton_extras`, Options > Interface "More Hot Button
+Enhancement (option `hotbutton_extras`, hailstone.ini `ui.hotbutton_extras`, Options > Interface > HUD & Windows "More Hot Button
 States"; on by default).
 
 | Button | Without the option | With the option |
@@ -2786,7 +2786,7 @@ eqgame's callback 0x5c5860 sweeps a 0.25 sphere through the world from 1 over th
 spawn and is stopped. The options below apply to the nearest NPC key and the forward and backward NPC cycles.
 Eligible targets are still ordered by distance within the 500-unit range.
 
-- Enhancement (option `tab_skip_pets`, hailstone.ini `target.skip_pets`, Options > Interface "Tab Skips Pets", on by
+- Enhancement (option `tab_skip_pets`, hailstone.ini `target.skip_pets`, Options > Interface > Targeting - Tab Key "Tab Skips Pets", on by
   default): leaves out a spawn whose MasterID is a player, and mercenaries. An NPC's own pet stays.
 - Line of sight, on by default as in the original: the NPC must be clear of the zone, placed objects and doors as they
   stand, to a point at the spawn's middle, its eyes or its lower body; one clear point is enough. Without the zone's
@@ -2795,11 +2795,11 @@ Eligible targets are still ordered by distance within the 500-unit range.
   has been drawn), so it offers what is visible on screen. The isometric view skips each sight hit that its cutaway
   hides, using the same half-cut threshold as mouse picking. In a third-person view it can pick an NPC the camera sees
   but the character does not, and the server may then refuse spells for line of sight. Hailstone option **Tab Target Through Walls
-  and Doors** (`tab_target_through_walls`, Options > Interface; Gamepad Options > Interface "Target through walls and
+  and Doors** (`tab_target_through_walls`, Options > Interface > Targeting - Tab Key; Gamepad Options > Interface "Target through walls and
   doors") turns the test off. It is stored as hailstone.ini `target.line_of_sight` (true, the test on, by default),
   so profiles that turned off the old **Tab Needs Line of Sight** keep that choice, and the script option
   `tab_line_of_sight` keeps its old polarity.
-- Change from the original (option `tab_target_offscreen`, hailstone.ini `target.offscreen`, Options > Interface "Tab
+- Change from the original (option `tab_target_offscreen`, hailstone.ini `target.offscreen`, Options > Interface > Targeting - Tab Key "Tab
   Target Off-Screen", Gamepad "Target off-screen", off by default): only NPCs on screen, with one of those points
   inside the view of the camera that drew the scene (third-person and isometric too) and within the actor clip
   distance. The original has no view test. Turned on, NPCs off-screen and behind the camera are offered too.
@@ -3007,7 +3007,7 @@ types.
 #### Proc and song cast animations
 
 A deliberate difference, option `cast_animation_fallback` (hailstone.ini `game.cast_animation_fallback`, Options >
-General "Proc Cast Animations", on by default). The cast stage Hailstone adds for a spell that lands with no
+Gameplay > Casting & Buffs "Proc Cast Animations", on by default). The cast stage Hailstone adds for a spell that lands with no
 OP_BeginCast (docs/graphics.md) plays the spell's casting animation on its source, and the local player's is sent as
 an OP_Animation. A casting animation of 0 plays 43 (CastHeals) for a beneficial spell, 44 (CastNuke) for a
 detrimental one (`game::spell_cast_animation`); off, nothing plays. The original plays no cast stage here; its
@@ -3124,7 +3124,7 @@ clients (the sender too, but for a fall). When the damage is not 0, ReportSucces
 - plays the victim's Hit1..4 sound (no FlshHit);
 - plays D01 (0xf3..0xf9), D04 (0xfa, 0xfb) or D03 (0xfc, 0xfd).
 
-Two deliberate differences (Options > General in the Modern interface, Game in the Gamepad one):
+Two deliberate differences (Options > Gameplay > Movement in the Modern interface, Game in the Gamepad one):
 
 - Option `fall_reaction_by_damage` (hailstone.ini `game.fall_reaction_by_damage`, "Light Falls Flinch", on by
   default): the local player's fall that takes less than 1% of the maximum HP plays D01, the light flinch, not D03

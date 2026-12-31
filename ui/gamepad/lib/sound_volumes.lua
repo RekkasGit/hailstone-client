@@ -1,5 +1,5 @@
--- The Individual Sounds volumes (Hailstone options, audio/individual_sounds.h): the rules both the window of the
--- modern Options and the gamepad's Sounds page follow. Plain Lua, no hs or ui calls, so it can be tested alone.
+-- The Individual Sounds volumes (Hailstone options, audio/individual_sounds.h): the rules both the panel on
+-- modern's Audio page and the gamepad's Sounds page follow. Plain Lua, no hs or ui calls, so it can be tested alone.
 -- Each volume is a client option by name (hs.Option / hs.SetOption), 0..100, in steps of 5 on a slider or a pad.
 local M = {}
 

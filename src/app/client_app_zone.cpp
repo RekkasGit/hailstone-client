@@ -1371,7 +1371,9 @@ game::ParticleSetChoices ClientApp::particle_set_choices(game::ParticleSet set) 
     if (set == game::ParticleSet::Solo) return out;
     for (std::size_t i = 0; i < game::kParticleSetOptionCount; ++i) {
         const std::string key = game::particle_set_key(set, i);
-        out[i] = game::particle_set_choice(config_.get(key) ? std::optional<int>(config_.get_int(key, -1)) : std::nullopt);
+        const int fallback = game::particle_set_default(set, i);
+        out[i] = game::particle_set_choice(
+            config_.get(key) ? std::optional<int>(config_.get_int(key, fallback)) : std::nullopt, fallback);
     }
     return out;
 }
@@ -1392,24 +1394,28 @@ void ClientApp::update_particle_set(bool in_world) {
 }
 
 void ClientApp::apply_particle_densities() {
-    // hailstone.ini initial.Defaults.EnvironmentParticleDensity (CEverQuest's constructor, default 1); the spell and actor
-    // ones were read by their emitters.
+    // hailstone.ini initial.Defaults.<key>, what the player's eqclient.ini had; without it Hailstone's own default (the
+    // original's is 1 for each).
     const auto& defaults = game_.client_defaults();
-    std::optional<float> environment;
-    if (auto v = defaults.get("Defaults", "EnvironmentParticleDensity"); v && !v->empty())
-        environment = std::strtof(v->c_str(), nullptr);
-    particle_solo_[kSpellDensityOption] = spell_particles_ ? spell_particles_->initial_density() : 1.0f;
-    particle_solo_[kEnvironmentDensityOption] = game::spell_particle_settings(environment, std::nullopt).density;
-    particle_solo_[kActorDensityOption] = actor_emitters_ ? actor_emitters_->initial_density() : 1.0f;
+    auto initial = [&](std::size_t option, std::string_view key) {
+        const auto v = defaults.get("Defaults", key);
+        particle_solo_[option] =
+            v && !v->empty() ? game::spell_particle_settings(std::strtof(v->c_str(), nullptr), std::nullopt).density
+                             : game::particle_density_value(game::kSoloParticleDefaults[option]);
+    };
+    initial(kSpellDensityOption, "SpellParticleDensity");
+    initial(kEnvironmentDensityOption, "EnvironmentParticleDensity");
+    initial(kActorDensityOption, "ActorParticleDensity");
     for (std::size_t option : {kSpellDensityOption, kEnvironmentDensityOption, kActorDensityOption}) {
         std::string key = std::format("display.{}", game::kParticleSetOptions[option]);
         if (config_.get(key)) particle_solo_[option] = std::clamp(config_float(key, 1.0f), 0.0f, 1.0f);
     }
     // Hailstone: the per-source spell particle densities (display.spell_particles_self / _players / _npcs, the
-    // choice 0..3; High when unset).
+    // choice 0..3).
     for (std::size_t i = 0; i < game::kSpellFxSourceCount; ++i) {
         const std::size_t option = kFirstSourceOption + i;
-        int choice = std::clamp(config_.get_int(std::format("display.{}", game::kParticleSetOptions[option]), 3), 0, 3);
+        int choice = std::clamp(config_.get_int(std::format("display.{}", game::kParticleSetOptions[option]),
+                                                game::kSoloParticleDefaults[option]), 0, 3);
         particle_solo_[option] = game::particle_density_value(choice);
     }
     apply_particle_set();
@@ -1421,8 +1427,8 @@ bool ClientApp::flora_slope_waits() const {
 }
 
 std::optional<int> ClientApp::display_option(std::string_view name) const {
-    if (const int limit = render::quality_limit(name); limit >= 0)
-        return render::shown_quality_choice(name, std::clamp(config_.get_int("display." + std::string(name), 0), 0, limit));
+    if (render::quality_limit(name) >= 0)
+        return render::shown_quality_choice(name, quality_choice(config_, name));
     // The advanced display window's shadow clip plane slider (0..100) and Radial Flora box (ShowGrass).
     if (name == "shadow_clip_plane") return shadow_clip_plane_;
     if (name == "grass") return grass_ ? 1 : 0;
@@ -1451,7 +1457,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // Hailstone: the tier this computer is (render/graphics_tier.h): 0 Low, 1 Medium, 2 High; Options > Graphics'
     // Detect applies it (set_display_option "detect_graphics").
     if (name == "gpu_tier") {
-        if (display_.portable()) return std::nullopt;
+        if (!display_.reports_gpu()) return std::nullopt;
         return static_cast<int>(render::detect_graphics_tier(graphics_profile()));
     }
     // The Options window's particle density combos (SyncDisplayPage's DensityChoice) and Hailstone's per-source ones:
@@ -1501,7 +1507,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
         if (choice == render::kFastUpscaleChoice && !fast_upscale_available()) return 1;
         return choice;
     }
-    if (name == "distance_blur") return config_.get_bool("display.distance_blur", true) ? 1 : 0;
+    if (name == "distance_blur") return config_.get_bool("display.distance_blur", false) ? 1 : 0;
     if (name == "ray_light") return config_.get_bool("display.ray_light", false) ? 1 : 0;
     // Hailstone: Options > Graphics' Apply (app/graphics_apply.h): 0 nothing waits, 1 Apply makes the renderer again
     // with the saved sample count, upscaler, quality set and ray-traced light, 2 they wait for a restart (safe
@@ -1554,8 +1560,10 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     // Hailstone: Armor Minimum Brightness and Dye Boost, percent (shaders/actor.frag, render::boosted_dye).
     if (name == "armor_min_brightness") return armor_min_brightness_;
     if (name == "dye_boost") return dye_boost_;
-    // Hailstone: the Light Tweaks preset the sliders match (option_choices "light_tweaks"), its size Custom.
-    if (name == "light_tweaks") return static_cast<int>(light_tweak_preset(light_tweaks()));
+    // Hailstone: the Light Tweaks entry the sliders match (option_choices "light_tweaks"), the last of them Custom; and
+    // how many of the entries before Custom are the player's own.
+    if (name == "light_tweaks") return static_cast<int>(light_tweak_book_.entry(light_tweaks()));
+    if (name == "light_tweaks_own") return static_cast<int>(light_tweak_book_.own_count());
     // Hailstone: how strong infravision and ultravision are, percent (game::SkyWeatherInput's strengths).
     if (name == "infravision_strength") return infravision_strength_;
     if (name == "ultravision_strength") return ultravision_strength_;
@@ -1584,7 +1592,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
         return anti_aliasing_choice(config_.get_int("display.msaa", kDefaultAntiAliasing.msaa_samples),
                                     saved_smaa_preset());
     if (name == "tonemap") {
-        std::string t = config_.get_string("display.tonemap", "auto");
+        std::string t = config_.get_string("display.tonemap", "none");
         for (int i = 0; i < 4; ++i)
             if (t == kTonemaps[i]) return i;
         return 0;
@@ -1612,7 +1620,7 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         return true;
     }
     if (name == "detect_graphics") {
-        if (display_.portable()) return true;
+        if (!display_.reports_gpu()) return true;
         // The first start's settings for this computer again (render/graphics_tier.h), over the ones there; the
         // sample count shows at the next start, as the Options window says.
         const render::GraphicsTier tier = render::detect_graphics_tier(graphics_profile());
@@ -1772,9 +1780,8 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         return true;
     }
     if (name == "light_tweaks") {
-        // A preset sets every slider it covers; Custom (or anything past the presets) leaves them.
-        if (value >= 0 && static_cast<std::size_t>(value) < kLightTweakPresets.size())
-            apply_light_tweaks(kLightTweakPresets[static_cast<std::size_t>(value)].values);
+        // An entry sets every slider it covers; Custom (or anything past the entries) leaves them.
+        if (value >= 0) (void)choose_light_tweak(static_cast<std::size_t>(value));
         return true;
     }
     if (name == "character_effect_lights") {
@@ -1862,12 +1869,10 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
         return true;
     }
     if (auto e = game::parse_particle_set_option(name)) {
-        // Hailstone: a group or raid set's entry: 0 "Same as solo" (no key), 1..4 the choices Off..High.
-        const std::string key = game::particle_set_key(e->first, e->second);
-        if (value <= 0)
-            config_.erase(key);
-        else
-            config_.set_int(key, std::min(value, 4) - 1);
+        // Hailstone: a group or raid set's entry: 0 "Same as solo", 1..4 the choices Off..High. All are saved:
+        // no key is the entry's default.
+        config_.set_int(game::particle_set_key(e->first, e->second),
+                        value <= 0 ? game::kParticleSetSameAsSolo : std::min(value, 4) - 1);
         if (e->first == particle_set_) apply_particle_set();
         save_config_soon();
         return true;

@@ -21,6 +21,7 @@
 #include "app/box_stream_link.h"
 #include "app/box_view_input.h"
 #include "app/guide_path.h"
+#include "app/light_tweak_book.h"
 #include "app/box_console_stats.h"
 #include "app/box_ui_call.h"
 #include "app/connection_settings.h"
@@ -2223,6 +2224,16 @@ void BoxLogin::set_ui_host_hooks() {
     // The Individual Sounds' test, the chat windows' fonts: the display's speakers and chat.
     h.play_sound_test = [this](std::string_view o) {
         return send_display_request({net::box::DisplayRequestKind::SoundTest, 0, std::string(o)});
+    };
+    // The display's light sliders and its hailstone.ini. The box can only tell a name that will not do.
+    h.save_light_tweak = [this](std::string_view name) -> std::string {
+        if (auto error = light_tweak_name_error(name); !error.empty()) return error;
+        return send_display_request({net::box::DisplayRequestKind::LightTweak, 0, std::string(name)})
+                   ? std::string()
+                   : "No display shows this box.";
+    };
+    h.remove_light_tweak = [this](std::string_view name) {
+        return send_display_request({net::box::DisplayRequestKind::LightTweak, 1, std::string(name)});
     };
     h.chat_font_faces = [this](const std::vector<std::string>& families) {
         std::string text;

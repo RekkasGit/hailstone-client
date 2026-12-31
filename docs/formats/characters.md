@@ -89,7 +89,8 @@ The GlobalLoad.txt entries whose flags' fifth letter is `E` (equipment: `gequip*
 `loyequip`, `ldonequip`, `gatesequip`) are loaded too. They hold the `IT<n>_ACTORDEF` item models.
 
 The client calls `luclin_character_archives()` with the shared settings from `hailstone.ini` under `initial.Defaults.`.
-Change them in Options under Graphics & Display > Advanced rendering (Gamepad has a Models page) and restart.
+Change them in Options under Graphics & Display > Character & NPC > Character & NPC - Models (restart) (Gamepad
+has a Models page) and restart.
 
 - `AllLuclinPcModelsOff`;
 - `UseLuclin<Race><Male|Female>` (default TRUE; race names: Human, Barbarian, Erudite, WoodElf, HighElf, DarkElf,
@@ -543,8 +544,8 @@ They are made when the spawn arrives and again when the group or raid changes; a
 see rebuilds nothing.
 
 The filter starts as the shared `initial.Defaults.ActorNewArmorFilter` (default 24: every player
-and NPC shown). **Hero's Forge Armor** under Options > Controls > View in Modern and Options > Display in Gamepad
-offers the original Display page's nine
+and NPC shown). **Hero's Forge Armor** under Options > Graphics & Display > Character & NPC in Modern
+and Options > Display in Gamepad offers the original Display page's nine
 choices — None, Me, My Group, My Raid, All PCs, Me + NPCs, Group + NPCs, Raid + NPCs, All
 (`game::kHeroForgeArmorFilters`, the original's table at 0xb39298: 0, 1, 3, 7, 8, 17, 19, 23, 24) — and keeps the
 picked mask in `hailstone.ini` (`display.hero_forge_filter`), over the shared value from then on. The

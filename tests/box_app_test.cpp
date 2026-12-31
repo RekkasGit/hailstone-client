@@ -833,7 +833,8 @@ TEST_CASE("box: a line while a box is shown: the box runs it, but the display's 
     // the debug and client hooks.
     for (const char* line : {"/viewport 0 0 800 600", "/loadskin default 1", "/LOADSKIN default", "/showgrass off",
                              "/clearchat", "/map", "/mousespeed 3", "/debug_hudstats", "/perf", " /screenshot",
-                             "/camera", "/foreground", "/settingsprofiles"})
+                             "/camera", "/foreground", "/settingsprofiles",
+                             "/hssetting light_tweak \"dark mode\""})
         CHECK_MESSAGE(home(line) == H::Display, line);
     // The box's: chat, the game's commands, a plugin's or script's, the window's two that change the box, and the
     // windows' commands (its windows are the box's).

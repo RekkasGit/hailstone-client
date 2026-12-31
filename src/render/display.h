@@ -91,6 +91,8 @@ public:
     bool validation() const { return validation_; }
     const std::string& gpu_name() const;
     GpuProfile gpu_profile() const;
+    // Whether the renderer says what gpu_profile holds: Vulkan and Direct3D 12 do, OpenGL does not.
+    bool reports_gpu() const;
     // The memory heaps' use and budget, and whether those come from the driver: Vulkan's (VMA's budgets) or a renderer
     // module's (rhi::Memory); none from a module that does not say.
     std::vector<HeapUse> heap_use() const;

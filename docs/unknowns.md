@@ -203,13 +203,15 @@ Short entries stay on one line.
     never switch to the game window. Use a test account and synthetic chat.
 
 - **GPU visibility, character streaming and enhanced lighting** `player`
-  - The options in docs/graphics.md are off by default. Compare the same moving view with each option independently
+  - Distant animation LOD is on by default, and Water reflections, Indirect light and Mist and world interactions on
+    a computer rated High (docs/graphics.md "Experimental rendering options"); which tier can afford them is a guess.
+    The other options are off by default. Compare the same moving view with each option independently
     across indoor and outdoor zones. Check thin occluders, TAA jitter, water at multiple levels, foliage in motion,
     crowded character changes and GPU memory under pressure. The cloud shadow approximation needs a comparison
-    with the actual sky cover. Repeat on integrated and discrete devices before choosing defaults.
+    with the actual sky cover. Repeat on integrated and discrete devices to settle the defaults.
 
 - **Direct3D 12** `player`
-  - Unknown: how the experimental renderer (docs/graphics.md "Direct3D 12") does on real Windows drivers. It has run
+  - Unknown: how the renderer, the default on Windows (docs/graphics.md "Direct3D 12"), does on real Windows drivers. It has run
     under Wine with vkd3d-proton only, which translates it to Vulkan.
   - Settle: play on Windows with AMD, Intel and NVIDIA: login, zoning, crowds, resizing, full screen, a driver reset,
     and frame times beside Vulkan's.

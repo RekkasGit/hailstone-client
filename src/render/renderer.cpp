@@ -752,6 +752,23 @@ std::optional<MemoryReport> Renderer::memory() const {
     return module_memory_report(memory);
 }
 
+std::optional<GpuProfile> Renderer::gpu_profile() const {
+    const rhi::Device* device = state_->device.get();
+    if (!device || !device->adapter) return std::nullopt;
+    rhi::Adapter adapter;
+    device->adapter(device->self, adapter);
+    adapter.name[rhi::Adapter::kNameBytes - 1] = 0;
+    if (!adapter.name[0]) return std::nullopt;
+    GpuProfile gpu;
+    gpu.name = adapter.name;
+    gpu.kind = adapter.kind == rhi::AdapterKind::Discrete     ? GpuKind::Discrete
+               : adapter.kind == rhi::AdapterKind::Integrated ? GpuKind::Integrated
+                                                              : GpuKind::Other;
+    gpu.vendor_id = adapter.vendor_id;
+    gpu.device_local_bytes = adapter.memory;
+    return gpu;
+}
+
 void Renderer::dump_next_frame(std::filesystem::path folder, std::vector<std::string> header) {
     state_->dump_folder = std::move(folder);
     state_->dump_header = std::move(header);

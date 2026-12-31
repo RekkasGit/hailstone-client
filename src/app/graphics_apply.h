@@ -21,6 +21,7 @@
 #include "app/addon_upscaler_policy.h"
 #include "core/addon_switch.h"
 #include "core/config.h"
+#include "render/graphics_tier.h"
 #include "render/render_quality.h"
 #include "render/temporal.h"
 
@@ -36,15 +37,21 @@ struct RestartGraphics {
     bool operator==(const RestartGraphics&) const = default;
 };
 
+// A rendering effect's choice (render::quality_keys; 0 the preset's, 1 off, 2 on): the one saved. Where neither it nor a
+// rendering preset is saved, the default for this computer's graphics tier, so a preset once picked decides as before.
+inline int quality_choice(const Config& c, std::string_view key) {
+    const std::string name = "display." + std::string(key);
+    if (!c.get(name) && !c.get("display.render_preset"))
+        return render::tier_quality_choice(key, render::parse_graphics_tier(c.get_string(render::kGraphicsTierKey, "")));
+    return std::clamp(c.get_int(name, 0), 0, render::quality_limit(key));
+}
+
 // `off`: the player's add-on switches; an upscaler switched off is the renderer's fallback (upscaler_setting_when_on).
 inline RestartGraphics restart_graphics(const Config& c, std::uint32_t max_msaa, const AddonSwitches& off = {}) {
     RestartGraphics g;
     g.msaa = static_cast<std::uint32_t>(std::clamp(c.get_int("display.msaa", kDefaultAntiAliasing.msaa_samples), 1, static_cast<int>(max_msaa)));
     std::array<int, render::quality_keys.size()> values{};
-    for (std::size_t i = 0; i < values.size(); ++i) {
-        const auto key = render::quality_keys[i];
-        values[i] = std::clamp(c.get_int("display." + std::string(key), 0), 0, render::quality_limit(key));
-    }
+    for (std::size_t i = 0; i < values.size(); ++i) values[i] = quality_choice(c, render::quality_keys[i]);
     g.quality = render::quality_from_environment(render::render_quality(values));
     const auto setting = upscaler_setting_when_on(c.get_string("display.upscaler", "off"), off);
     g.upscaler = render::upscaler_from_setting(setting);

@@ -164,7 +164,7 @@ local function fadeSettings(values, width, s, change, scope)
     elseif scope == "bar" then
       ui.TextWrapped("Following all hotbars. Edit Global settings to change the default.")
     else
-      ui.TextWrapped("Following UI global. Edit Idle fading in Options > Interface.")
+      ui.TextWrapped("Following UI global. Edit it in Options > Interface > HUD & Windows - Idle Fading.")
     end
     return
   end

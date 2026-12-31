@@ -1279,7 +1279,7 @@ TEST_CASE("Minimap: idle fading follows movement, zone and map choices, ignoring
     REQUIRE(r.lua->set_setting("minimap.range", "150"));
     check(2, visible);
     check(10, idle);
-    REQUIRE(r.lua->set_setting("minimap.rotate", "1"));
+    REQUIRE(r.lua->set_setting("minimap.rotate", "0"));
     check(2, visible);
     check(10, idle);
     REQUIRE(r.lua->set_setting("hud.idleFade.Minimap", "Custom"));
@@ -7320,6 +7320,45 @@ TEST_CASE("hs.PlaySoundTest: asks the host to play an Individual Sounds option a
     lua_settop(L.get(), 0);
     REQUIRE(luaL_dostring(L.get(), "return type(hs.UI.settings.PlaySoundTest)") == LUA_OK);
     CHECK(std::string(lua_tostring(L.get(), -1)) == "function");
+}
+
+TEST_CASE("hs.SaveLightTweak and hs.RemoveLightTweak: the host's answer, and why a name will not do") {
+    hailstone::test::ScratchDir root_scratch("ui_windows_light_tweak");
+    fs::create_directories(root_scratch.path());
+    GameDir game(root_scratch.path());
+    Harness t(game);
+    std::unique_ptr<lua_State, decltype(&lua_close)> L(luaL_newstate(), &lua_close);
+    REQUIRE(L);
+    luaL_openlibs(L.get());
+    lua_newtable(L.get());
+    t.api->register_functions(L.get());
+    lua_setglobal(L.get(), "hs");
+    t.api->begin_frame();
+    auto run = [&](const char* code) {
+        const int rc = luaL_dostring(L.get(), code);
+        const std::string error = rc == LUA_OK ? "" : lua_tostring(L.get(), -1);
+        INFO(error);
+        CHECK(rc == LUA_OK);
+        lua_settop(L.get(), 0);
+    };
+    // A host without them.
+    run("local ok, why = hs.UI.settings.SaveLightTweak('Cave'); assert(ok == false and #why > 0)");
+    run("assert(hs.UI.settings.RemoveLightTweak('Cave') == false)");
+    std::vector<std::string> saved, removed;
+    t.host.save_light_tweak = [&](std::string_view name) -> std::string {
+        if (name == "Default") return "Hailstone's own.";
+        saved.emplace_back(name);
+        return {};
+    };
+    t.host.remove_light_tweak = [&](std::string_view name) {
+        removed.emplace_back(name);
+        return name == "Cave";
+    };
+    run("local ok, why = hs.UI.settings.SaveLightTweak('Cave'); assert(ok == true and why == nil)");
+    run("local ok, why = hs.SaveLightTweak('Default'); assert(ok == false and why == \"Hailstone's own.\")");
+    run("assert(hs.RemoveLightTweak('Cave') == true and hs.RemoveLightTweak('Other') == false)");
+    CHECK(saved == std::vector<std::string>{"Cave"});
+    CHECK(removed == std::vector<std::string>{"Cave", "Other"});
 }
 
 TEST_CASE("Individual Sounds: both packs' volume rules clamp, snap, step, parse typed text and reset") {

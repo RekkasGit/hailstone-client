@@ -22,9 +22,9 @@ struct GrassTweaks {
     int density = 114;         // percent
     int full_distance = 40;    // units
     int slope_limit = 70;      // degrees
-    int slope_thickness = 1000; // percent
+    int slope_thickness = 525; // percent
     int slope_fade = 106;      // units
-    int lean = -69;            // percent, uphill; under 0 downhill
+    int lean = 75;             // percent, uphill; under 0 downhill
     int fill = 74;             // percent
     int fill_angle = 22;       // degrees
     int face = 100;            // percent

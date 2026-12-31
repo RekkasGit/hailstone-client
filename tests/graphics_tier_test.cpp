@@ -7,6 +7,7 @@
 #include <format>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <string>
 
 using namespace hailstone;
@@ -76,7 +77,7 @@ TEST_CASE("graphics tier: every tier decides the same keys, and High leaves each
 }
 
 TEST_CASE("graphics tier: Low and Medium match the Options window's presets") {
-    // ui/modern/options.lua PRESETS, as display_option reads them back: shadow size, samples, AO, blur, view distance.
+    // ui/modern/options.lua PRESETS, as display_option reads them back: shadow size, samples, AO, view distance.
     Config c;
     apply_graphics_tier(c, GraphicsTier::Low);
     CHECK(c.get_int("display.shadows", -1) == 0);
@@ -92,12 +93,36 @@ TEST_CASE("graphics tier: Low and Medium match the Options window's presets") {
     CHECK_FALSE(c.get("display.msaa")); // their default, SMAA: Low's Off is gone from both keys
     CHECK_FALSE(c.get("display.smaa"));
     CHECK_FALSE(c.get_bool("display.ao", true));
-    CHECK_FALSE(c.get("display.distance_blur")); // its default, on
+    CHECK_FALSE(c.get("display.distance_blur")); // its default, off
     CHECK(c.get_float("display.view_distance", 0) == doctest::Approx(2.0f));
 
     apply_graphics_tier(c, GraphicsTier::High);
     for (const TierSetting& s : graphics_tier_settings(GraphicsTier::High))
         if (!s.keep) CHECK_FALSE(c.get(s.key)); // the kept ones (upscaler, frame generation, lighting) stay as Low left them
+}
+
+TEST_CASE("graphics tier: the rendering effects' defaults go by the tier, and a tier leaves them to those") {
+    using hailstone::render::tier_quality_choice;
+    // 1 off, 2 on. Distant animation LOD saves work: on everywhere.
+    for (const auto tier : {GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High})
+        CHECK(tier_quality_choice("animation_lod", tier) == 2);
+    CHECK(tier_quality_choice("animation_lod", std::nullopt) == 2);
+    for (const char* key : {"indirect_light", "planar_water", "world_fx"}) {
+        CAPTURE(key);
+        CHECK(tier_quality_choice(key, GraphicsTier::High) == 2);
+        CHECK(tier_quality_choice(key, GraphicsTier::Medium) == 1);
+        CHECK(tier_quality_choice(key, GraphicsTier::Low) == 1);
+        CHECK(tier_quality_choice(key, std::nullopt) == 1);
+        // "Use ... for This Computer" clears a choice made before.
+        for (const auto tier : {GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High}) {
+            Config c;
+            c.set("display." + std::string(key), "2");
+            apply_graphics_tier(c, tier);
+            CHECK_FALSE(c.get("display." + std::string(key)));
+        }
+    }
+    for (const char* key : {"render_preset", "horizon_ao", "light_shafts", "world_light", "surface_detail", "actor_stream"})
+        CHECK(tier_quality_choice(key, GraphicsTier::High) == 0); // the preset's
 }
 
 TEST_CASE("graphics tier: Low turns upscaling and frame generation off; Medium and High keep the player's") {
@@ -169,7 +194,7 @@ TEST_CASE("graphics tier: a small computer from before the far grass had numbers
     complete_tier_grass(c);
     CHECK(c.get_int("display.grass_far_end", 0) == 400);
     CHECK(c.get_int("display.grass_full_distance", 0) == 40);
-    CHECK(c.get_int("display.grass_slope_thickness", -1) == 0); // Default's 1000 % and its fill are for High
+    CHECK(c.get_int("display.grass_slope_thickness", -1) == 0); // Default's 525 % and its fill are for High
     CHECK(c.get_int("display.grass_slope_limit", 0) == 45);
     CHECK(c.get_int("display.grass_fill", -1) == 0);
     CHECK(c.get_int("display.grass_density_far", 0) == 60); // the player's

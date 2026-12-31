@@ -90,8 +90,8 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
     }
     if (name == "renderer") { // display.renderer, for the next start; no row while Vulkan is all there is
         const auto& choices = choice_.menu();
-        const auto saved = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
-        if (choices.size() < 2 && saved == render::kDefaultRenderer) return std::nullopt;
+        const auto saved = saved_renderer();
+        if (choices.size() < 2 && saved == render::kFallbackRenderer) return std::nullopt;
         for (std::size_t i = 0; i < choices.size(); ++i)
             if (saved == choices[i].key) return static_cast<int>(i);
         return -1; // one removed since it was chosen
@@ -100,7 +100,8 @@ std::optional<int> ClientApp::video_option(std::string_view name) const {
     // back into the world as this character, 2 at character select, 3 at the login screen (no saved password, a
     // launcher ticket), 4 it cannot be done from here (a box set's window: its launcher starts it again).
     if (name == "renderer_restart") {
-        if (config_.get_string("display.renderer", std::string(render::kDefaultRenderer)) == renderer_saved_at_start_)
+        if (saved_renderer() == (renderer_saved_at_start_.empty() ? choice_.default_name()
+                                                                  : std::string_view(renderer_saved_at_start_)))
             return 0;
         if (opts_.box_child) return 4;
         switch (restart_resume(restart_login())) {
@@ -513,6 +514,34 @@ void ClientApp::apply_light_tweaks(const LightTweaks& v) {
     set_display_option("ultravision_strength", v.ultravision_strength);
 }
 
+bool ClientApp::choose_light_tweak(std::size_t entry) {
+    const auto values = light_tweak_book_.values(entry);
+    if (!values) return false;
+    apply_light_tweaks(*values);
+    light_tweak_book_.choose(entry);
+    return true;
+}
+
+std::string ClientApp::save_light_tweak(std::string_view name) {
+    std::string error = light_tweak_book_.save(config_, name, light_tweaks());
+    if (error.empty()) save_config_soon();
+    return error;
+}
+
+bool ClientApp::remove_light_tweak(std::string_view name) {
+    if (!light_tweak_book_.remove(config_, name)) return false;
+    save_config_soon();
+    return true;
+}
+
+void ClientApp::hssetting_command(std::string_view args) {
+    if (!conn_) return;
+    const HsSettingHost host{[this](std::string_view option) { return option_value(option); },
+                             [this](std::string_view option, int value) { set_option_value(option, value); },
+                             [this](std::string_view option) { return option_choices(option); }};
+    for (const std::string& line : run_hssetting(args, host)) conn_->ui_message(line);
+}
+
 GrassTweaks ClientApp::grass_tweaks() const {
     const auto percent = [](float share) { return static_cast<int>(std::lround(share * 100.0f)); };
     GrassTweaks now = grass_fine_; // the finer ones
@@ -594,7 +623,7 @@ bool ClientApp::restart_client() {
     }
     const auto resume = restart_resume(login);
     log::info("Restart: Hailstone starts again with the renderer {} ({}); this one closes",
-              config_.get_string("display.renderer", std::string(render::kDefaultRenderer)),
+              saved_renderer(),
               resume == RestartResume::World ? "into the world as " + login.character
               : resume == RestartResume::CharacterSelect ? "at character select" : "at the login screen");
     quit_ = true;
@@ -612,11 +641,8 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     if (name == "box_attachable") return ui::box_attachable_names(box_launch_view_);
     if (name == "renderer")
         for (const auto& entry : choice_.menu()) out.emplace_back(entry.label);
-    // Light Tweaks (app/light_tweaks.h): each preset, then Custom (the sliders matching none).
-    if (name == "light_tweaks") {
-        for (const auto& p : kLightTweakPresets) out.emplace_back(p.name);
-        out.emplace_back("Custom");
-    }
+    // Light Tweaks (app/light_tweak_book.h): each preset, the player's own, then Custom (the sliders matching none).
+    if (name == "light_tweaks") return light_tweak_book_.names();
     if (name == "grass_tweaks") {
         for (const auto& p : kGrassTweakPresets) out.emplace_back(p.name);
         out.emplace_back("Custom");
@@ -1365,9 +1391,9 @@ render::GpuProfile ClientApp::graphics_profile() const {
 }
 
 void ClientApp::detect_graphics_at_first_start() {
-    // Only the Vulkan module reports the device's memory and feature profile. Keep a first
-    // portable launch from saving the lowest quality tier for a later Vulkan start.
-    if (display_.portable() || config_.get(render::kGraphicsTierKey)) return;
+    // The OpenGL module does not report the device's memory. Keep a first launch with it from saving the lowest
+    // quality tier for a later start with another renderer.
+    if (!display_.reports_gpu() || config_.get(render::kGraphicsTierKey)) return;
     const render::GpuProfile gpu = graphics_profile();
     const std::optional<render::GraphicsTier> applied = render::first_start_graphics(config_, gpu);
     log::info("graphics: {} ({} MiB of its own memory, {} CPU threads) is {}{}", gpu.name, gpu.device_local_bytes >> 20,
@@ -1383,6 +1409,7 @@ void ClientApp::apply_shoulder_offset(int value) {
 
 void ClientApp::apply_settings() {
     find_trail_style_ = game::normalize_find_trail_style(config_.get_int("display.find_trail_style", 0));
+    light_tweak_book_.load(config_);
     // display.lighting = modern (docs/graphics.md) | smooth (the classic, per pixel) | classic (the original's look);
     // /lighting switches.
     lighting_mode_ = render::parse_lighting_mode(config_.get_string("display.lighting", "modern"))
@@ -1495,7 +1522,7 @@ void ClientApp::apply_settings() {
     flag_sway_speed_ = std::clamp(config_.get_int("display.flag_sway_speed", 100), 0, kMostSwaySpeed);
     banner_sway_ = std::clamp(config_.get_int("display.banner_sway", 100), 0, kMostSway);
     banner_sway_speed_ = std::clamp(config_.get_int("display.banner_sway_speed", 100), 0, kMostSwaySpeed);
-    edge_fog_ = config_.get_bool("display.zone_fog", true);
+    edge_fog_ = config_.get_bool("display.zone_fog", false);
     tree_detail_ = std::clamp(config_.get_int("display.tree_detail", 100), 50, 200);
     ring_cues_ = config_.get_bool("display.target_ring_cues", true);
     ring_xray_ = config_.get_bool("display.target_ring_xray", false);

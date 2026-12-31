@@ -2,11 +2,11 @@
 
 // Hailstone's Light Tweaks presets (the Options window's Lighting page; docs/graphics.md "Light tweaks"): one choice
 // that sets the modern lighting's darkness and light sliders together. "Default" is each slider's default; a preset
-// is a row of kLightTweakPresets, so a new one is one line here. The sliders that match no preset show as Custom.
+// is a row of kLightTweakPresets, so a new one is one line here. The player's own beside them, and Custom for sliders
+// that match none, are app/light_tweak_book.h's.
 
 #include <array>
 #include <charconv>
-#include <cstddef>
 #include <string_view>
 
 namespace hailstone::app {
@@ -63,12 +63,5 @@ inline constexpr std::array<LightTweakPreset, 2> kLightTweakPresets{{
     {"Default", LightTweaks{}},
     {"True Dark", LightTweaks{40, 300, 700, 90, 80, 0, 10, 10}},
 }};
-
-// The dropdown's entry for `values`: the first preset they match, else kLightTweakPresets.size() (Custom).
-inline std::size_t light_tweak_preset(const LightTweaks& values) {
-    for (std::size_t i = 0; i < kLightTweakPresets.size(); ++i)
-        if (kLightTweakPresets[i].values == values) return i;
-    return kLightTweakPresets.size();
-}
 
 } // namespace hailstone::app

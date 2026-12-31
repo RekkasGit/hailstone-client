@@ -665,6 +665,11 @@ void ClientApp::run_display_request(const net::box::DisplayRequest& request) {
     case K::SoundTest:
         (void)play_sound_test(request.text);
         return;
+    case K::LightTweak:
+        if (request.value == 1) (void)remove_light_tweak(request.text);
+        else if (const auto error = save_light_tweak(request.text); !error.empty())
+            log::info("box: light tweak not kept: {}", error);
+        return;
     case K::ChatFaces: {
         std::vector<std::string> families;
         std::string_view rest = request.text;

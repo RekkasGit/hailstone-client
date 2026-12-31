@@ -12,9 +12,10 @@ namespace {
 
 constexpr std::uint64_t kGiB = 1024ull * 1024ull * 1024ull;
 
-// Each tier lists the same keys in the same order (tests/graphics_tier_test.cpp checks). The first six are the
-// Options window's quality preset (ui/modern/options.lua PRESETS: Low, Medium, High), so the window shows the tier's
-// name there; view_distance is written as its slider writes it.
+// Each tier lists the same keys in the same order (tests/graphics_tier_test.cpp checks). Shadows, anti-aliasing,
+// ao, view_distance, light_shadows and three of the rendering effects are the Options window's quality preset
+// (ui/modern/options.lua PRESETS: Low, Medium, High), so the window shows the tier's name there; view_distance is written
+// as its slider writes it.
 // The anti-aliasing is two of them: Off on Low, the default (SMAA) on Medium and High. Both keys are written, so that
 // Detect clears an earlier MSAA choice whole (app/anti_aliasing_option.h).
 // The upscaler and frame generation: Low turns upscaling and frame generation off, as the defaults have them (FSR 3.1
@@ -27,7 +28,8 @@ constexpr std::uint64_t kGiB = 1024ull * 1024ull * 1024ull;
 // the player's.
 // The ground's relief (a texture pack's height maps, a ray march per pixel): off on Low; on (the default) on Medium and
 // High.
-constexpr std::size_t kKeyCount = 23;
+// The rendering effects: left to their defaults, which go by the tier (tier_quality_choice).
+constexpr std::size_t kKeyCount = 27;
 
 constexpr std::array<TierSetting, kKeyCount> kLow = {{
     {"display.shadows", "0"},
@@ -53,6 +55,10 @@ constexpr std::array<TierSetting, kKeyCount> kLow = {{
     {"display.lighting", "classic"},
     {"display.grass", "0"},
     {"display.relief", "0"},
+    {"display.animation_lod", ""},
+    {"display.indirect_light", ""},
+    {"display.planar_water", ""},
+    {"display.world_fx", ""},
 }};
 
 constexpr std::array<TierSetting, kKeyCount> kMedium = {{
@@ -79,6 +85,10 @@ constexpr std::array<TierSetting, kKeyCount> kMedium = {{
     {"display.lighting", "", true},
     {"display.grass", "", true},
     {"display.relief", ""},
+    {"display.animation_lod", ""},
+    {"display.indirect_light", ""},
+    {"display.planar_water", ""},
+    {"display.world_fx", ""},
 }};
 
 constexpr std::array<TierSetting, kKeyCount> kHigh = {{
@@ -105,6 +115,10 @@ constexpr std::array<TierSetting, kKeyCount> kHigh = {{
     {"display.lighting", "", true},
     {"display.grass", "", true},
     {"display.relief", ""},
+    {"display.animation_lod", ""},
+    {"display.indirect_light", ""},
+    {"display.planar_water", ""},
+    {"display.world_fx", ""},
 }};
 
 } // namespace
@@ -135,6 +149,12 @@ std::optional<GraphicsTier> parse_graphics_tier(std::string_view name) {
     for (GraphicsTier t : {GraphicsTier::Low, GraphicsTier::Medium, GraphicsTier::High})
         if (graphics_tier_name(t) == name) return t;
     return std::nullopt;
+}
+
+int tier_quality_choice(std::string_view key, std::optional<GraphicsTier> tier) {
+    if (key == "animation_lod") return 2;
+    if (key == "indirect_light" || key == "planar_water" || key == "world_fx") return tier == GraphicsTier::High ? 2 : 1;
+    return 0;
 }
 
 std::span<const TierSetting> graphics_tier_settings(GraphicsTier tier) {

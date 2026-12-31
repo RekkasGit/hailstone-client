@@ -4,7 +4,9 @@
 #include <cmath>
 #include <cstdlib>
 
+#include "app/light_tweak_book.h"
 #include "app/lua_ui_menu.h"
+#include "core/config.h"
 #include "core/frame_sections.h"
 #include "game/accessibility.h"
 #include "game/chat_speech.h"
@@ -1567,7 +1569,7 @@ TEST_CASE("UI packs: leadership names follow received ranks, purchases and train
     }
 }
 
-TEST_CASE("UI packs (modern): the Options window offers textures and upscalers under Advanced rendering") {
+TEST_CASE("UI packs (modern): the Options window offers textures and upscalers in panels of their own") {
     fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
     hailstone::test::ScratchDir dir_scratch("ui_pack_textures_test");
     fs::path dir = dir_scratch.path();
@@ -1580,9 +1582,11 @@ TEST_CASE("UI packs (modern): the Options window offers textures and upscalers u
         Session s(dir, "modern");
         std::set<std::string> asked;
         const std::map<std::string_view, int> high{
-            {"shadows", 2}, {"msaa", 2}, {"ao", 1}, {"distance_blur", 1}, {"view_distance", 6}};
+            {"shadows", 2}, {"msaa", 2}, {"ao", 1}, {"view_distance", 6},
+            {"indirect_light", 2}, {"planar_water", 2}, {"world_fx", 2}};
         const std::map<std::string_view, int> low{
-            {"shadows", 0}, {"msaa", 0}, {"ao", 0}, {"distance_blur", 0}, {"view_distance", 2}};
+            {"shadows", 0}, {"msaa", 0}, {"ao", 0}, {"view_distance", 2},
+            {"indirect_light", 1}, {"planar_water", 1}, {"world_fx", 1}};
         auto settings = high;
         s.host.find_option = [&](std::string_view o) -> std::optional<int> {
             asked.insert(std::string(o));
@@ -1615,7 +1619,7 @@ TEST_CASE("UI packs (modern): the Options window offers textures and upscalers u
             end
             ui.CollapsingHeader = function(label, ...)
                 local expanded = header(label, ...)
-                if label == "Advanced rendering" then record(label) end
+                if label == "Textures" or label:find("^Graphics") then record(label) end
                 return expanded
             end
             ui.Button = function(label, ...)
@@ -1653,13 +1657,723 @@ TEST_CASE("UI packs (modern): the Options window offers textures and upscalers u
         click("Undo Preset");
         CHECK(settings == high);
         REQUIRE(luaL_dostring(L, "assert(not restart)") == LUA_OK);
-        click("Advanced rendering");
-        CHECK(asked.contains("texture_pack"));
+        CHECK_FALSE(asked.contains("texture_studio"));
+        CHECK_FALSE(listed.contains("upscaler_providers"));
+        click("Textures"); // (the lower one first: a panel opened moves those under it)
+        CHECK(listed.contains("texture_pack"));
         CHECK(asked.contains("texture_studio")); // the Texture Studio button is offered
+        click("Graphics");
+        CHECK_FALSE(listed.contains("upscaler_providers")); // in a sub panel
+        click("Graphics - Anti-aliasing & Upscaling");
         // The Upscaler choices go on with the upscaler add-ons installed, one of them chosen.
         CHECK(asked.contains("upscaler"));
         CHECK(listed.contains("upscaler_providers"));
         CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+// Graphics & Display: each part a panel of its own, closed at first; a part of a part ("Lighting - Tweaks") only in its
+// open parent; a search looks into them all, open or not.
+TEST_CASE("UI packs (modern): the Options window's graphics settings are in panels, with sub panels") {
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    hailstone::test::ScratchDir dir_scratch("ui_pack_graphics_panels_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+    {
+        Session s(dir, "modern");
+        s.host.find_option = [](std::string_view) -> std::optional<int> { return 0; };
+        s.host.option_choices = [](std::string_view) { return std::vector<std::string>{"Default"}; };
+        lua_State* L = s.lua.state();
+        REQUIRE(s.lua.set_setting("options.section", "Graphics"));
+        // `forced`: the panels held open. `order`: the last frame's panels; `inside`: the panel each row was drawn in;
+        // `left`: where each row's label starts.
+        REQUIRE(luaL_dostring(L, R"lua(
+            forced, order, inside, headings, query, panelNow = {}, {}, {}, {}, "", nil
+            left = {}
+            local header, wrapped, separator, input = ui.CollapsingHeader, ui.TextWrapped, ui.SeparatorText,
+                ui.InputTextWithHint
+            ui.CollapsingHeader = function(label, ...)
+                order[#order + 1] = label
+                local open = header(label, ...)
+                if forced[label] then open = true end
+                panelNow = open and label or nil
+                return open
+            end
+            ui.TextWrapped = function(label, ...)
+                inside[label] = panelNow or "none"
+                wrapped(label, ...)
+                left[label] = ui.GetItemRect()
+            end
+            ui.SeparatorText = function(label, ...)
+                headings[label] = true
+                return separator(label, ...)
+            end
+            ui.InputTextWithHint = function(label, ...)
+                local value, changed = input(label, ...)
+                if label == "##optionssearch" then return query, value ~= query end
+                return value, changed
+            end
+            hs.ShowWindow("OptionsWindow", true)
+        )lua") == LUA_OK);
+        auto run = [&](const char* code) {
+            const int rc = luaL_dostring(L, code);
+            const std::string error = rc == LUA_OK ? "" : lua_tostring(L, -1);
+            INFO(error);
+            REQUIRE(rc == LUA_OK);
+        };
+        auto frame = [&](const char* setup) {
+            run(setup);
+            s.frames(3);
+            run("order, inside, headings, panelNow = {}, {}, {}, nil");
+            s.frames(1);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        };
+        frame("");
+        run(R"lua(
+            local all = table.concat(order, "|")
+            assert(all == "Lighting|Camera|Graphics|Environment|Textures|Character & NPC|Streamer Mode (Vulkan only)", all)
+            assert(headings["Window"] and headings["Picture"] and headings["Frame Rates"])
+            assert(inside["Brightness"] == "none") -- always shown, in no panel
+            assert(not headings["Lighting"])
+            assert(not inside["Ambient Light"] and not inside["Shadows"])
+        )lua");
+        // The Graphics Preset box is as tall as what is in it, whatever the window's width.
+        auto preset_box = [] {
+            for (ImGuiWindow* w : ImGui::GetCurrentContext()->Windows)
+                if (w->WasActive && std::string_view(w->Name).find("##graphics-presets") != std::string_view::npos) return w;
+            return static_cast<ImGuiWindow*>(nullptr);
+        };
+        REQUIRE(preset_box());
+        float last_width = 0.0f, last_height = 0.0f;
+        for (const float width : {1100.0f, 760.0f, 560.0f}) {
+            CAPTURE(width);
+            ImGui::SetWindowSize(preset_box()->RootWindow, ImVec2(width, 700.0f));
+            s.frames(4);
+            const ImGuiWindow* box = preset_box();
+            REQUIRE(box);
+            CHECK(box->ScrollMax.y == 0.0f);
+            CHECK_FALSE(box->ScrollbarY);
+            CHECK(box->Size.y == doctest::Approx(box->ContentSize.y + 2 * box->WindowPadding.y).epsilon(0.02));
+            if (last_width > 0.0f) {
+                CHECK(box->Size.x < last_width);
+                CHECK(box->Size.y >= last_height); // (narrower: the text takes as many rows or more)
+            }
+            last_width = box->Size.x;
+            last_height = box->Size.y;
+        }
+        frame("forced = { Lighting = true, Graphics = true, Environment = true, "
+              "['Environment - Grass'] = true, ['Character & NPC'] = true, Camera = true }");
+        run(R"lua(
+            local all = table.concat(order, "|")
+            assert(all == "Lighting|Lighting - Shadows|Lighting - Tweaks|Lighting - Character|"
+                .. "Camera|Camera - Obstruction Fading|Graphics|Graphics - Anti-aliasing & Upscaling|"
+                .. "Graphics - Rendering Effects|Graphics - Particles|Graphics - View Distance|"
+                .. "Graphics - Performance|Environment|Environment - Grass|Grass - All|Grass - Close|"
+                .. "Grass - Far|Grass - Above|Environment - Flags & Banners|Textures|Character & NPC|"
+                .. "Character & NPC - Animations|Character & NPC - Models (restart)|Character & NPC - Select Screen|"
+                .. "Streamer Mode (Vulkan only)", all)
+            assert(inside["Multi-pass Lighting (restart)"] == "Lighting")
+            assert(inside["Bloom"] == "Lighting" and inside["Ray-traced indirect lighting"] == "Lighting")
+            assert(inside["Fireflies and Wisps"] == "Environment" and inside["Horizon Hills"] == "Environment")
+            assert(inside["Ground Floating NPCs"] == "Character & NPC" and inside["Hero's Forge Armor"] == "Character & NPC")
+            assert(inside["Max Camera Zoom"] == "Camera" and inside["Field of View"] == "Camera")
+            assert(inside["Shoulder Offset"] == "Camera")
+            assert(not inside["Ambient Light"] and not inside["Fade Obstructions"])
+        )lua");
+        frame(R"lua(
+            forced = setmetatable({}, { __index = function() return true end }) -- every panel open
+        )lua");
+        run(R"lua(
+            -- a panel's rows stand further in than those in no panel, and a sub panel's further still
+            assert(left["Tone Map"] > left["Brightness"], left["Tone Map"])
+            assert(left["Ambient Light"] > left["Tone Map"] and left["Max Camera Zoom"] == left["Tone Map"])
+            assert(left["Banner Speed"] == left["Ambient Light"] and left["Blade Widening"] > left["Banner Speed"])
+            assert(inside["Shadows"] == "Lighting - Shadows" and inside["Ambient Occlusion"] == "Lighting - Shadows")
+            assert(inside["Light Tweaks"] == "Lighting - Tweaks")
+            assert(inside["Ultravision Strength"] == "Lighting - Tweaks")
+            assert(inside["Dye Boost"] == "Lighting - Character")
+            assert(inside["Upscaler"] == "Graphics - Anti-aliasing & Upscaling")
+            assert(inside["Rendering preset"] == "Graphics - Rendering Effects")
+            assert(inside["Water reflections"] == "Graphics - Rendering Effects")
+            assert(inside["Spell Particle Density"] == "Graphics - Particles")
+            assert(inside["Far Clip Plane"] == "Graphics - View Distance")
+            assert(inside["GPU culling"] == "Graphics - Performance")
+            assert(inside["Blade Widening"] == "Grass - Far")
+            assert(inside["Banner Speed"] == "Environment - Flags & Banners")
+            assert(inside["Ground Relief"] == "Textures")
+            assert(inside["Head Tracking"] == "Character & NPC - Animations")
+            assert(inside["Player Models"] == "Character & NPC - Models (restart)")
+            assert(inside["Scene"] == "Character & NPC - Select Screen")
+            assert(inside["Fade Obstructions"] == "Camera - Obstruction Fading")
+        )lua");
+        frame("forced, query = {}, 'ambient light'");
+        run(R"lua(
+            assert(#order == 0, table.concat(order, "|"))
+            assert(inside["Ambient Light"] and headings["Lighting - Tweaks"])
+        )lua");
+        frame("query = 'blade widening'");
+        run(R"lua(assert(inside["Blade Widening"] and headings["Grass - Far"] and not headings["Lighting"]))lua");
+        // Every row in a panel has a tooltip, and one that says more than when a change applies.
+        frame(R"lua(
+            forced, query = setmetatable({}, { __index = function() return true end }), ""
+            tips = {}
+            local wrapped, text = ui.TextWrapped, ui.Text
+            local tipRow, tipping
+            ui.TextWrapped = function(label, ...)
+                tipRow = label
+                return wrapped(label, ...)
+            end
+            ui.IsItemHovered = function() return true end
+            ui.BeginTooltip = function() tipping = true return true end
+            ui.EndTooltip = function() tipping = false end
+            ui.Text = function(label, ...)
+                if tipping then tips[tipRow] = label return end
+                return text(label, ...)
+            end
+        )lua");
+        run(R"lua(
+            for label, where in pairs(inside) do
+                if where ~= "none" and label ~= "Available in the main client running Vulkan." then
+                    local tip = tips[label]
+                    assert(tip and tip ~= "", label .. " has no tooltip")
+                    assert(not tip:find("^Applies with") and not tip:find("^Shared by all"), label)
+                end
+            end
+            assert(tips["Rendering preset"]:find("Cinematic:", 1, true))
+        )lua");
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+namespace {
+
+// A page of Modern's Options window, with what it draws recorded: `order` the last frame's panels, `inside` the panel
+// each row was drawn in ("none" outside them), `headings` its plain headings. `forced`: the panels held open, or all
+// of them with `all`; `query`: the search.
+struct OptionsPage {
+    test::ScratchDir scratch;
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> context{ImGui::CreateContext(), ImGui::DestroyContext};
+    std::optional<Session> session;
+
+    OptionsPage(const char* name, const char* page) : scratch(name) {
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern", dir / "modern",
+                 fs::copy_options::recursive);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+        session.emplace(dir, "modern");
+        session->host.find_option = [](std::string_view o) -> std::optional<int> { return o.ends_with("_blocked") ? 0 : 1; };
+        session->host.option_choices = [](std::string_view) { return std::vector<std::string>{"Default", "Other"}; };
+        REQUIRE(session->lua.set_setting("options.section", page));
+        run(R"lua(
+            forced, order, inside, headings, query, panelNow = {}, {}, {}, {}, "", nil
+            local header, wrapped, separator, input = ui.CollapsingHeader, ui.TextWrapped, ui.SeparatorText,
+                ui.InputTextWithHint
+            ui.CollapsingHeader = function(label, ...)
+                order[#order + 1] = label
+                local open = header(label, ...)
+                if all or forced[label] then open = true end
+                panelNow = open and label or nil
+                return open
+            end
+            ui.TextWrapped = function(label, ...)
+                inside[label] = panelNow or "none"
+                return wrapped(label, ...)
+            end
+            ui.SeparatorText = function(label, ...)
+                headings[label] = true
+                return separator(label, ...)
+            end
+            ui.InputTextWithHint = function(label, ...)
+                local value, changed = input(label, ...)
+                if label == "##optionssearch" then return query, value ~= query end
+                return value, changed
+            end
+            hs.ShowWindow("OptionsWindow", true)
+        )lua");
+    }
+    void run(const char* code) {
+        lua_State* L = session->lua.state();
+        const int rc = luaL_dostring(L, code);
+        const std::string error = rc == LUA_OK ? "" : lua_tostring(L, -1);
+        INFO(error);
+        REQUIRE(rc == LUA_OK);
+    }
+    // The page as it settles after `setup`, one frame of it recorded.
+    void frame(const char* setup) {
+        run(setup);
+        session->frames(3);
+        run("order, inside, headings, panelNow = {}, {}, {}, nil");
+        session->frames(1);
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
+    // Every row of the page's settings tables has a tooltip, all its panels open.
+    void check_tooltips() {
+        frame(R"lua(
+            all, tips, rows = true, {}, {}
+            local wrapped, text, begin, finish = ui.TextWrapped, ui.Text, ui.BeginTable, ui.EndTable
+            local hovered, tipBegin, tipEnd = ui.IsItemHovered, ui.BeginTooltip, ui.EndTooltip
+            local tipRow, tipping, table
+            ui.BeginTable = function(...) table = begin(...) return table end
+            ui.EndTable = function(...) table = false return finish(...) end
+            ui.TextWrapped = function(label, ...)
+                tipRow = label
+                if table then rows[label] = true end
+                return wrapped(label, ...)
+            end
+            ui.IsItemHovered = function() return true end
+            ui.BeginTooltip = function() tipping = true return true end
+            ui.EndTooltip = function() tipping = false end
+            ui.Text = function(label, ...)
+                if tipping then tips[tipRow or ""] = label return end
+                return text(label, ...)
+            end
+            restore = function()
+                ui.TextWrapped, ui.Text, ui.BeginTable, ui.EndTable = wrapped, text, begin, finish
+                ui.IsItemHovered, ui.BeginTooltip, ui.EndTooltip = hovered, tipBegin, tipEnd
+            end
+        )lua");
+        run(R"lua(
+            assert(next(rows), "no settings")
+            for label in pairs(rows) do
+                assert(tips[label] and tips[label] ~= "", "'" .. label .. "' has no tooltip")
+            end
+            restore()
+            all = false
+        )lua");
+    }
+};
+
+} // namespace
+
+// Controls: the key list first, then the mouse and the isometric camera in panels.
+TEST_CASE("UI packs (modern): the Options window's Controls page has the key list first, at a height of its own, then its panels") {
+    OptionsPage page("ui_pack_controls_panels_test", "Controls");
+    Config config;
+    app::ActionsUi actions(config, page.scratch.path() / "hailstone.ini");
+    page.session->host.actions = &actions;
+    page.run(R"lua(
+        local begin, finish, header = ui.BeginTable, ui.EndTable, ui.CollapsingHeader
+        local keys
+        ui.BeginTable = function(id, ...) keys = id == "##keys" return begin(id, ...) end
+        ui.EndTable = function(...)
+            finish(...)
+            if keys then local _, y0, _, y1 = ui.GetItemRect() keyTop, keyBottom, keys = y0, y1, false end
+        end
+        ui.CollapsingHeader = function(label, ...)
+            local open = header(label, ...)
+            local _, y0 = ui.GetItemRect()
+            if label == "Mouse" then mouseTop = y0 end
+            return open
+        end
+    )lua");
+    page.frame("");
+    // The list scrolls at a height of its own, and at the window's first size the closed panels' headers are in view
+    // under it: the page does not scroll.
+    page.run("assert(keyBottom <= mouseTop and keyBottom - keyTop == 340, (keyBottom - keyTop) .. ' tall')");
+    const ImGuiWindow* body = nullptr;
+    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        if (window->WasActive && std::string_view(window->Name).find("##options-body") != std::string_view::npos &&
+            std::string_view(window->Name).find("##keys") == std::string_view::npos)
+            body = window;
+    REQUIRE(body);
+    CHECK(body->ScrollMax.y == 0.0f);
+    // All the commands, more than it shows: it scrolls.
+    page.run(R"lua(
+        local choices = hs.UI.windows.ComboInfo("OptionsWindow", "OKP_KeyboardFilterCombobox")
+        assert(choices[#choices] == "All")
+        hs.UI.windows.ComboSelect("OptionsWindow", "OKP_KeyboardFilterCombobox", #choices - 1)
+    )lua");
+    page.frame("");
+    const ImGuiWindow* keys = nullptr;
+    for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
+        if (window->WasActive && std::string_view(window->Name).find("##keys") != std::string_view::npos) keys = window;
+    REQUIRE(keys);
+    CHECK(keys->ScrollMax.y > 0.0f);
+    // Another window size leaves the list as it is.
+    ImGui::SetWindowSize(body->RootWindow, {900.0f, 800.0f});
+    page.frame("");
+    page.run("assert(keyBottom - keyTop == 340 and mouseTop - keyBottom < 20)");
+    page.run(R"lua(
+        local names = table.concat(order, "|")
+        assert(names == "Mouse|Isometric Camera", names)
+        assert(headings["Key Bindings"])
+        assert(not inside["Mouse Sensitivity"] and not inside["Pitch"])
+    )lua");
+    page.frame("all = true");
+    page.run(R"lua(
+        local names = table.concat(order, "|")
+        assert(names == "Mouse|Mouse - Clicking|Isometric Camera", names)
+        for label, panel in pairs({
+            ["Mouse Sensitivity"] = "Mouse", ["Right-handed Mouse"] = "Mouse",
+            ["Click to Move in Every Camera"] = "Mouse - Clicking", ["Click Through Self"] = "Mouse - Clicking",
+            ["Click Through Pets"] = "Mouse - Clicking", ["Click Through Mercs"] = "Mouse - Clicking",
+            ["Isometric Camera"] = "Isometric Camera", ["Movement Keys"] = "Isometric Camera",
+            ["Click Marker"] = "Isometric Camera", ["Highlight Under Cursor"] = "Isometric Camera",
+        }) do
+            assert(inside[label] == panel, label .. " is in " .. tostring(inside[label]))
+        end
+    )lua");
+    page.check_tooltips();
+    page.frame("query = 'click through'");
+    page.run("assert(headings['Mouse - Clicking'] and inside['Click Through Pets'] and #order == 0)");
+}
+
+// Audio: the volumes and the sound switches in view, then a volume for each of the individual sounds in a panel.
+TEST_CASE("UI packs (modern): the Options window's Audio page has the individual sounds in a panel") {
+    OptionsPage page("ui_pack_audio_panel_test", "Audio");
+    std::map<std::string, int, std::less<>> options{
+        {"mute", 0}, {"master", 80}, {"environment", 1}, {"own_footsteps", 40}, {"thunder", 55}, {"level_up", 100},
+        {"beep", 70}, {"beep_sound", 1}};
+    std::vector<std::string> played;
+    int lists_read = 0;
+    auto& host = page.session->host;
+    host.find_option = [&](std::string_view o) -> std::optional<int> {
+        const auto it = options.find(o);
+        return it == options.end() ? std::nullopt : std::optional<int>(it->second);
+    };
+    host.set_option = [&](std::string_view o, int value) {
+        if (const auto it = options.find(o); it != options.end()) it->second = value;
+    };
+    host.option_choices = [&](std::string_view o) {
+        if (o == "beep_sound") ++lists_read;
+        return o == "beep_sound" ? std::vector<std::string>{"Tone", "bell.wav", "horn.wav"} : std::vector<std::string>{};
+    };
+    host.play_sound_test = [&](std::string_view o) { played.emplace_back(o); return true; };
+    page.frame("");
+    page.run(R"lua(
+        assert(table.concat(order, "|") == "Individual Sounds", table.concat(order, "|"))
+        assert(headings["Volume"] and headings["Sound"])
+        assert(inside["Master Volume"] == "none" and not inside["Thunder"])
+    )lua");
+    CHECK(lists_read == 0); // thousands of sounds: not read while the panel is closed
+    page.frame("all = true");
+    page.run(R"lua(
+        for _, label in ipairs({ "Own footsteps", "Thunder", "Level-up", "Beep", "Beep sound" }) do
+            assert(inside[label] == "Individual Sounds", label .. " is in " .. tostring(inside[label]))
+        end
+        assert(not inside["Money"]) -- this client has no such option
+    )lua");
+    CHECK(lists_read == 1); // once while it is open
+    // Test plays that sound; the reset puts back the volumes and leaves the Beep sound.
+    page.run(R"lua(
+        local button = ui.Button
+        ui.Button = function(label, ...)
+            local hit = button(label, ...)
+            if label == press then press = nil return true end
+            return hit
+        end
+        press = "Test##thunder"
+    )lua");
+    page.session->frames(2);
+    CHECK(played == std::vector<std::string>{"thunder"});
+    page.run("press = 'Reset all to 100 %'");
+    page.session->frames(2);
+    CHECK(options["own_footsteps"] == 100);
+    CHECK(options["thunder"] == 100);
+    CHECK(options["beep"] == 100);
+    CHECK(options["beep_sound"] == 1);
+    CHECK(options["master"] == 80);
+    page.check_tooltips();
+    // A search finds a sound by its name, with the panel closed.
+    page.frame("query = 'thunder'");
+    page.run("assert(headings['Individual Sounds'] and inside['Thunder'] and not inside['Own footsteps'] and #order == 0)");
+    CHECK(ImGui::FindWindowByName("Individual Sounds##hailstone") == nullptr);
+}
+
+// Gameplay: the character and combat in view, the rest in panels, what the game asks about first together in one.
+TEST_CASE("UI packs (modern): the Options window's Gameplay page has its confirmations together in a panel") {
+    OptionsPage page("ui_pack_gameplay_panels_test", "General");
+    page.frame("");
+    page.run(R"lua(
+        local names = table.concat(order, "|")
+        assert(names == "Casting & Buffs|Movement|Items & Loot|Confirmations", names)
+        assert(headings["Character"] and headings["Combat"])
+        assert(inside["Show My Helm"] == "none" and inside["Face Target On Attack"] == "none")
+        assert(not inside["Fast Item Destroy"] and not inside["Server Buff Stacking"])
+    )lua");
+    page.frame("all = true");
+    page.run(R"lua(
+        for panel, labels in pairs({
+            ["Casting & Buffs"] = { "Put Down Items While Casting", "Hot Buttons While Casting",
+                "Unlock Gems the Server Never Answers", "Server Buff Stacking", "Proc Cast Animations" },
+            Movement = { "Allow Auto-duck", "Allow Auto-stand", "Ride While Illusioned", "Light Falls Flinch",
+                "Show Environment Damage" },
+            ["Items & Loot"] = { "Autosplit", "Auto-inventory Fills Pack Stacks First", "Temporary Item Warning",
+                "Open Tradeskill List with Ctrl Right Click" },
+            Confirmations = { "Loot No Drop Items", "Confirm Loot All", "Fast Item Destroy", "Fast Drop",
+                "Fast AA Purchase", "Fast Adv Purchase", "Fast LA Purchase", "Confirm Dismiss Mercenary",
+                "Confirm Offline Mode" },
+        }) do
+            for _, label in ipairs(labels) do
+                assert(inside[label] == panel, label .. " is in " .. tostring(inside[label]))
+            end
+        end
+    )lua");
+    page.check_tooltips();
+    // Fast Camp says why it cannot be set where the server does not allow it.
+    page.session->host.find_option = [](std::string_view) -> std::optional<int> { return 1; };
+    page.check_tooltips();
+    page.frame("query = 'confirm'");
+    page.run("assert(headings['Confirmations'] and inside['Fast Drop'] and inside['Confirm Loot All'] and #order == 0)");
+}
+
+// Interface: the managers, profiles and the look of the UI in view; the rest in panels, closed at first.
+TEST_CASE("UI packs (modern): the Options window's interface settings are in panels, with sub panels") {
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    hailstone::test::ScratchDir dir_scratch("ui_pack_interface_panels_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+    {
+        Session s(dir, "modern");
+        s.host.find_option = [](std::string_view o) -> std::optional<int> {
+            if (o.ends_with("_blocked")) return 0;
+            return 1;
+        };
+        s.host.option_choices = [](std::string_view) { return std::vector<std::string>{"Default", "Other"}; };
+        ui::InterfaceStatus status;
+        status.selected.id = status.loaded.id = "modern";
+        status.selected.name = status.loaded.name = "Modern";
+        status.state = "ready";
+        status.script_count = status.loaded_script_count = 12;
+        status.window_count = 35;
+        s.host.interface_status = [&] { return status; };
+        lua_State* L = s.lua.state();
+        REQUIRE(s.lua.set_setting("options.section", "Interface"));
+        REQUIRE(s.lua.set_setting("hud.idleFade.fade", "1"));
+        // `forced`: the panels held open. `order`: the last frame's panels; `inside`: the panel each row was drawn in.
+        REQUIRE(luaL_dostring(L, R"lua(
+            forced, order, inside, headings, query, panelNow = {}, {}, {}, {}, "", nil
+            local header, wrapped, separator, input = ui.CollapsingHeader, ui.TextWrapped, ui.SeparatorText,
+                ui.InputTextWithHint
+            ui.CollapsingHeader = function(label, ...)
+                order[#order + 1] = label
+                local open = header(label, ...)
+                if all or forced[label] then open = true end
+                panelNow = open and label or nil
+                return open
+            end
+            ui.TextWrapped = function(label, ...)
+                inside[label] = panelNow or "none"
+                return wrapped(label, ...)
+            end
+            ui.SeparatorText = function(label, ...)
+                headings[label] = true
+                return separator(label, ...)
+            end
+            ui.InputTextWithHint = function(label, ...)
+                local value, changed = input(label, ...)
+                if label == "##optionssearch" then return query, value ~= query end
+                return value, changed
+            end
+            hs.ShowWindow("OptionsWindow", true)
+        )lua") == LUA_OK);
+        auto run = [&](const char* code) {
+            const int rc = luaL_dostring(L, code);
+            const std::string error = rc == LUA_OK ? "" : lua_tostring(L, -1);
+            INFO(error);
+            REQUIRE(rc == LUA_OK);
+        };
+        auto frame = [&](const char* setup) {
+            run(setup);
+            s.frames(3);
+            run("order, inside, headings, panelNow = {}, {}, {}, nil");
+            s.frames(1);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        };
+        frame("");
+        run(R"lua(
+            local names = table.concat(order, "|")
+            assert(names == "HUD & Windows|Targeting|Items & Spells|Map & Navigation|Interface Details", names)
+            assert(headings["Managers"] and headings["Profiles"] and headings["Appearance"])
+            assert(inside["Settings Profiles"] == "none" and inside["UI Scale"] == "none")
+            assert(not inside["Menu Size"] and not inside["Window Dock"] and not inside["Character on Login Screen"])
+            assert(not inside["Selected UI"] and not inside["Lua windows"])
+        )lua");
+        frame("all = true");
+        run(R"lua(
+            local names = table.concat(order, "|")
+            assert(names == "HUD & Windows|HUD & Windows - Transparency|HUD & Windows - Idle Fading|"
+                .. "HUD & Windows - Group Arrows|HUD & Windows - Pet Window|Targeting|Targeting - Tab Key|Targeting - Right-Click|Targeting - Target Ring|"
+                .. "Items & Spells|Items & Spells - Items|Items & Spells - Spells|Items & Spells - Text Colors|"
+                .. "Map & Navigation|Interface Details", names)
+            local expected = {
+                ["Window Dock"] = "HUD & Windows", ["Snap Windows to Grid"] = "HUD & Windows",
+                ["Allow Context Menus"] = "HUD & Windows", ["Menu Size"] = "HUD & Windows",
+                ["UI Refresh Rate"] = "HUD & Windows", ["More Hot Button States"] = "HUD & Windows",
+                ["Window Transparency"] = "HUD & Windows - Transparency",
+                ["Fade Duration (seconds)"] = "HUD & Windows - Transparency", ["NPC Level"] = "Targeting", ["Target Click Shows Help"] = "Targeting",
+                ["Tab Skips Pets"] = "Targeting - Tab Key", ["Right-Click to Consider"] = "Targeting - Right-Click",
+                ["Show 3D Target Ring"] = "Targeting - Target Ring", ["Red Con"] = "Targeting - Target Ring",
+                ["Compare Items"] = "Items & Spells - Items", ["Inventory Slot Size"] = "Items & Spells - Items",
+                ["Spell Slot Details"] = "Items & Spells - Spells", ["Recast Colour"] = "Items & Spells - Text Colors",
+                ["Find Trail"] = "Map & Navigation", ["Line to Your Target"] = "Map & Navigation",
+                ["Pet layout"] = "HUD & Windows - Pet Window",
+                ["Pet Window Auto-Popup"] = "HUD & Windows - Pet Window",
+                ["Selected UI"] = "Interface Details", ["Loaded UI"] = "Interface Details",
+                ["Interface ID"] = "Interface Details", Scripts = "Interface Details",
+                ["Lua windows"] = "Interface Details",
+            }
+            -- Idle fading is one feature: every one of its settings in the one panel.
+            for _, label in ipairs({ "Fade while idle", "Idle opacity", "Stay visible", "Fade duration", "Show on hover",
+                "Show on change", "In combat", "Have a target", "Have a pet" }) do
+                expected[label] = "HUD & Windows - Idle Fading"
+            end
+            for label, panel in pairs(expected) do
+                assert(inside[label] == panel, label .. " is in " .. tostring(inside[label]))
+            end
+        )lua");
+        // Every setting on the page has a tooltip.
+        frame(R"lua(
+            tips, rows = {}, {}
+            local wrapped, text, begin, finish = ui.TextWrapped, ui.Text, ui.BeginTable, ui.EndTable
+            local tipRow, tipping, table
+            ui.BeginTable = function(...) table = begin(...) return table end
+            ui.EndTable = function(...) table = false return finish(...) end
+            ui.TextWrapped = function(label, ...)
+                tipRow = label
+                if table then rows[label] = true end
+                return wrapped(label, ...)
+            end
+            ui.IsItemHovered = function() return true end
+            ui.BeginTooltip = function() tipping = true return true end
+            ui.EndTooltip = function() tipping = false end
+            ui.Text = function(label, ...)
+                if tipping then tips[tipRow] = label return end
+                return text(label, ...)
+            end
+        )lua");
+        run(R"lua(
+            assert(rows["UI Scale"] and rows["Menu Size"] and rows["Idle opacity"] and rows["Red Con"])
+            for label in pairs(rows) do
+                assert(tips[label] and tips[label] ~= "", "'" .. label .. "' has no tooltip")
+            end
+            assert(tips["Pet layout"]:find("Compact:", 1, true) and inside["Pet layout"])
+        )lua");
+        // An interface that could not run says so beside the choice, with the details closed.
+        run(R"lua(
+            all, notes = false, {}
+            local disabled = ui.TextDisabled
+            ui.TextDisabled = function(label, ...) notes[label] = true return disabled(label, ...) end
+        )lua");
+        s.frames(2);
+        run("for text in pairs(notes) do assert(not text:find('did not load')) end");
+        status.state = "fallback";
+        s.frames(2);
+        run("assert(notes['The chosen interface did not load as it should. See Interface Details below.'])");
+        status.state = "ready";
+        // The arrows are found by the name their section had.
+        frame("all = false; query = 'offscreen group indicators'");
+        run("assert(headings['HUD & Windows - Group Arrows'] and inside['Show Offscreen Arrows'] and #order == 0)");
+        // The login screen's character is with the scene it stands in, on Graphics & Display.
+        frame("query = 'character on login screen'");
+        run("assert(headings['Character & NPC - Select Screen'] and inside['Character on Login Screen'])");
+    }
+    ImGui::DestroyContext(ctx);
+}
+
+TEST_CASE("UI packs (modern): the Options window adds a light tweak of the player's own by name, and removes it") {
+    fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    hailstone::test::ScratchDir dir_scratch("ui_pack_light_tweaks_test");
+    fs::path dir = dir_scratch.path();
+    fs::create_directories(dir / "game");
+    fs::copy(src, dir / "modern", fs::copy_options::recursive);
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures; // 1.92: the atlas is built by NewFrame
+    {
+        Session s(dir, "modern");
+        Config config;
+        app::LightTweakBook book;
+        app::LightTweaks sliders;
+        sliders.ambient_light = 25; // Custom
+        s.host.find_option = [&](std::string_view o) -> std::optional<int> {
+            if (o == "light_tweaks") return static_cast<int>(book.entry(sliders));
+            if (o == "light_tweaks_own") return static_cast<int>(book.own_count());
+            return o == "lighting" ? std::optional<int>(2) : std::nullopt;
+        };
+        s.host.option_choices = [&](std::string_view o) {
+            return o == "light_tweaks" ? book.names() : std::vector<std::string>{};
+        };
+        s.host.save_light_tweak = [&](std::string_view name) { return book.save(config, name, sliders); };
+        s.host.remove_light_tweak = [&](std::string_view name) { return book.remove(config, name); };
+        REQUIRE(s.lua.set_setting("options.section", "Graphics"));
+        lua_State* L = s.lua.state();
+        auto run = [&](const char* code) {
+            const int rc = luaL_dostring(L, code);
+            const std::string error = rc == LUA_OK ? "" : lua_tostring(L, -1);
+            INFO(error);
+            REQUIRE(rc == LUA_OK);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        };
+        // The panels held open; `press`: the button pressed on the next frame that draws it; `typed`: the name typed.
+        run(R"lua(
+            seen, shown = {}, nil
+            local header, button, input, combo, wrapped = ui.CollapsingHeader, ui.Button, ui.InputTextWithHint,
+                ui.BeginCombo, ui.TextWrapped
+            ui.CollapsingHeader = function(label, ...)
+                header(label, ...)
+                return label == "Lighting" or label == "Lighting - Tweaks"
+            end
+            ui.Button = function(label, ...)
+                local hit = button(label, ...)
+                seen[label] = true
+                if label == press then press = nil return true end
+                return hit
+            end
+            ui.InputTextWithHint = function(label, ...)
+                local text, entered = input(label, ...)
+                if label == "##light_tweak_name" then return typed or text, entered end
+                return text, entered
+            end
+            ui.BeginCombo = function(label, value, ...)
+                if label == "##light_tweaks" then shown = value end
+                return combo(label, value, ...)
+            end
+            ui.TextWrapped = function(text, ...) seen[text] = true return wrapped(text, ...) end
+            hs.ShowWindow("OptionsWindow", true)
+        )lua");
+        auto press = [&](const char* label) {
+            run((std::string("seen = {}; press = '") + label + "'").c_str());
+            s.frames(3);
+            run("assert(press == nil, tostring(press) .. ' was not drawn')");
+        };
+        s.frames(3);
+        run("assert(shown == 'Custom'); assert(seen['Add...##light-tweak'] and not seen['Remove...##light-tweak'])");
+        // One of Hailstone's names: why not, and the popup stays.
+        press("Add...##light-tweak");
+        run("typed = 'Default'");
+        press("Add##light-tweak-ok");
+        run("assert(seen[\"Default is one of Hailstone's own names: choose another.\"])");
+        CHECK(book.own_count() == 0);
+        run("typed = 'Dark Mode'");
+        press("Add##light-tweak-ok");
+        s.frames(2);
+        CHECK(book.names() == std::vector<std::string>{"Default", "True Dark", "Dark Mode", "Custom"});
+        run("seen = {}");
+        s.frames(1);
+        run("assert(shown == 'Dark Mode'); assert(not seen['Add##light-tweak-ok'] and seen['Remove...##light-tweak'])");
+        press("Remove...##light-tweak");
+        CHECK(book.own_count() == 1); // asked first
+        press("Remove##light-tweak-ok");
+        CHECK(book.own_count() == 0);
+        run("seen = {}");
+        s.frames(1);
+        run("assert(shown == 'Custom'); assert(not seen['Remove...##light-tweak'])");
+        sliders = app::LightTweaks{}; // Default is Hailstone's: nothing to remove
+        run("seen = {}");
+        s.frames(1);
+        run("assert(shown == 'Default'); assert(not seen['Remove...##light-tweak'])");
     }
     ImGui::DestroyContext(ctx);
 }
@@ -1724,7 +2438,10 @@ TEST_CASE("UI packs (modern): the Options window's Upscaler lists Fast where Vul
             ui.IsItemHovered = function() return true end
             local header = ui.CollapsingHeader
             ui.CollapsingHeader = function(label, ...)
-                if label == "Advanced rendering" then header(label, ...) return true end
+                if label == "Graphics" or label == "Graphics - Anti-aliasing & Upscaling" then
+                    header(label, ...)
+                    return true
+                end
                 return header(label, ...)
             end
             hs.ShowWindow("OptionsWindow", true)
@@ -1847,7 +2564,10 @@ TEST_CASE("UI packs (modern): the Options window's Upscaler leaves Fast out wher
             ui.IsItemHovered = function() return true end
             local header = ui.CollapsingHeader
             ui.CollapsingHeader = function(label, ...)
-                if label == "Advanced rendering" then header(label, ...) return true end
+                if label == "Graphics" or label == "Graphics - Anti-aliasing & Upscaling" then
+                    header(label, ...)
+                    return true
+                end
                 return header(label, ...)
             end
             hs.ShowWindow("OptionsWindow", true)
@@ -1874,7 +2594,7 @@ TEST_CASE("UI packs (modern): the Options window's Upscaler leaves Fast out wher
     ImGui::DestroyContext(ctx);
 }
 
-TEST_CASE("UI packs (modern): the Options window's Animation Pack picks one pack, under Advanced rendering") {
+TEST_CASE("UI packs (modern): the Options window's Animation Pack picks one pack, in the Character & NPC - Animations panel") {
     fs::path src = fs::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
     hailstone::test::ScratchDir dir_scratch("ui_pack_animation_pack_test");
     fs::path dir = dir_scratch.path();
@@ -1902,13 +2622,16 @@ TEST_CASE("UI packs (modern): the Options window's Animation Pack picks one pack
         };
         lua_State* L = s.lua.state();
         REQUIRE(s.lua.set_setting("options.section", "Graphics"));
-        // Advanced rendering open; the combo's preview recorded, and once asked, opened with "mine" clicked.
+        // The Character & NPC - Animations panel open; the combo's preview recorded, and once asked, opened with "mine" clicked.
         REQUIRE(luaL_dostring(L, R"lua(
             previews, pick = {}, nil
             local header, begin, finish, selectable = ui.CollapsingHeader, ui.BeginCombo, ui.EndCombo, ui.Selectable
             local faked = false
             ui.CollapsingHeader = function(label, ...)
-                if label == "Advanced rendering" then header(label, ...) return true end
+                if label == "Character & NPC" or label == "Character & NPC - Animations" then
+                    header(label, ...)
+                    return true
+                end
                 return header(label, ...)
             end
             ui.BeginCombo = function(id, preview, ...)
@@ -1972,13 +2695,16 @@ TEST_CASE("UI packs (modern): the Options window picks the character select scen
         };
         lua_State* L = s.lua.state();
         REQUIRE(s.lua.set_setting("options.section", "Graphics"));
-        // Advanced rendering open; the combo's preview recorded, and once asked, opened with "mine" clicked.
+        // The Character & NPC - Select Screen panel open; the combo's preview recorded, and once asked, opened with "mine" clicked.
         REQUIRE(luaL_dostring(L, R"lua(
             previews, pick = {}, nil
             local header, begin, finish, selectable = ui.CollapsingHeader, ui.BeginCombo, ui.EndCombo, ui.Selectable
             local faked = false
             ui.CollapsingHeader = function(label, ...)
-                if label == "Advanced rendering" then header(label, ...) return true end
+                if label == "Character & NPC" or label == "Character & NPC - Select Screen" then
+                    header(label, ...)
+                    return true
+                end
                 return header(label, ...)
             end
             ui.BeginCombo = function(id, preview, ...)
@@ -2043,7 +2769,7 @@ TEST_CASE("UI packs (modern): the Options window's Particles rows have a Solo, G
         };
         lua_State* L = s.lua.state();
         REQUIRE(s.lua.set_setting("options.section", "Graphics"));
-        // Advanced rendering open; each combo's preview and the in-use set's label recorded; once asked, the raid
+        // The Graphics - Particles panel open; each combo's preview and the in-use set's label recorded; once asked, the raid
         // combo opened with "Same as solo" clicked.
         REQUIRE(luaL_dostring(L, R"lua(
             previews, coloured, pick = {}, {}, nil
@@ -2053,7 +2779,10 @@ TEST_CASE("UI packs (modern): the Options window's Particles rows have a Solo, G
             local wrapped, checkbox = ui.TextWrapped, ui.Checkbox
             local faked = false
             ui.CollapsingHeader = function(label, ...)
-                if label == "Advanced rendering" then header(label, ...) return true end
+                if label == "Graphics" or label == "Graphics - Particles" then
+                    header(label, ...)
+                    return true
+                end
                 return header(label, ...)
             end
             ui.BeginCombo = function(id, preview, ...)
@@ -2238,24 +2967,20 @@ TEST_CASE("UI packs (modern): Interface edits group indicators and search finds 
     // Record real mouse targets. Sliders are clicked at their upper limit.
     REQUIRE(luaL_dostring(L, R"lua(
         points = {}
+        local header = ui.CollapsingHeader
+        ui.CollapsingHeader = function(label, ...)
+            return header(label, ...) or label == "HUD & Windows" or label == "HUD & Windows - Group Arrows"
+        end
         local input = ui.InputTextWithHint
         ui.InputTextWithHint = function(label, ...)
             local v, changed = input(label, ...)
             if label == "##optionssearch" then
-                interfaceHeadings, interfaceTables, labels = 0, 0, {}
+                labels = {}
                 if query then return query, true end
             end
             return v, changed
         end
-        local heading, beginTable, wrapped = ui.SeparatorText, ui.BeginTable, ui.TextWrapped
-        ui.SeparatorText = function(label, ...)
-            if label == "Interface" then interfaceHeadings = interfaceHeadings + 1 end
-            return heading(label, ...)
-        end
-        ui.BeginTable = function(id, ...)
-            if id == "##Interface" then interfaceTables = interfaceTables + 1 end
-            return beginTable(id, ...)
-        end
+        local wrapped = ui.TextWrapped
         ui.TextWrapped = function(label, ...)
             if labels then labels[label] = true end
             return wrapped(label, ...)
@@ -2279,10 +3004,10 @@ TEST_CASE("UI packs (modern): Interface edits group indicators and search finds 
     ImGui::SetWindowPos("Options##hailstone", {410, 40});
     ImGui::SetWindowSize("Options##hailstone", {780, 1350});
     s.frames(3);
-    // Layout and interaction settings share one heading and one ImGui table.
+    // Profiles are always in view; what is in a closed panel is not drawn.
     REQUIRE(luaL_dostring(L, R"lua(
-        assert(interfaceHeadings == 1 and interfaceTables == 1)
-        assert(labels["Settings Profiles"] and labels["Menu Size"] and labels["Inventory Slot Size"])
+        assert(labels["Settings Profiles"] and labels["Show Offscreen Arrows"])
+        assert(labels["Menu Size"] and not labels["Window Transparency"] and not labels["Inventory Slot Size"])
     )lua") == LUA_OK);
     auto click = [&](const char* label) {
         INFO(label);
@@ -2347,11 +3072,10 @@ TEST_CASE("UI packs (modern): Interface edits group indicators and search finds 
     CHECK(settings.at("group_indicator_fade_span") == 1000);
     CHECK(settings.at("group_indicator_fade_min") == 100);
     CHECK(settings.at("group_indicators") == 0);
-    REQUIRE(luaL_dostring(L, "query = 'interface'") == LUA_OK);
+    REQUIRE(luaL_dostring(L, "query = 'inventory slot size'") == LUA_OK); // in a closed panel
     s.frames(3);
     REQUIRE(luaL_dostring(L, R"lua(
-        assert(interfaceHeadings == 1 and interfaceTables == 1)
-        assert(labels["Settings Profiles"] and labels["Menu Size"])
+        assert(labels["Inventory Slot Size"] and not labels["Settings Profiles"])
     )lua") == LUA_OK);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
@@ -2547,6 +3271,10 @@ TEST_CASE("UI packs: Options changes the Find trail style, Tab targeting and res
                 ui.TextWrapped = function(label, ...)
                     wrapped(label, ...)
                     if notices[label] then record(notices[label]) end
+                end
+                local header = ui.CollapsingHeader
+                ui.CollapsingHeader = function(label, ...)
+                    return header(label, ...) or label == "Map & Navigation"
                 end
                 ui.BeginCombo = function(label, ...)
                     local open = combo(label, ...)
@@ -4059,7 +4787,7 @@ TEST_CASE("UI packs (modern): Options global search edits settings and finds nat
     CHECK(volume_writes == std::vector<int>{53});
     run("toggleWarning = true");
     search("temporary item warning");
-    run(R"lua(assert(headings["Items"] and labels["Temporary Item Warning"]))lua");
+    run(R"lua(assert(headings["Items & Loot"] and labels["Temporary Item Warning"]))lua");
     CHECK(temporary_item_warning == 0);
     run("toggleWarning = true");
     s.frames(2);
@@ -4068,7 +4796,7 @@ TEST_CASE("UI packs (modern): Options global search edits settings and finds nat
     run(R"lua(assert(headings["Cursor"] and labels["Find My Cursor"] and not labels["Con Labels"]))lua");
     run("writeShoulder = true");
     search("shoulder offset");
-    run(R"lua(assert(labels["Shoulder Offset"] and headings["View"]))lua");
+    run(R"lua(assert(labels["Shoulder Offset"] and headings["Camera"]))lua");
     CHECK(shoulder_offset == 0);
     run("resetShoulder = true");
     s.frames(2);
@@ -4081,7 +4809,7 @@ TEST_CASE("UI packs (modern): Options global search edits settings and finds nat
     run(R"lua(assert(labels["Server Chat Filtering"]))lua");
     search("target ring");
     run(R"lua(
-        assert(headings["Target Ring"])
+        assert(headings["Targeting - Target Ring"])
         assert(not headings["Name Plates"])
         assert(not headings["Volume"])
     )lua");
@@ -4093,7 +4821,7 @@ TEST_CASE("UI packs (modern): Options global search edits settings and finds nat
     search("fov");
     run(R"lua(
         assert(labels["Field of View"])
-        assert(not headings["Target Ring"])
+        assert(not headings["Targeting - Target Ring"])
     )lua");
     // Inventory is in UI, outside the selected Movement key filter.
     run("captureAlternate = true");

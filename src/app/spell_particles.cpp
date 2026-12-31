@@ -135,7 +135,6 @@ render::PortableParticles::TextureReader SpellParticles::load_effects(const Game
         return std::strtof(v->c_str(), nullptr);
     };
     settings_ = game::spell_particle_settings(value("SpellParticleDensity"), value("SpellParticleOpacity"));
-    initial_density_ = settings_.density;
     if (auto path = game.find("Resources/SPOffsets.ini")) sp_offsets_.load(*path);
     if (auto moddat = game.read("Resources/moddat.ini"))
         heights_ = game::parse_height_tables({}, std::string_view(reinterpret_cast<const char*>(moddat->data()),

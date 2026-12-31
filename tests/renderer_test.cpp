@@ -126,6 +126,7 @@ struct Recorder {
     std::uint32_t lamp_give_size = 0;
     std::uint32_t abilities = 0; // Device::abilities
     std::uint32_t atlas_max = 0; // Device::shadow_atlas_max
+    std::optional<Adapter> card; // offers Device::adapter
     int image_calls = 0;
     TextureFormat image_format{};
     std::uint32_t image_width = 0;
@@ -275,6 +276,7 @@ struct Recorder {
         if (r.waits_for_frames) r.device.wait_frame = [](void* p) { ++static_cast<Recorder*>(p)->frame_waits; };
         r.device.abilities = r.abilities;
         r.device.shadow_atlas_max = r.atlas_max;
+        if (r.card) r.device.adapter = [](void* p, Adapter& out) { out = *static_cast<Recorder*>(p)->card; };
         return &r.device;
     }
 
@@ -1721,6 +1723,32 @@ TEST_CASE("Portable effects: a sun cascade is as large as Vulkan's, up to half t
     REQUIRE(module.present(64, 64, more, clear, {}, &fx));
     fx.shadow_size = 16384;
     CHECK_THROWS_AS(module.present(64, 64, more, clear, {}, &fx), std::invalid_argument);
+}
+
+TEST_CASE("Portable renderer: the module's graphics card decides a first start's settings; one that does not say does not") {
+    Recorder silent;
+    CHECK_FALSE(silent.open().gpu_profile());
+    Recorder unknown;
+    unknown.card = Adapter{}; // DXGI would not say
+    CHECK_FALSE(unknown.open().gpu_profile());
+
+    Recorder laptop;
+    laptop.card = Adapter{.kind = AdapterKind::Integrated, .vendor_id = 0x8086, .memory = 128u << 20, .name = "Laptop"};
+    auto renderer = laptop.open();
+    const auto gpu = renderer.gpu_profile();
+    REQUIRE(gpu);
+    CHECK(gpu->name == "Laptop");
+    CHECK(gpu->kind == render::GpuKind::Integrated);
+    CHECK(gpu->vendor_id == 0x8086u);
+    CHECK(gpu->device_local_bytes == 128u << 20);
+    CHECK(render::detect_graphics_tier(*gpu) == render::GraphicsTier::Low);
+
+    Recorder desktop;
+    desktop.card = Adapter{.kind = AdapterKind::Discrete, .vendor_id = 0x1002, .memory = 16ull << 30, .name = "Desktop"};
+    auto large = desktop.open();
+    REQUIRE(large.gpu_profile());
+    CHECK(large.gpu_profile()->kind == render::GpuKind::Discrete);
+    CHECK(large.gpu_profile()->device_local_bytes == 16ull << 30);
 }
 
 TEST_CASE("Portable effects: the flora's shadow cascades land in the atlas quarters the module's lookup reads") {

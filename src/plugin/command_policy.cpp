@@ -57,6 +57,7 @@ constexpr ExtendedCommand kExtended[] = {
     {"/face", "Turn toward a target, coordinate, or heading.", kMovement},
     {"/finditem", "Search items across your inventory.", {}, "/advi"},
     {"/hsbox", "Attach to, detach from, camp or close the box set's characters."},
+    {"/hssetting", "Show or set one of Hailstone's settings, such as a light tweak or the shadows."},
     {"/foreground", "Bring the game's window to the front.", kHelpers},
     {"/import", "Import character settings from the game data folder."},
     {"/invoke", "Read a line's ${...} for its window methods.", kHelpers},

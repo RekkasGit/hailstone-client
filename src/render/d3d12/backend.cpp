@@ -28,6 +28,7 @@
 #include <cstring>
 #include <exception>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -787,6 +788,8 @@ public:
     // What the device holds now (rhi::Device::memory): the driver's figures for the card's memory and the system's
     // (DXGI's QueryVideoMemoryInfo), and the parts /debug_perfdump compares with Vulkan's (VkContext::memory_report).
     void memory(Memory& out) const;
+    // The card the device was made on (rhi::Device::adapter), from DXGI.
+    void describe_card(Adapter& out) const;
     Status submit(const Frame& frame);
     // Before the frame is built: asleep until the swap chain's frame latency lets one more wait for the display.
     void wait_frame();
@@ -1025,7 +1028,8 @@ private:
     } scene_bind_;
 
     ComPtr<ID3D12Device> device_;
-    ComPtr<IDXGIAdapter3> adapter_; // the device's, for its memory budget (memory); null where DXGI has none
+    // The device's, for its memory budget (memory) and what it is (describe_card); null where DXGI has none.
+    ComPtr<IDXGIAdapter3> adapter_;
     DepthFormats sun_depth_ = kDepth32; // the sun's atlas (sun_depth_formats), chosen with the device
     ComPtr<ID3D12InfoQueue> validation_;
     ComPtr<ID3D12CommandQueue> queue_;
@@ -3096,6 +3100,23 @@ Status Renderer::submit(const Frame& frame) {
     return Status::Ok;
 }
 
+void Renderer::describe_card(Adapter& out) const {
+    out = {};
+    DXGI_ADAPTER_DESC1 desc{};
+    if (!adapter_ || FAILED(adapter_->GetDesc1(&desc))) return;
+    D3D12_FEATURE_DATA_ARCHITECTURE architecture{};
+    if (FAILED(device_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &architecture, sizeof(architecture)))) return;
+    // A card that shares the system's memory is an integrated one; its DedicatedVideoMemory is what the firmware set
+    // aside for it.
+    out.kind = (desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE) != 0 ? AdapterKind::Other
+               : architecture.UMA                             ? AdapterKind::Integrated
+                                                              : AdapterKind::Discrete;
+    out.vendor_id = desc.VendorId;
+    out.memory = desc.DedicatedVideoMemory;
+    for (std::uint32_t i = 0; i + 1 < Adapter::kNameBytes && i < std::size(desc.Description) && desc.Description[i]; ++i)
+        out.name[i] = desc.Description[i] < 0x80 ? static_cast<char>(desc.Description[i]) : '?';
+}
+
 void Renderer::memory(Memory& out) const {
     out = {};
     const auto bytes_of = [&](ID3D12Resource* resource) -> UINT64 {
@@ -3198,6 +3219,7 @@ Device* create(const DeviceOptions& options, Error& error) {
                 }
             },
             kAtlasMax,
+            [](void* self, Adapter& adapter) { static_cast<const Renderer*>(self)->describe_card(adapter); },
         };
         return &renderer.release()->api;
     });

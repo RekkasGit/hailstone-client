@@ -391,8 +391,8 @@ The synthesiser is TinySoundFont with `synthusr.sf2`, so it will not sound ident
 4. The Individual Sounds volumes are Hailstone's, not in the original. Each scales one kind of sound linearly on top of
    `audio.effects` (`audio::option_volume_factor`; 0 plays nothing). `app::SoundEvents` and the connection's sound cues
    pick the volume (`audio::SoundGroup`, `audio/individual_sounds.h` lists the names; the connection's cues carry only a
-   context, `net::SoundCue::Context`, and `app::wave_cue_group` and `app::footstep_group` classify). The Options window's Individual
-   Sounds window edits them (`hs.Option` / `hs.SetOption`) and its Test button plays the sound once (`hs.PlaySoundTest`).
+   context, `net::SoundCue::Context`, and `app::wave_cue_group` and `app::footstep_group` classify). The **Individual
+   Sounds** panel on Modern's Options > Audio edits them (`hs.Option` / `hs.SetOption`) and its Test buttons play the sound once (`hs.PlaySoundTest`).
    The gamepad pack has a Sounds page instead: left and right step a volume by 5, A plays the sound, a last row resets.
    - `own_footsteps`: the sounds of the local player's walk, run, jump, crouch walk, climb, swim and tread-water
      animations (`game::is_movement_animation`), and the jump-landing and fall-hurt sounds. The splash of entering or

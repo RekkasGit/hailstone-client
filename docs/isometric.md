@@ -177,7 +177,7 @@ Options > Controls > **Isometric Camera** (Modern) and the Gamepad pack's **Came
 | `iso_wasd` | 0 relative to the camera, 1 classic |
 | `iso_reveal` | 0..60: the circle's radius (0 off) |
 | `iso_reveal_always`, `iso_roof`, `iso_silhouette`, `iso_marker`, `iso_hover` | 0, 1 |
-| `click_move` | 0, 1: click to move in the other cameras too |
+| `click_move` | 0, 1: click to move in the other cameras too (Modern: under **Mouse - Clicking** on the same page) |
 
 ## Settings
 

@@ -27,11 +27,10 @@ enum class GraphicsTier : std::uint8_t { Low, Medium, High };
 
 // The Options window's Ultra preset (ui/modern/options.lua PRESETS), as display_option reads each setting back. While
 // all of them match, the classic zone improvements default to on (docs/graphics.md "Classic zone improvements").
-inline constexpr std::array<std::pair<std::string_view, int>, 6> kUltraPreset{{{"shadows", 3},
+inline constexpr std::array<std::pair<std::string_view, int>, 5> kUltraPreset{{{"shadows", 3},
                                                                                {"light_shadows", 8},
                                                                                {"msaa", 2},
                                                                                {"ao", 1},
-                                                                               {"distance_blur", 1},
                                                                                {"view_distance", 12}}};
 
 // What the tier is chosen from.
@@ -52,6 +51,11 @@ GraphicsTier detect_graphics_tier(const GpuProfile& gpu);
 
 std::string_view graphics_tier_name(GraphicsTier tier); // "low", "medium", "high"
 std::optional<GraphicsTier> parse_graphics_tier(std::string_view name);
+
+// A rendering effect's default where the player has picked neither it nor a rendering preset (render::quality_keys; 0
+// the preset's, 1 off, 2 on). Distant animation LOD saves work, so it is on for every tier. Water reflections, indirect
+// light and mist and world interactions cost GPU time: on for High alone, off below it and where no tier is known.
+int tier_quality_choice(std::string_view key, std::optional<GraphicsTier> tier);
 
 struct TierSetting {
     std::string_view key, value;

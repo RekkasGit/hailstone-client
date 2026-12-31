@@ -51,6 +51,34 @@ TEST_CASE("graphics apply: the settings the renderer is made with, from the conf
           app::restart_graphics(config("display.upscaler=fsr1\n"), 4));
 }
 
+TEST_CASE("graphics apply: the rendering effects follow the computer's tier until the player picks one or a preset") {
+    // High: the four on. Below it and with no tier known: distant animation LOD alone.
+    const auto high = app::restart_graphics(config("display.gpu_tier=high\n"), 4).quality;
+    CHECK(high.animation_lod);
+    CHECK(high.reflections);
+    CHECK_FALSE(high.horizons); // the preset's, Original
+    for (const char* text : {"display.gpu_tier=medium\n", "display.gpu_tier=low\n", ""}) {
+        CAPTURE(text);
+        const auto q = app::restart_graphics(config(text), 4).quality;
+        CHECK(q.animation_lod);
+        CHECK_FALSE(q.reflections);
+    }
+    // One picked: that one is the player's, the others stay the computer's.
+    const Config one = config("display.gpu_tier=high\ndisplay.planar_water=1\n");
+    CHECK(app::quality_choice(one, "planar_water") == 1);
+    CHECK(app::quality_choice(one, "indirect_light") == 2);
+    CHECK(app::quality_choice(one, "world_fx") == 2);
+    // Left at "Preset", or with a preset picked: the preset's.
+    CHECK(app::quality_choice(config("display.gpu_tier=high\ndisplay.planar_water=0\n"), "planar_water") == 0);
+    const Config preset = config("display.gpu_tier=high\ndisplay.render_preset=0\n");
+    for (const char* key : {"animation_lod", "indirect_light", "planar_water", "world_fx"}) {
+        CAPTURE(key);
+        CHECK(app::quality_choice(preset, key) == 0);
+    }
+    CHECK_FALSE(app::restart_graphics(preset, 4).quality.animation_lod);
+    CHECK(app::quality_choice(config("display.planar_water=9\n"), "planar_water") == 2); // held to its range
+}
+
 TEST_CASE("graphics apply: a character's own rendering quality differs from what the renderer was made with") {
     // The renderer is made at the login screen with hailstone.ini's settings; the rendering quality keys are the
     // character's (the upscaler and MSAA are shared). ClientApp::use_character_settings makes it again with the

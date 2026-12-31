@@ -188,7 +188,7 @@ The page gets screenshots of these panels when the reader is built.
 ### Stacks and precedence
 
 `hailstone.ini` `display.animation_packs` lists the packs in order, comma-separated: like `display.texture_folder`
-but several ("off" or empty: none). Options › Graphics › Advanced rendering › Animations has an **Animation Pack**
+but several ("off" or empty: none). Options › Graphics & Display › Character & NPC › Character & NPC - Animations has an **Animation Pack**
 list (the gamepad pack: Display › Animation pack), and the login screen's settings one beside Texture pack, that sets one pack: Off, then each folder of `animations/`. A
 choice applies at once: the models already built read the packs again (as `/debug_anipack reload`), and each
 animation changes as it next starts. Several packs, a path or a folder that is gone show as "Set in hailstone.ini"

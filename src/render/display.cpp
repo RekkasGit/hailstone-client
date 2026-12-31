@@ -33,7 +33,7 @@ Display::Display(const RendererChoice& choice, platform::Window& window, bool va
             const auto& api = choice.scene().services();
             scene_ = api.device(window, validation, options, provider(api, setting), default_vk_context_io());
         } catch (const std::runtime_error& e) {
-            if (choice.name() == kDefaultRenderer) throw;
+            if (choice.name() == kFallbackRenderer) throw;
             throw RendererStartError(choice.name(), std::format("The renderer \"{}\" did not start: {}", choice.name(), e.what()));
         }
     }
@@ -149,7 +149,11 @@ const std::string& Display::gpu_name() const { return scene_ ? scene_->vk().gpu_
 const std::string& Display::gpu_description() const {
     return scene_ ? scene_->vk().gpu_description() : description_;
 }
-GpuProfile Display::gpu_profile() const { return scene_ ? scene_->vk().gpu_profile() : GpuProfile{}; }
+GpuProfile Display::gpu_profile() const {
+    if (scene_) return scene_->vk().gpu_profile();
+    return renderer_->gpu_profile().value_or(GpuProfile{});
+}
+bool Display::reports_gpu() const { return scene_ || renderer_->gpu_profile(); }
 std::vector<HeapUse> Display::heap_use() const {
     if (scene_) return scene_->vk().heap_use();
     return memory_report().heaps;

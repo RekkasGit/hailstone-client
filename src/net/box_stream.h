@@ -402,6 +402,7 @@ enum class DisplayRequestKind : std::uint8_t {
     ClientCommand = 8, // run the display's client command: `text` its handler, a line break, its arguments
     SetPackSetting = 9, // a box window set the UI pack's shared setting: `text` its key, a line break, its value (the
                         // display owns and saves the pack's file; a character's settings go the other way)
+    LightTweak = 10, // keep the display's light sliders as the player's own tweak `text`; `value` 1 removes it instead
 };
 inline constexpr std::size_t kMaxRequestText = 16 * 1024;
 // The display's options for the box's windows (Kind::DisplayOptions): each a name with its value (none: not an option

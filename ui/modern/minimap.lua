@@ -33,7 +33,7 @@ local function zoom()
   return best
 end
 local function setZoom(step) ui.SetSetting("minimap.range", RANGES[math.max(1, math.min(#RANGES, zoom() + step))]) end
-local function rotating() return ui.GetSetting("minimap.rotate") == "1" end
+local function rotating() return ui.GetSetting("minimap.rotate", "1") == "1" end
 
 local function clock()
   local h, m = API.session.GameTime()

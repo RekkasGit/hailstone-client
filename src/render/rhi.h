@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 47; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 48; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -658,6 +658,17 @@ struct Memory {
     std::uint64_t bytes[kMaxItems]{};
 };
 
+// The graphics card a device runs on (Device::adapter), filled by the module, for the settings a first start picks
+// (render/graphics_tier.h). `name` is ASCII and ends with a zero; empty: the module could not tell.
+enum class AdapterKind : std::uint32_t { Other, Integrated, Discrete }; // Other: a software renderer, or not known
+struct Adapter {
+    static constexpr std::uint32_t kNameBytes = 128;
+    AdapterKind kind = AdapterKind::Other;
+    std::uint32_t vendor_id = 0;
+    std::uint64_t memory = 0; // its own, in bytes
+    char name[kNameBytes]{};
+};
+
 // Uploads copy the supplied bytes before returning. A zero handle reports failure.
 // On device loss set Error::status to DeviceLost so the host can replay live uploads.
 // Draws use uint32 indices, bilinear repeat sampling, no culling, normal depth (less or equal).
@@ -694,6 +705,8 @@ struct Device {
     // The largest sun atlas it takes (Effects::shadow_size, 2 x 2 cascades), set when it is made; 0: 4096, every
     // module's before.
     std::uint32_t shadow_atlas_max = 0;
+    // Optional: the card it runs on (Adapter), at any time on the thread that calls it.
+    void (*adapter)(void*, Adapter&) = nullptr;
 };
 // The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
 // give it the zone's light pass (Zone::light).

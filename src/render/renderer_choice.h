@@ -18,7 +18,14 @@ namespace hailstone::render {
 
 class Renderer;
 
-inline constexpr std::string_view kDefaultRenderer = "vulkan";
+// What takes the place of a renderer that cannot be used: every build has it.
+inline constexpr std::string_view kFallbackRenderer = "vulkan";
+// What draws when the player has picked none: Direct3D 12 on Windows, where its module is installed.
+#ifdef _WIN32
+inline constexpr std::string_view kDefaultRenderer = "dx12";
+#else
+inline constexpr std::string_view kDefaultRenderer = kFallbackRenderer;
+#endif
 
 // The chosen renderer loaded, but its window or device could not start (no such GPU, an old driver). run_client starts
 // again with Vulkan.
@@ -32,7 +39,7 @@ struct RendererStartError : std::runtime_error {
 std::string renderer_notice(std::string_view name);
 
 // The renderer module of this run, loaded before the window is opened: the one asked for (display.renderer or
-// --renderer), else Vulkan when that one is missing or does not belong to this build. Without that a saved name whose
+// --renderer; an empty name is default_name()), else Vulkan when that one is missing or does not belong to this build. Without that a saved name whose
 // module has gone would stop every later start. Throws when Vulkan itself cannot be used.
 class RendererChoice {
 public:
@@ -46,7 +53,10 @@ public:
     // A sentence for the player when Vulkan took another renderer's place, else empty.
     const std::string& notice() const { return notice_; }
 
-    // The renderers installed, the default first: for the settings. None is loaded for it.
+    // What an empty name stands for: kDefaultRenderer where its module is installed, else Vulkan, without a notice.
+    std::string_view default_name() const { return default_; }
+
+    // The renderers installed, Vulkan first: for the settings. None is loaded for it.
     struct Option { std::string_view key, label; };
     const std::vector<Option>& menu() const { return menu_; }
 
@@ -60,6 +70,7 @@ public:
 private:
     LoadedRenderer loaded_;
     std::vector<Option> menu_;
+    std::string_view default_ = kFallbackRenderer; // one of the constants above
     std::string notice_;
 };
 

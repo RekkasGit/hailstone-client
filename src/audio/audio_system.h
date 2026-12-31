@@ -132,7 +132,7 @@ public:
     void play_wave(std::int32_t id, const SoundControl& control);
     void play_wave_2d(std::int32_t id) { play_wave(id, SoundControl{}); }
     // A 2D wave at the volume of an individual sound (audio.<name>); SoundGroup::None plays it as it is. Also the
-    // Test button of the Individual Sounds window, with the wave app::test_wave names.
+    // Test button of the Individual Sounds, with the wave app::test_wave names.
     void play_group_2d(std::int32_t id, SoundGroup group);
     // A named sound of soundassets.txt ("YouveGotMail"), 2D: 0x4ab700's id, then WavePlay(id, 0). Nothing
     // when the name is not there.

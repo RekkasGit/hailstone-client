@@ -3134,6 +3134,33 @@ int SetSpeechText(lua_State* L) {
     return 0;
 }
 
+// ok, reason = hs.SaveLightTweak(name)   -- keeps the light sliders as they are as a light tweak of the player's own,
+// in place of one of that name; false and why when it cannot. OptionChoices("light_tweaks") lists it
+int SaveLightTweak(lua_State* L) {
+    auto& host = Impl::of(L).host;
+    std::size_t size = 0;
+    const char* name = luaL_checklstring(L, 1, &size);
+    auto& reason = plugin::lua_keep<std::string>(L);
+    plugin::cxx_guard(L, [&] {
+        reason = host.save_light_tweak ? host.save_light_tweak({name, size}) : "Not available here.";
+    });
+    lua_pushboolean(L, reason.empty());
+    if (reason.empty()) return 1;
+    lua_pushlstring(L, reason.data(), reason.size());
+    return 2;
+}
+
+// ok = hs.RemoveLightTweak(name)   -- removes a light tweak of the player's own; the sliders stay as they are
+int RemoveLightTweak(lua_State* L) {
+    auto& host = Impl::of(L).host;
+    std::size_t size = 0;
+    const char* name = luaL_checklstring(L, 1, &size);
+    bool ok = false;
+    plugin::cxx_guard(L, [&] { ok = host.remove_light_tweak && host.remove_light_tweak({name, size}); });
+    lua_pushboolean(L, ok);
+    return 1;
+}
+
 // played = hs.PlaySoundTest(name)   -- plays one of the Individual Sounds options ("own_footsteps", "thunder", ...) once
 // at its volume; false for a name that is not one
 int PlaySoundTest(lua_State* L) {
@@ -4670,6 +4697,7 @@ void UiApi::register_functions(lua_State* L) {
         {"CursorAttachment", CursorAttachment}, {"StmlLink", StmlLink}, {"DebugTree", ReturnEmptyTable},
         {"SetSlider", SetSlider}, {"ComboInfo", ComboInfo}, {"ListHeaderClick", ListHeaderClick}, {"Option", Option}, {"SetOption", SetOption}, {"UiIni", UiIniGet}, {"SetUiIni", UiIniSet}, {"OptionChoices", OptionChoices},
         {"PlaySoundTest", PlaySoundTest},
+        {"SaveLightTweak", SaveLightTweak}, {"RemoveLightTweak", RemoveLightTweak},
         {"SpeechText", SpeechText}, {"SetSpeechText", SetSpeechText},
         {"InterfaceList", InterfaceList}, {"InterfaceLoadBase", InterfaceLoadBase}, {"InterfaceLoadData", InterfaceLoadData}, {"InterfaceStatus", InterfaceStatus},
         {"ComboSelect", ComboSelect}, {"BagInfo", BagInfo}, {"SortItems", SortItems}, {"SellJunk", SellJunk}, {"Parcels", Parcels}, {"RetrieveParcel", RetrieveParcel}, {"ClaimAllParcels", ClaimAllParcels}, {"SendParcel", SendParcel}, {"SendParcelMoney", SendParcelMoney}, {"ItemJob", ItemJob}, {"StopItemJob", StopItemJob}, {"FindItems", FindItems},

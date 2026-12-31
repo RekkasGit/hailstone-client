@@ -3040,7 +3040,8 @@ the game.
 - Servers do not send providers. An opted-in add-on policy can require, allow or block one by repository, checked at
   the character's entry ("Opt-in add-on policies" below).
 - The player installs it with the add-on manager (kind `upscaler`, docs/addons.md "Upscalers") and picks it under
-  Options > Graphics & Display > Advanced rendering > Upscaler in Modern (`display.upscaler = <name>`).
+  Options > Graphics & Display > Graphics > Graphics - Anti-aliasing & Upscaling in Modern
+  (`display.upscaler = <name>`).
   It loads at the next start.
 - docs/graphics.md "Upscaler providers" covers the client's side.
 
@@ -3550,7 +3551,7 @@ players out of the world. Use the versioned form only once your players run a cl
   - A required compiled plugin still needs the player's approval of its bytes ("The server's compiled plugins ask
     first").
   - A required upscaler must be selected in Options and loaded. Find Upscaler in Modern under **Graphics & Display →
-    Advanced rendering**. Choose **Apply** or restart the client to load it.
+    Graphics → Graphics - Anti-aliasing & Upscaling**. Choose **Apply** or restart the client to load it.
   - A required tool is met by its intact installation; the client neither starts it nor can tell whether it runs.
 - **The server's own files** (its `scripts/` and `plugins/`, listed by hash at the zone-in) are not add-ons; the
   policy never refuses them. The server decides by sending them or not.

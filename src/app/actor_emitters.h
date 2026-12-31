@@ -160,10 +160,9 @@ public:
     }
     // ActorParticleDensity (the Options window's combo; the effect manager's +0xac): the actors' running emitters
     // emit at it from now on, keeping their particles; at 0 the EDD entries are stopped and none is tried, and from 0
-    // they are made again. initial_density() is the ini's, read at the start.
+    // they are made again.
     void set_density(float density);
     float density() const { return settings_.density; }
-    float initial_density() const { return initial_density_; }
 
 private:
     struct Live;
@@ -223,7 +222,6 @@ private:
     std::vector<std::shared_ptr<const assets::EmitterDefinition>> cloud_definitions_;
     game::HeightTables heights_;
     game::SpellParticleSettings settings_;
-    float initial_density_ = 1.0f;
     std::unique_ptr<render::ParticleRenderer> renderer_;
     std::unique_ptr<render::ParticleRenderer> cloud_renderer_;
     // The renderer module's (Direct3D 12) in place of the two above. The clouds' is made again when the texture

@@ -96,7 +96,7 @@ int ClientApp::run() {
     const auto overlays = loaded_overlays(platform::loaded_dll);
     if (!overlays.empty()) {
         log::info("Overlay or capture components loaded: {}", overlays);
-        if (warn_about_overlays(opts_, display_.gpu_profile().vendor_id, overlays, config_.get_string(kDismissedOverlays))
+        if (warn_about_overlays(opts_, display_.portable() ? 0 : display_.gpu_profile().vendor_id, overlays, config_.get_string(kDismissedOverlays))
             && platform::show_overlay_warning(window_.sdl_window(), overlays)) {
             config_.set(kDismissedOverlays, overlays);
             config_.save(config_path_);
@@ -1740,9 +1740,9 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
             app = std::make_unique<client_internal::ClientApp>(options);
         } catch (const render::RendererStartError& e) {
             // Another renderer's device did not start (its window is gone again): Vulkan, and the login screen says so.
-            log::warn("{}; using {}", e.what(), render::kDefaultRenderer);
+            log::warn("{}; using {}", e.what(), render::kFallbackRenderer);
             options.renderer_notice = render::renderer_notice(e.name);
-            options.renderer = render::kDefaultRenderer;
+            options.renderer = render::kFallbackRenderer;
             app = std::make_unique<client_internal::ClientApp>(options);
         }
         start_steps.end();

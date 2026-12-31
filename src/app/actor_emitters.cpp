@@ -54,7 +54,6 @@ ActorEmitters::ActorEmitters(const GameDir& game, bool scene)
         return std::strtof(v->c_str(), nullptr);
     };
     settings_ = game::spell_particle_settings(value("ActorParticleDensity"), value("ActorParticleOpacity"));
-    initial_density_ = settings_.density;
     if (auto moddat = game.read("Resources/moddat.ini"))
         heights_ = game::parse_height_tables({}, std::string_view(reinterpret_cast<const char*>(moddat->data()), moddat->size()));
 }

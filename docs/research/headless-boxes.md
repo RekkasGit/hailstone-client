@@ -915,7 +915,7 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   most of the Game page to the display's queue of 64, 2026-12-21, now 4096), the display sends its value, and its choices when asked, at once and whenever they change (`DisplayOptions`, kind 23,
   display to box; choices looked at every 2 s), and a change goes back (`DisplayRequest` SetOption: applied and saved
   by the display, which refuses a character's option). The Individual Sounds' test plays on the display
-  (SoundTest), the Chat Window Manager's fonts are the display's chat (ChatFaces). Options, Individual Sounds and the
+  (SoundTest), the Chat Window Manager's fonts are the display's chat (ChatFaces). Options (Individual Sounds is a panel of it) and the
   Nameplate Manager are the box's windows now; Video Modes and Load Skin stay the display's (C++ windows over its
   screen modes and interfaces), opened by the box's request.
 - The box's own UiHost hooks its windows read (2026-12-20): its Lua UI's settings (`layout_setting`), the spell

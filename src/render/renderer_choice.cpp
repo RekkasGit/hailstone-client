@@ -1,5 +1,6 @@
 #include "render/renderer_choice.h"
 
+#include <algorithm>
 #include <format>
 
 #include "core/log.h"
@@ -21,25 +22,27 @@ RendererChoice::RendererChoice(std::string_view name) : RendererChoice(name, pla
 
 RendererChoice::RendererChoice(std::string_view name, const std::filesystem::path& install) {
     const auto directory = install / "renderers";
-    if (name.empty()) name = kDefaultRenderer;
-    if (name != kDefaultRenderer) {
-        try {
-            loaded_ = load_renderer(directory, name);
-        } catch (const std::runtime_error& e) {
-            log::warn("Renderer \"{}\": {}; using {}", name, e.what(), kDefaultRenderer);
-            notice_ = renderer_notice(name);
-            name = kDefaultRenderer;
-        }
-    }
-    if (name == kDefaultRenderer) loaded_ = load_renderer(directory, kDefaultRenderer);
-    for (const Option option : {Option{kDefaultRenderer, "Vulkan (default)"},
-                                Option{"dx12", "Direct3D 12 (experimental)"},
+    constexpr bool vulkan_first = kDefaultRenderer == kFallbackRenderer;
+    for (const Option option : {Option{"vulkan", vulkan_first ? "Vulkan (default)" : "Vulkan"},
+                                Option{"dx12", vulkan_first ? "Direct3D 12 (experimental)" : "Direct3D 12 (default)"},
                                 Option{"opengl", "OpenGL (experimental)"},
                                 Option{"metal", "Metal (experimental)"}}) {
         std::error_code ec;
         const auto file = std::format("hailstone_{}{}", option.key, platform::shared_library_suffix());
         if (std::filesystem::is_regular_file(directory / file, ec)) menu_.push_back(option);
     }
+    if (std::ranges::find(menu_, kDefaultRenderer, &Option::key) != menu_.end()) default_ = kDefaultRenderer;
+    if (name.empty()) name = default_;
+    if (name != kFallbackRenderer) {
+        try {
+            loaded_ = load_renderer(directory, name);
+        } catch (const std::runtime_error& e) {
+            log::warn("Renderer \"{}\": {}; using {}", name, e.what(), kFallbackRenderer);
+            notice_ = renderer_notice(name);
+            name = kFallbackRenderer;
+        }
+    }
+    if (name == kFallbackRenderer) loaded_ = load_renderer(directory, kFallbackRenderer);
     log::info("Renderer: {}", this->name());
 }
 
@@ -51,7 +54,7 @@ platform::WindowDesc RendererChoice::window(platform::WindowDesc desc) const {
 }
 
 platform::Window RendererChoice::open(const platform::WindowDesc& desc) const {
-    if (name() == kDefaultRenderer) return platform::Window(window(desc));
+    if (name() == kFallbackRenderer) return platform::Window(window(desc));
     try {
         return platform::Window(window(desc));
     } catch (const std::runtime_error& e) {

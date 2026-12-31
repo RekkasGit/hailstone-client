@@ -103,7 +103,7 @@ function Frame:menu()
     ui.SetSetting(self.keys.legacy, true)
     ui.SetSetting(self.keys.fadeMode, "Use global")
   end
-  if ui.IsItemHovered() then ui.SetTooltip("Use the hover fade in Options > Interface > Windows.") end
+  if ui.IsItemHovered() then ui.SetTooltip("Use the hover fade in Options > Interface > HUD & Windows - Transparency.") end
   if self.fadeMode == "Custom" then
     ui.Separator()
     slider(self, "fadeOpacity", "Idle opacity (%)", 100)

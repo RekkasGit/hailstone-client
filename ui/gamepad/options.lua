@@ -969,8 +969,33 @@ local function speechRows(rows)
   end
 end
 
+-- The player's own light tweaks (hs.SaveLightTweak): the sliders kept under a name, and the one chosen taken away. They
+-- use the page's keyboard and question, as the speech presets do.
+local function addLightTweakRow()
+  if API.settings.Option("light_tweaks_own") == nil then return nil end
+  return { "Add a light tweak", "Name it", key = "light-tweak-add", valueColor = C.accent, press = function()
+    speech.edit, speech.tweakError = "light_tweak", nil
+    K.open(speech.keyboard, "Keeps the light sliders as they are. One of yours with the same name is replaced.", "", 32)
+  end }
+end
+local function removeLightTweakRow()
+  local own, choices = API.settings.Option("light_tweaks_own") or 0, API.settings.OptionChoices("light_tweaks")
+  if own == 0 or choices == nil then return nil end
+  local at, custom = (API.settings.Option("light_tweaks") or 0) + 1, #choices
+  if at >= custom or at < custom - own then return nil end
+  local name = choices[at]
+  return { "Remove light tweak", name, key = "light-tweak-remove", valueColor = C.accent, press = function()
+    speech.confirm = { "Remove “" .. name .. "”?", function() API.settings.RemoveLightTweak(name) end }
+  end }
+end
+
 local function applySpeechText()
   local text = speech.keyboard.text
+  if speech.edit == "light_tweak" then
+    local ok, reason = API.settings.SaveLightTweak(text)
+    speech.tweakError = not ok and reason or nil
+    return
+  end
   if speech.edit == "speech_save" then text = text:match("^%s*(.-)%s*$") end
   API.settings.SetSpeechText(speech.edit, text)
   if speech.edit == "speech_save" then
@@ -1347,8 +1372,8 @@ local PAGES = {
       optionRow("Fade out length", "grass_fade_length", { 0, 100, 5, " %" }),
       optionRow("Slope limit (Apply)", "grass_slope_limit", { 45, 90, 5, " degrees" }),
       optionRow("Slope start angle", "grass_slope_start", { 0, 80, 5, " degrees" }),
-      optionRow("Slope thickness", "grass_slope_thickness", { 0, 1000, 50, " %" }),
-      optionRow("Slope lean", "grass_lean", { -300, 300, 10, " %" }),
+      optionRow("Slope thickness", "grass_slope_thickness", { 0, 1000, 25, " %" }),
+      optionRow("Slope lean", "grass_lean", { -300, 300, 5, " %" }),
       optionRow("Slope fade distance", "grass_slope_fade", { 0, 1000, 50, " units" }),
       optionRow("Slope fade length", "grass_slope_fade_length", { 0, 500, 20, " units" }),
       grassHeading("Grass - Close"),
@@ -1381,6 +1406,9 @@ local PAGES = {
       tickRow("Exposure", "exposure", function(t) return string.format("%+.1f EV", -2 + t * 0.2) end),
       optionRow("Colour grade", "color_grade", "bool"),
       tweaksRow("Light tweaks", "light_tweaks"),
+      addLightTweakRow(),
+      speech.tweakError and { note = speech.tweakError } or nil,
+      removeLightTweakRow(),
       optionRow("Ambient light", "ambient_light", { 0, 100, 10, " %" }),
       optionRow("Baked lamp light", "baked_lamp_light", { 0, 300, 10, " %" }),
       optionRow("Lamp light distance", "lamp_light_distance", { 100, 1500, 100, " units" }),
@@ -1392,7 +1420,7 @@ local PAGES = {
       optionRow("Dye boost", "dye_boost", { 0, 100, 10, " %" }),
       optionRow("Infravision strength", "infravision_strength", { 0, 100, 10, " %" }),
       optionRow("Ultravision strength", "ultravision_strength", { 0, 100, 10, " %" }),
-      optionRow("Max camera zoom", "max_camera_distance", { 10, 150, 10, " units" }),
+      optionRow("Max camera zoom", "max_camera_distance", { 10, 250, 10, " units" }),
       -- the original Display page's hero's forge ("new armor") list: whose forge armour is drawn
       optionRow("Hero's Forge armor", "hero_forge_armor",
         { "None", "Me", "My Group", "My Raid", "All PCs", "Me + NPCs", "Group + NPCs", "Raid + NPCs", "All" }),

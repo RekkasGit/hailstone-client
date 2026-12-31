@@ -1041,7 +1041,9 @@ int main(int argc, char** argv) {
             // The viewers' replacement textures: --textures, else hailstone.ini's (assets/texture_overrides.h).
             Config config;
             config.load(default_config_path());
-            if (opts.renderer.empty()) opts.renderer = config.get_string("display.renderer", "vulkan");
+            // Vulkan on every platform when none is saved: the viewers' measurements and pictures compare across them.
+            if (opts.renderer.empty())
+                opts.renderer = config.get_string("display.renderer", std::string(render::kFallbackRenderer));
             viewer_renderer.emplace(opts.renderer);
             assets::texture_overrides().set_folder(assets::texture_folder_setting(
                 opts.textures ? *opts.textures : config.get_string("display.texture_folder", ""),

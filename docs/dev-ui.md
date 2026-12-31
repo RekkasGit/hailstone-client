@@ -312,7 +312,7 @@ A server or `hailstone.ini` that names `classic` (the removed Classic UI) gets M
 
 ### UI refresh rate
 
-**UI Refresh Rate** is under Options > Interface in either pack. It
+**UI Refresh Rate** is under Options > Interface > HUD & Windows in Modern and Options > Interface in Gamepad. It
 applies immediately and is shared across characters. The default is 30 FPS, with settings from 15 to 120 FPS
 and an **Uncapped** endpoint. Gamepad changes the rate in 5 FPS steps. In `hailstone.ini`,
 `ui.refresh_fps = 0` selects Uncapped.
@@ -700,7 +700,7 @@ and choose **Apply draft**. The switches and sample badges disappear when the pr
 **Standard Names** contains the regular nameplate visibility, highlighting, font and sizing controls. These settings
 apply immediately and use the character's existing preferences. Gamepad presents its nameplate controls in Options → Interface.
 
-Under **Standard Names → Idle fading**, choose **Use global** to follow **Options → Interface → Idle fading**,
+Under **Standard Names → Idle fading**, choose **Use global** to follow **Options → Interface → HUD & Windows → HUD & Windows - Idle Fading**,
 **Custom** for nameplate settings or **Off** to disable idle fading. Choose **Apply draft** to save.
 This works with **Enable custom nameplates** unchecked. **Design → Shared defaults → Visibility** edits the same
 setting for standard names, Classic, Classic + Health, the other custom layouts and Personal Resources.
@@ -833,7 +833,7 @@ Every window that can be put away has a close box, which goes through the window
 
 #### Grid snapping
 
-Grid snapping (`lib/snap.lua`, `hud.snap`) is off by default. Find it in a frame or dialog's right-click menu and in Options > Interface > Windows.
+Grid snapping (`lib/snap.lua`, `hud.snap`) is off by default. Find it in a frame or dialog's right-click menu and in Options > Interface > HUD & Windows.
 
 - The grid (`hud.snap.size`, 4 to 64, default 10) is in design pixels, times the UI scale; it is drawn faintly while dragging. Shift places freely.
 - **Moving**: the dragged window's nearest left/right and top/bottom edges land on the nearest grid line, or flush with the screen edge when nearer (`snap.Axis`).
@@ -849,8 +849,17 @@ A window's transparency is its own Opacity (right-click menu) times Options' Win
 
 With Fades ticked (`hud.fades.<window>`, off by default; the original's per-window Fades), it fades as CXWnd::OnProcessFrame does: to the Fade-to Transparency (`GlobalFadeToAlpha`) once the mouse has been away for the Fade Delay (`GlobalFadeDelay`), back while the mouse is over it, each over the Fade Duration (`GlobalFadeDuration`).
 
-In Modern, **Options → Interface** groups layout, menu size, inventory slot size and right-click behavior
-under one **Interface** heading. Turn on **Fade while idle** under **Idle fading** to set defaults for
+In Modern, **Options → Interface** keeps the manager links, **Profiles** and **Appearance** (the interface, its colors,
+font and scale) in view. The rest is in panels as on **Graphics & Display**: **HUD & Windows** (refresh rate,
+dock, grid, right-click menus, transparency, idle fading, group arrows, the pet window), **Targeting** (NPC level and class, the Tab
+key, right clicks, the target ring), **Items & Spells** and **Map & Navigation**. **Interface Details** shows
+what is loaded (`API.interfaces.Status`), and a note under **User Interface** when the chosen one did not load. The bodies are
+`interface.*` in `options.lua`. **Controls** has the key list, at a set height with its own scroll bar, then the
+panels **Mouse** (with **Mouse - Clicking**) and **Isometric Camera** (`controls.*`); on every page what is always in
+view comes before the panels. **Audio** has Volume and Sound, then the panel **Individual Sounds**. **Gameplay** has
+Character and Combat, then **Casting & Buffs**, **Movement**, **Items & Loot** and **Confirmations** (`gameplay.*`). `cur.aliases` gives a section other words a search finds it by, such as its old name.
+
+Turn on **Fade while idle** under **HUD & Windows → HUD & Windows - Idle Fading** to set defaults for
 this character. The feature starts off. By default each element has its own timer.
 A new buff reveals its tray. Changing a hotbar page reveals only that bar.
 
@@ -864,7 +873,7 @@ A new buff reveals its tray. Changing a hotbar page reveals only that bar.
   Everything else follows Options, including the Spell Bar, Discipline Window and Actions.
 - The **Network Bar** and **minimap** also follow Options. Right-click the Network Bar or Alt+right-click
   the minimap and open **Idle fading** for an override. **Window Fades** keeps the original hover-only
-  behavior from **Options → Interface → Windows**. **Use global** returns to the managed defaults.
+  behavior from **Options → Interface → HUD & Windows → HUD & Windows - Transparency**. **Use global** returns to the managed defaults.
 - Choose **Custom** to set an element's own fade or **Off** to restore its usual opacity immediately. Choose **Use global** again
   to resume following the parent. Existing enabled manager fades open as **Custom**. A window that used
   the frame menu's **Fades** keeps its hover behavior while inheriting. Untick **Fades** to follow the shared settings.
@@ -941,7 +950,7 @@ Each entry names the window and what is particular to it; the `hs.*` calls behin
   The Modern frame's right-click menu and Gamepad's **Options > Interface** let you choose **None**, **Percentage**, **Value** (current / maximum), or **Both** separately for member HP, mana, endurance (stamina), and group pet HP. Member HP defaults to Percentage. The other group readouts default to None.
 
 - **PetInfoWindow** has a separate HP readout with the same four modes, defaulting to Percentage. Right-click the Modern Pet frame or use **Options > Interface** in Gamepad. That Gamepad setting also controls the pet HUD readout.
-- **Options > Interface > Pet layout** switches the Pet window immediately. Modern also has **Pet layout**
+- **Options > Interface > Pet layout** (in Modern's **HUD & Windows - Pet Window** panel) switches the Pet window immediately. Modern also has **Pet layout**
   in the frame's right-click menu and the dashboard's **...** menu. The choice is saved for each UI pack.
   - **Stock** (default) keeps the original 14 button assignments and any Unit Frame Manager design.
   - **Commands** puts Attack and Back off above the movement buttons and Taunt, Hold and Focus switches.
@@ -1054,7 +1063,7 @@ Slots act as classic's (`lib/items.lua`): the same button phases, and drags to h
 
 #### Click casting
 
-**EQ → Character → Click Casting**, `/clickcast` and **Options → Controls** all use the same
+**EQ → Character → Click Casting**, `/clickcast` and **Options → Controls** (Modern: **Mouse - Clicking**) all use the same
 `ClickCastingWindow` in both packs. The editor in `click_casting.lua` and
 its helper in `lib/click_casting.lua` reuse the [spell view](ui-api.md#click-casting). The view's owner
 changes when the character settings reload so an unfinished edit cannot transfer to the next character.
@@ -1084,7 +1093,8 @@ Rules: docs/mechanics.md "Group roles". The controls use the GroupWindow / Playe
 
 #### Offscreen group indicators
 
-**Options > Interface > Offscreen Group Indicators** is a Hailstone convenience, off by default. Enable
+**Options > Interface > HUD & Windows > HUD & Windows - Group Arrows** (Gamepad: **Options > Interface**, offscreen group indicators) is a
+Hailstone convenience, off by default. Enable
 **Show Offscreen Arrows** and click the pin on a Modern group card, or right-click a member's name and choose
 **Show offscreen arrow**. On Gamepad, press Y on the member in Group. Anyone can pin another member.
 Selecting a pin leaves your target and group roles alone. A filled pin stays on the card while the member
@@ -1358,14 +1368,14 @@ The main button's cascade menu keeps the game's rows and commands, laid out by `
 
 #### The Options window
 
-**Temporary Item Warning** is under **Gameplay → Items** in Modern and **Game** in Gamepad.
+**Temporary Item Warning** is under **Gameplay → Items & Loot** in Modern and **Game** in Gamepad.
 Both packs use `temporary_item_warning`, saved per character and on by default. The [camp question](mechanics.md#camp)
 has the same setting under **Options**. The client draws it above the active pack, with the inventory icon,
 stack count and location of each temporary item. Bank and shared bank entries from the saved snapshot
 are marked **last seen**. The list refreshes only when inventory or bank data changes while the question
 is up. No Lua window or inventory poll runs during ordinary play.
 
-Choose **Graphics & Display → Camera Obstruction Fading** in Modern or **Camera** in Gamepad to change which
+Choose **Graphics & Display → Camera → Camera - Obstruction Fading** in Modern or **Camera** in Gamepad to change which
 models fade when they block your view. **Your Equipment** starts off. **Your Character** stays on by default
 and fades your character and gear together when the camera gets very close.
 Mounts stay solid. The switches for group and raid members and for friendly pets and mercenaries start off.
@@ -1387,9 +1397,15 @@ Server filtering, swarm pet death messages and player inspection apply immediate
 choices that take effect at the next start.
 
 Modern's `options.lua` offers a category sidebar and searches across all categories. **Graphics & Display** puts quality
-presets, window settings and frame rates up front. Open **Advanced rendering** for individual rendering options and
-texture tools; its Particles section has a Solo, Group and Raid choice per setting (graphics.md "Particles: particle
-sets"). **Addons** lists settings from active add-ons by add-on and section. Options registered without a
+presets, window settings, the picture sliders and frame rates up front. Each other group is a panel of its own, closed
+until it is clicked: Lighting, Camera, Graphics, Environment, Textures, Character & NPC and Streamer Mode. A part of a
+group is a sub panel inside it, titled "<group> - <part>" (**Lighting - Shadows**, **Camera - Obstruction Fading**).
+**Environment - Grass** has sub panels of its own, **Grass - All**, **Close**, **Far** and **Above**. In
+`options.lua` both are `panel()`; a search looks inside closed panels too. **Graphics - Rendering Effects** holds the
+rendering preset and the nine choices it makes, **Graphics - Performance** what trades frame time for little or no
+change to the picture. **Graphics - Particles** has a Solo, Group and Raid choice per setting (graphics.md "Particles:
+particle sets").
+**Addons** lists settings from active add-ons by add-on and section. Options registered without a
 section appear under **General**. The category remains available when there are no registered add-on settings.
 
 - Search matches every query word against setting labels, tooltips and section titles. It also matches the names of key
@@ -1774,8 +1790,8 @@ across open item displays for one frame. They read each displayed item separatel
 ItemDisplayWindow (.. #6) over `game/item_display.h`, pieces placed where the game places them (`hs.ChildRect`, relative to the parent).
 
 - **Show Item ID** adds the item's numeric ID to the end of its description. The option is on by default and updates
-  open item windows as soon as it changes. Find it under **Options → Interface** in Modern or
-  **Options → Interface** in Gamepad. The choice is saved as `items.show_id` in the character's `hailstone.ini`.
+  open item windows as soon as it changes. Find it under **Options → Interface → Items & Spells** in Modern
+  or **Options → Interface** in Gamepad. The choice is saved as `items.show_id` in the character's `hailstone.ini`.
   In Gamepad's Item Details, use the right stick or mouse wheel to scroll through long descriptions.
 - The description has CreatePlaceableString's "This item is placeable in ..." line, the collection hint and a trophy's benefit lines. `net::Item::placeable_flags`, `collectible`, `no_destroy` and `trophy_benefit` read fields EQEmu's struct calls unknown; `ItemDisplayContext::trophy_benefit` gives the benefit.
 - A left click on `IconButton` (`hs.ClickChild(window, "IconButton", "left")`) links the item into the active chat input (the Always Chat Here one when set), as Link All does (`request_chat_link_all`); not while `game::benefit_flag_max` is above 0.
@@ -2131,7 +2147,7 @@ NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_
 
 #### Context menus
 
-A model's `context_menu(host, x, y)` calls `UiHost::open_menu(x, y, rows)` (rows: text, colour, check, enabled, separator, `act`, `submenu`), drawn by `menus.lua` (`hs.GameMenus` / `GameMenuHover` / `GameMenuClick` / `GameMenuClose`). `hs.GameMenus(scale)` measures at a scale: modern's `menus.scale`, 125 % by default (Options > Interface "Menu Size", or Ctrl+wheel over a menu). Right click on a Lua window opens the model's menu; Alt + right click (or a "Window" row, `UiHost::window_menu`) opens this client's window menu.
+A model's `context_menu(host, x, y)` calls `UiHost::open_menu(x, y, rows)` (rows: text, colour, check, enabled, separator, `act`, `submenu`), drawn by `menus.lua` (`hs.GameMenus` / `GameMenuHover` / `GameMenuClick` / `GameMenuClose`). `hs.GameMenus(scale)` measures at a scale: modern's `menus.scale`, 125 % by default (Options > Interface > HUD & Windows "Menu Size", or Ctrl+wheel over a menu). Right click on a Lua window opens the model's menu; Alt + right click (or a "Window" row, `UiHost::window_menu`) opens this client's window menu.
 
 Submenus open beside the row that opened them. They start on the right, switch sides when there is more room on the other side and the current side cannot fit the next menu, and carry that direction to deeper levels. The gamepad pack passes its panel width and row heights in screen pixels, so it uses the same placement with its larger controls.
 

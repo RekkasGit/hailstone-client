@@ -156,6 +156,8 @@
 #include "game/scaled_ambient.h"
 #include "game/light_list.h"
 #include "app/grass_tweaks.h"
+#include "app/hs_settings.h"
+#include "app/light_tweak_book.h"
 #include "app/light_tweaks.h"
 #include "render/scene_lighting.h"
 #include "game/scene_fog.h"
@@ -280,10 +282,10 @@ using Clock = std::chrono::steady_clock;
 
 // Movement itself is the original's (app/player_movement.h,
 // game/mechanics/movement.h); app/zone_move_world.h is the collision probes around it.
-constexpr float kMaxCameraDistance = 60.0f;
-// Hailstone: the Graphics options' Max Camera Zoom (display.max_camera_distance) has the NMS /fov's range.
+constexpr float kMaxCameraDistance = 150.0f;
+// Hailstone: the range of the Graphics options' Max Camera Zoom (display.max_camera_distance).
 constexpr int kMinCameraZoomSetting = 10;
-constexpr int kMaxCameraZoomSetting = 150;
+constexpr int kMaxCameraZoomSetting = 250;
 
 
 // The window and device both need the saved settings before the first frame.
@@ -368,7 +370,7 @@ public:
           workers_(make_worker_pool(config_)),
           login_startup_(early_login_start(options, config_, config_path_, game_, addon_switches_,
                                            shared_cache_started_mib_, workers_.get(), login_scene_prep_)),
-          choice_(options.renderer.empty() ? config_.get_string("display.renderer", "vulkan") : options.renderer),
+          choice_(options.renderer.empty() ? config_.get_string("display.renderer", "") : options.renderer),
           window_(choice_.open(window_desc(options, &config_))),
           display_(choice_, window_, options.validation, device_options_, start_upscaler_setting(options, config_)),
           ui_(make_ui(options)) {
@@ -680,6 +682,9 @@ public:
         lua_ui_->add_ui_api([this](lua_State* L) { register_ui_api(L); });
         automation_->hooks().add_command(plugin::Hooks::kClient, "/lighting",
                                          [this](std::string_view args) { lighting_command(args); });
+        // /hssetting <name> [value]: a setting of the list in app/hs_settings.h, from chat, a social or a script.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/hssetting",
+                                         [this](std::string_view args) { hssetting_command(args); });
         // MacroQuest's commands that act for the player (app/player_commands.h), shared with a headless box.
         player_commands_ = std::make_unique<PlayerCommands>(PlayerCommandEnv{
             [this] { return conn_.get(); }, [this] { return ui_api_.get(); }, &ui_host_,
@@ -2230,13 +2235,20 @@ private:
     // The server's hailstone.cfg rules for this session (net::GameConnection::server_rules), or null.
     const plugin::Rules* server_rules() const { return conn_ && conn_->server_rules() ? &*conn_->server_rules() : nullptr; }
     void set_option_value(std::string_view name, int value);
-    // Hailstone: the Test button of the Individual Sounds window (audio/individual_sounds.h).
+    // Hailstone: the Test button of the Individual Sounds (audio/individual_sounds.h).
     bool play_sound_test(std::string_view option);
     // A combo box's choices the client fills ("resolution": the display's modes); empty for others.
     std::vector<std::string> option_choices(std::string_view name) const;
     // The Light Tweaks sliders as they are, and a preset's applied and saved (app/light_tweaks.h).
     LightTweaks light_tweaks() const;
     void apply_light_tweaks(const LightTweaks& values);
+    // Hailstone's and the player's own by name (app/light_tweak_book.h). choose_light_tweak: an entry of names(), set
+    // and saved; false for Custom. save_light_tweak: the sliders as they are, under `name`; why not, or empty.
+    LightTweakBook light_tweak_book_;
+    bool choose_light_tweak(std::size_t entry);
+    std::string save_light_tweak(std::string_view name);
+    bool remove_light_tweak(std::string_view name);
+    void hssetting_command(std::string_view args);
     // The same for the Grass sliders (app/grass_tweaks.h). A preset chosen over custom ones keeps those for Custom.
     GrassTweaks grass_tweaks() const;
     void apply_grass_tweaks(const GrassTweaks& values);
@@ -2271,6 +2283,10 @@ private:
     render::GpuProfile graphics_profile() const;
     // render::first_start_graphics on hailstone.ini, saved and logged.
     void detect_graphics_at_first_start();
+    // display.renderer, the installation's default when none is saved.
+    std::string saved_renderer() const {
+        return config_.get_string("display.renderer", std::string(choice_.default_name()));
+    }
     // The Options window's "Change Asset Folder" (assets.pick) once the login screen is idle: the picker again, its
     // folder made game_'s base and the game files read again (reload_server_files); Cancel keeps the folder. Not
     // with --game-dir or EQ_GAME_DIR, which the picker does not change.
@@ -2375,7 +2391,7 @@ private:
         // Frame generation (render/frame_gen.h): applied at once (the swapchain is made again); only with a temporal
         // upscaler, which the device checks. It keeps vertical sync on: off while a measuring run is not to be held.
         scene.frame_gen = config_.get_bool("display.frame_gen", false) && !perf_gather_.unheld();
-        std::string tonemap = config_.get_string("display.tonemap", "auto");
+        std::string tonemap = config_.get_string("display.tonemap", "none");
         scene.tonemap = tonemap != "auto" ? render::parse_tonemap(tonemap) : render::automatic_tonemap(lighting_mode_);
         scene.exposure = std::strtof(config_.get_string("display.exposure", "0").c_str(), nullptr);
         scene.shadow_size = static_cast<std::uint32_t>(std::clamp(config_.get_int("display.shadows", 2048), 0, 8192));
@@ -2385,7 +2401,7 @@ private:
             static_cast<std::uint32_t>(std::clamp(config_.get_int("display.light_shadow_size", 512), 128, 1024));
         scene.ambient_occlusion = config_.get_bool("display.ao", true);
         scene.ao_half = config_.get_bool("display.ao_half", true);
-        scene.distance_blur = config_.get_bool("display.distance_blur", true);
+        scene.distance_blur = config_.get_bool("display.distance_blur", false);
         scene.depth_prepass = config_.get_bool("display.depth_prepass", true);
         scene.zone_light =
             render::parse_zone_light_rate(config_.get_string("display.zone_light", render::kZoneLightDefaultName))
@@ -2556,7 +2572,8 @@ private:
     Config config_;
     // display.renderer as saved at start (not --renderer's, which is this run's alone): Options offers to restart when
     // the saved one changes (Option "renderer_restart", restart_client).
-    std::string renderer_saved_at_start_ = config_.get_string("display.renderer", std::string(render::kDefaultRenderer));
+    // Empty: none saved, so the default (saved_renderer).
+    std::string renderer_saved_at_start_ = config_.get_string("display.renderer", "");
     render::DeviceOptions device_options_;
     std::filesystem::path shader_dir_;
     // The frame's worker threads (core/worker_pool.h; display.worker_threads), made before the early scene
@@ -3192,7 +3209,7 @@ private:
     int dye_boost_ = 0;
     // The fog bank past an outdoor zone's edge (render/zone_fog.h); display.zone_fog. The land's build its field was
     // last made from (the zone renderer's; a new one, or none, uploads it again).
-    bool edge_fog_ = true;
+    bool edge_fog_ = false;
     std::shared_ptr<const render::HorizonBuild> zone_fog_build_;
     std::unique_ptr<render::HorizonSkyline> exit_skyline_;
     render::ZoneFogField zone_fog_field_; // the uploaded field, for the camera's distance past the zone
@@ -3663,7 +3680,7 @@ private:
     bool iso_marker_shown() const { return click_moves() && iso_marker_.active; }
     void add_iso_marker(render::TargetRingBatch& batch, double seconds);
     Clock::time_point last_mouse_look_{}; // the last mouse look's time (the chase camera's height rate)
-    // The Options window's Max Camera Zoom sets it (10..150, saved); the NMS patch's /fov too (not saved).
+    // The Options window's Max Camera Zoom sets it (10..250, saved); the NMS patch's /fov too (not saved).
     float max_camera_distance_ = kMaxCameraDistance;
     render::CameraFadeSettings camera_fade_settings_;
     render::CameraFadeState camera_fade_state_;

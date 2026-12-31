@@ -10,7 +10,7 @@ does not bypass a function's own caller, screen or server-state checks.
 `API.version`, `API.Supports(module[, member])` and `API.Describe([module[, member]])`
 provide contract version and structural discovery. They confer no permissions.
 
-Coverage: **450/450 method implementation links**, **450/450 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
+Coverage: **452/452 method implementation links**, **452/452 adjacent binding comment excerpts**, and **6/6 constant implementation links**. Excerpts below are verbatim binding comments; they preserve any documented signatures and results, and do not invent omitted arguments or results. **See binding** marks an author documentation gap.
 
 Unresolved method implementations: none.
 Unresolved constant implementations: none.
@@ -550,6 +550,8 @@ called it, by priority and registration order.
 | `API.settings.Option` | `value = hs.Option(name)   -- a client option (ui/<pack>/options.lua; ClientApp::option_value); nil for one the`<br>`client does not have` | `hs.Option` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.settings.OptionChoices` | `choices = hs.OptionChoices(name)   -- the choices the client lists for an option ("resolution"), else empty` | `hs.OptionChoices` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
 | `API.settings.PlaySoundTest` | `played = hs.PlaySoundTest(name)   -- plays one of the Individual Sounds options ("own_footsteps", "thunder", ...) once`<br>`at its volume; false for a name that is not one` | `hs.PlaySoundTest` · [source](../src/app/lua_ui.cpp) | none (outer gate) | closed |
+| `API.settings.RemoveLightTweak` | `ok = hs.RemoveLightTweak(name)   -- removes a light tweak of the player's own; the sliders stay as they are` | `hs.RemoveLightTweak` · [source](../src/app/lua_ui.cpp) | commands | closed |
+| `API.settings.SaveLightTweak` | `ok, reason = hs.SaveLightTweak(name)   -- keeps the light sliders as they are as a light tweak of the player's own,`<br>`in place of one of that name; false and why when it cannot. OptionChoices("light_tweaks") lists it` | `hs.SaveLightTweak` · [source](../src/app/lua_ui.cpp) | commands | closed |
 | `API.settings.SetOption` | `hs.SetOption(name, value)   -- changes, applies and saves a client option` | `hs.SetOption` · [source](../src/app/lua_ui.cpp) | commands | closed |
 | `API.settings.SetSpeechText` | `hs.SetSpeechText(key, value)   -- edit a speech filter or save a named preset in the built-in display UI` | `hs.SetSpeechText` · [source](../src/app/lua_ui.cpp) | commands | closed |
 | `API.settings.SetUiIni` | `hs.SetUiIni(section, key, value)   -- writes a value to the character's UI ini (UIIni_WriteString). The file is`<br>`written with the window places (UiIni::save_if_due, at most every 2 s) and at once on a quit, a camp, a return to`<br>`the login screen or another character's layout (UiApi::save_layout, load_layout), not on each call: a slider`<br>`dragged calls it every frame.` | `hs.SetUiIni` · [source](../src/app/lua_ui.cpp) | commands | closed |

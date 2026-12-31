@@ -257,6 +257,7 @@ These are not in the original client.
 | `/camera [iso \| first \| behind \| toggle]` | Switch to the isometric camera or back (docs/isometric.md); `/camera` alone shows the settings, `/camera pitch\|fov\|distance\|reveal <value>` and `/camera wasd camera\|classic` change them. |
 | `/luasocial [1..120 \| new]` | The Lua social editor. |
 | `/lighting [modern \| smooth \| classic]` | Switch the lighting (docs/graphics.md); without a mode, between modern and classic. |
+| `/hssetting [name] [value]` | Show or set one of Hailstone's settings ([below](#settings-by-command)): `/hssetting light_tweak "true dark"`. With no value it shows the one now and what it takes; alone, it lists the settings. |
 | `/screenshot` | Take a screenshot. |
 | `/perf` | The performance window. |
 | `/servermanagement` | Open the policy editor in the built-in Modern interface when the server enables it and your account meets the GM status threshold. |
@@ -288,6 +289,25 @@ These are not in the original client.
 | `/chattabs rename [title]`, `/chattabs renamewindow [title]` | Change the tab name or the window title. Omit the title to open the rename dialog. |
 | `/chattabs left`, `/chattabs right` | Move the current tab one place in its window. |
 | `/chattabs detach`, `/chattabs move <window ID>`, `/chattabs combine` | Give the current tab its own window, move it to another window, or bring all tabs into the current window. |
+
+### Settings by command
+
+`/hssetting <name> [value]` sets a setting as Options does, at once and saved, from chat, a social, a hot button or a
+script. The names are the ones UI packs use (`hs.Option`); case and underscores do not matter, and hailstone.ini's
+`display.` may stand before them. The values are the words and numbers Options shows, with or without quotes.
+
+| Name | Values |
+|---|---|
+| `light_tweak` | `Default`, `True Dark`, or one you added under Options > Graphics & Display > Lighting > Lighting - Tweaks |
+| `lighting` | `classic`, `smooth`, `modern` (as `/lighting`) |
+| `shadows` | `off`, `low`, `medium`, `high` |
+| `view_distance` | 1 to 6, times the original's distance; steps of 0.25 |
+| `grass_tweaks` | `Default`, `Old` |
+| `render_scale` | 33 to 100 percent; it does nothing while the upscaler is off |
+| `max_camera_distance` | 10 to 250 units |
+
+Only these can be set: a script's line can run the command too, so options the player alone may change stay out. A new
+one is a row of `kHsSettings` (`src/app/hs_settings.cpp`).
 
 ## Add-on and script commands
 
@@ -414,7 +434,7 @@ the number pad moves you and **D** ducks.
 
 **Tab is Hailstone's change:** the original put Tab on "toggle target" and F8 on the nearest NPC. Tab, F8 and the NPC
 cycle skip NPCs you cannot see, as the original's F8 does, and (Hailstone) NPCs off screen. In Modern, Options >
-Interface has **Tab Target Through Walls and Doors** and **Tab Target Off-Screen**. In Gamepad, Options > Interface has
+Interface > Targeting > Targeting - Tab Key has **Tab Target Through Walls and Doors** and **Tab Target Off-Screen**. In Gamepad, Options > Interface has
 **Target through walls and doors** and **Target off-screen**. Each turns its test off on its own
 (docs/mechanics.md "The NPC target keys").
 
@@ -432,7 +452,7 @@ The other bars' buttons, pages, potion belt slots and extended target slots have
 
 While a spell is cast, or another request waits on the server (an item click, memorizing), RoF2 refuses every hot
 button with "You can't use that command right now." Hailstone's option `buttons_while_casting` (hailstone.ini
-`game.buttons_while_casting`, Options > Gameplay in Modern or Options > Game in Gamepad, on by default) still presses the buttons
+`game.buttons_while_casting`, Options > Gameplay > Casting & Buffs in Modern or Options > Game in Gamepad, on by default) still presses the buttons
 that can neither cast, use an item nor use a skill: socials, actions (who, invite, sit, the windows), pet commands and
 leadership abilities (`game::free_while_pending`). A social's lines are commands, a plugin's or a script's too, and
 each keeps its own checks, so one that would cast or use an item is refused by that command. Spell gem, skill, combat
@@ -468,9 +488,9 @@ stays refused as in RoF2. Off, every hot button is refused in both cases as in R
 | Screenshot | Num - | |
 
 From first person or the centered view behind you, press **F9** once for the right shoulder and again for
-the left. The next press goes to overhead. **Options > Controls > View > Shoulder Offset** adjusts both sides.
-At 0% the cycle skips both shoulders. The six original views (first person, overhead, chase, user 1, user 2
-and tether) also have individual keys to bind.
+the left. The next press goes to overhead. **Options > Graphics & Display > Camera > Shoulder Offset** (Gamepad:
+**Options > Camera**) adjusts both sides. At 0% the cycle skips both shoulders. The six original views (first
+person, overhead, chase, user 1, user 2 and tether) also have individual keys to bind.
 
 ### Windows and actions
 

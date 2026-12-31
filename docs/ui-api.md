@@ -1274,6 +1274,18 @@ cannot read or change these settings. Disabled speech and the selected rules are
   no values. Invalid, unavailable or denied writes leave settings alone. Read the selected index with
   `Option("speech_preset")` and the names with `OptionChoices("speech_preset")`.
 
+## Light tweaks
+
+UI API 1.37 adds two `hs.UI.settings` calls for the player's own light tweaks. Both require `commands`.
+
+- `ok, reason = SaveLightTweak(name)` keeps the light sliders as they are under `name`, in place of one of the
+  player's with that name. When it cannot, `ok` is false and `reason` says why, in words for the player.
+- `ok = RemoveLightTweak(name)` removes one of the player's. The sliders stay as they are.
+
+`OptionChoices("light_tweaks")` lists Hailstone's, then the player's, then Custom. `Option("light_tweaks")` is the one
+that shows, from 0, `SetOption` sets one, and `Option("light_tweaks_own")` is how many are the player's. In a window of
+a box, the display keeps and removes them, so the list follows a few seconds later and `reason` covers the name alone.
+
 ## Keybinding diagnostics
 
 UI API 1.34 adds four calls to `hs.UI.settings` for the bundled interfaces. All require `commands`.

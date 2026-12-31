@@ -250,12 +250,23 @@ TEST_CASE("particle sets: the set in force, entries and fallback to solo") {
     CHECK_FALSE(particle_set_option_index("bloom"));
     CHECK(particle_set_key(ParticleSet::Group, 0) == "display.group.spell_particle_density");
 
-    // A saved entry outside 0..3, or none, is no entry.
-    CHECK(particle_set_choice(std::nullopt) == kParticleSetSameAsSolo);
-    CHECK(particle_set_choice(4) == kParticleSetSameAsSolo);
-    CHECK(particle_set_choice(-2) == kParticleSetSameAsSolo);
-    CHECK(particle_set_choice(0) == 0);
-    CHECK(particle_set_choice(3) == 3);
+    // A saved entry is a choice 0..3, or -1 for "Same as solo"; another number, or none, is the set's default.
+    CHECK(particle_set_choice(std::nullopt, 2) == 2);
+    CHECK(particle_set_choice(4, 2) == 2);
+    CHECK(particle_set_choice(-2, 2) == 2);
+    CHECK(particle_set_choice(-1, 2) == kParticleSetSameAsSolo);
+    CHECK(particle_set_choice(0, 2) == 0);
+    CHECK(particle_set_choice(3, 2) == 3);
+
+    // The defaults, in kParticleSetOptions' order: a raid shows the environment's particles alone.
+    CHECK(kSoloParticleDefaults == ParticleSetChoices{2, 2, 2, 2, 3, 2});
+    CHECK(kGroupParticleDefaults == ParticleSetChoices{2, 2, 2, 2, 3, 3});
+    for (std::size_t i = 0; i < kParticleSetOptionCount; ++i) {
+        CAPTURE(i);
+        CHECK(particle_set_default(ParticleSet::Raid, i) == (kParticleSetOptions[i] == "environment_particle_density" ? 3 : 0));
+        CHECK(particle_set_default(ParticleSet::Group, i) == kGroupParticleDefaults[i]);
+        CHECK(particle_set_default(ParticleSet::Solo, i) == kSoloParticleDefaults[i]);
+    }
 
     // Each entry over the solo value; the rest follow solo (an eqclient.ini density such as 0.7 kept as it is).
     const ParticleSetValues solo{0.7f, 1.0f, 1.0f, 0.5f, 1.0f, 0.25f};

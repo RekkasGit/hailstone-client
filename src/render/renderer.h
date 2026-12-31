@@ -14,6 +14,7 @@
 
 #include "render/device_status.h"
 #include "render/gpu_timer.h"
+#include "render/graphics_tier.h"
 #include "render/rhi.h"
 
 namespace hailstone::assets {
@@ -103,6 +104,9 @@ public:
     // What the module's device holds now (rhi::Device::memory), as module_memory_report reads it; none with no device
     // or a module that does not say.
     std::optional<MemoryReport> memory() const;
+    // The card the module's device runs on (rhi::Device::adapter; its cpu_threads are 0); none with no device or a
+    // module that does not say.
+    std::optional<GpuProfile> gpu_profile() const;
     // The largest sun atlas the module takes (rhi::Device::shadow_atlas_max; 4096 where it does not say or there is no
     // device): two cascades a side, so half of it each.
     std::uint32_t shadow_atlas_max() const;
