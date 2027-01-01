@@ -3856,7 +3856,7 @@ TEST_CASE("native plugins: use_ability and ability_state, by kind and name, held
     CHECK(denied.checked.empty());
 }
 
-TEST_CASE("native plugins: command_exists answers as a typed line would run") {
+TEST_CASE("native plugins: command_exists knows added commands by their whole name and the game's by a prefix") {
     Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
     h.approve(plugin::kCapCommands); // no other capability needed
     REQUIRE(h.plugins->load("HostProbe"));
@@ -3872,10 +3872,11 @@ TEST_CASE("native plugins: command_exists answers as a typed line would run") {
     // The game's own, a prefix too ("/wh" runs /who).
     CHECK(answer("sit") == "[Probe] command 'sit' 2");
     CHECK(answer("/wh") == "[Probe] command '/wh' 2");
-    // An added command's short form runs it, unless the game's table takes the word.
-    CHECK(answer("/probecomm") == "[Probe] command '/probecomm' 1");
-    CHECK(answer("/ech") == "[Probe] command '/ech' 1");
-    CHECK(answer("/destro") == "[Probe] command '/destro' 0"); // (whole name only)
+    // The start of an added command's name is none, though a typed line runs the command by it: the name is free.
+    CHECK(answer("/probecomm") == "[Probe] command '/probecomm' 0");
+    CHECK(answer("/ech") == "[Probe] command '/ech' 0");
+    CHECK(h.hooks.with_whole_command("/probecomm", false, nullptr) == "/probecommand");
+    CHECK(h.hooks.with_whole_command("/ech hi", false, nullptr) == "/echo hi");
     // None: unknown, "/" alone (a prefix of everything), a word with a space.
     CHECK(answer("/nosuchcommandhere") == "[Probe] command '/nosuchcommandhere' 0");
     CHECK(answer("/") == "[Probe] command '/' 0");
@@ -3893,6 +3894,55 @@ TEST_CASE("native plugins: command_exists answers as a typed line would run") {
     // Unloaded, the plugin's command is gone.
     REQUIRE(h.plugins->unload("HostProbe"));
     CHECK_FALSE(h.hooks.has_command("/probecommand"));
+}
+
+TEST_CASE("native plugins: a command is free to add after a longer one that starts with its name") {
+    Host h(false, nullptr, HAILSTONE_PROBE_PLUGIN);
+    h.approve(plugin::kCapCommands);
+    REQUIRE(h.plugins->load("HostProbe"));
+    auto exists = [&](const std::string& name) {
+        h.printed.clear();
+        h.run("/probecommand " + name);
+        return !h.printed_line("[Probe] command '" + name + "' 0");
+    };
+    // As HSMono adds a C# script's commands: only a name command_exists calls free (its AddScriptCommand).
+    const auto script = h.hooks.new_guest("plugin:scripts");
+    std::vector<std::string> ran;
+    auto add = [&](const std::string& name) {
+        return !exists(name) &&
+               h.hooks.add_command(script, name, [&ran, name](std::string_view args) {
+                   ran.push_back(name + "|" + std::string(args));
+               });
+    };
+    // A typed line, as GameConnection::send_command reads it: a short form written whole, then the command.
+    auto type = [&](std::string_view typed) {
+        ran.clear();
+        std::string line = h.hooks.with_whole_command(typed, false, nullptr);
+        h.hooks.command(line);
+        return ran;
+    };
+    using Ran = std::vector<std::string>;
+
+    // The longer one first, as E3 adds /e3config-old before /e3config: until the other comes, its start runs it.
+    REQUIRE(add("/zzconfig-old"));
+    CHECK(type("/zzconfig a") == Ran{"/zzconfig-old|a"});
+    REQUIRE(add("/zzconfig"));
+    CHECK(type("/zzconfig a") == Ran{"/zzconfig|a"});
+    CHECK(type("/ZZConfig") == Ran{"/zzconfig|"});
+    CHECK(type("/zzconfig-old a") == Ran{"/zzconfig-old|a"});
+    // The short forms of both still run, the first by the alphabet.
+    CHECK(type("/zzconf a") == Ran{"/zzconfig|a"});
+    CHECK(type("/zzconfig-o a") == Ran{"/zzconfig-old|a"});
+    // Several longer ones, one of them another owner's (E3's /e3p, /e3popturnin and /e3print-).
+    const auto other = h.hooks.new_guest("script:other");
+    REQUIRE(add("/zzprint"));
+    REQUIRE(h.hooks.add_command(other, "/zzpopturnin", [&](std::string_view) { ran.push_back("turned in"); }));
+    REQUIRE(add("/zzp"));
+    CHECK(type("/zzp on") == Ran{"/zzp|on"});
+    // A name that is there already is still taken, and the game's abbreviations are not free.
+    CHECK_FALSE(add("/zzp"));
+    CHECK_FALSE(add("/zzpopturnin"));
+    CHECK_FALSE(add("/wh"));
 }
 
 TEST_CASE("native plugins: get_scripts_config_dir gives the scripts' settings folder, made on demand") {

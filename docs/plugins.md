@@ -1225,12 +1225,13 @@ Host functions:
 
 - `WriteChatf` (MacroQuest's colour codes work: "Colour codes" below), `DoCommand(f)`;
 - `AddCommand` (needs `commands`; 0 for one of the client's own commands, as `mq.bind`), `RemoveCommand`;
-- `host->command_exists(host->host, name)`: whether a typed `/name` would run, and what: `HAILSTONE_COMMAND_ADDED`
-  (a plugin's, a script's or the client's own, such as `/echo`), `HAILSTONE_COMMAND_GAME` (the game's own, which
-  takes any prefix of its names, its GM commands only for a GM) or `HAILSTONE_COMMAND_NONE`. The order is a typed
-  line's: whole names of added commands, the game's, then the start of an added command's name
-  (docs/commands.md "How a typed line is read"). Needs no capability. Added later in ABI 3: test
-  `HAILSTONE_HOST_HAS(host, command_exists)` first;
+- `host->command_exists(host->host, name)`: whether `/name` is a command already, and whose: `HAILSTONE_COMMAND_ADDED`
+  (a plugin's, a script's or the client's own, such as `/echo`, by its whole name), `HAILSTONE_COMMAND_GAME` (the
+  game's own, which takes any prefix of its names, its GM commands only for a GM) or `HAILSTONE_COMMAND_NONE`. Added
+  commands are looked up first, as a typed line is. The start of an added command's name is `HAILSTONE_COMMAND_NONE`,
+  as with MacroQuest's `IsCommand`: a typed line runs the longer command by it (docs/commands.md "How a typed line is
+  read"), but the name is free, and a command added under it runs from then on. Needs no capability. Added later in
+  ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` first;
 - `host->lend_thread(host->host, 1 / 0)`: lends the client's thread to the plugin's own threads while its callback
   waits for them (see **Threads** below). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, lend_thread)` first;
 - `host->get_scripts_config_dir(host->host, out, size)`: the scripts' settings folder, `scripts/config/` in

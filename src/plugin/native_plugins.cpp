@@ -1774,8 +1774,11 @@ int h_remove_ui_contribution(void* h, const char* id) {
     return l.host->env.ui && l.can(kCapUi | kCapExtend) && l.host->env.ui->remove_contribution_from_sdk(l.name, id);
 }
 
-// The order a typed line takes (Hooks::command before the game's table, as GameConnection's
-// parse_command_line), so the answer is what the line would run.
+// Whose command the name is, in the order a typed line takes (Hooks::command before the game's table, as
+// GameConnection's parse_command_line). An added command answers to its whole name alone, as MacroQuest's IsCommand
+// ([MQCommandAPI::FindCommand]): a typed line also takes the start of one (Hooks::with_whole_command), but that name
+// is still free to add. HSMono adds a C# script's command only when this says none, so "/e3config" has to be free
+// after "/e3config-old".
 int h_command_exists(void* h, const char* name) {
     Loaded& l = Loaded::of(h);
     if (!name) return HAILSTONE_COMMAND_NONE;
@@ -1787,7 +1790,6 @@ int h_command_exists(void* h, const char* name) {
     const net::GameConnection* c = connection_of(l);
     if (game::find_slash_command(n, c && c->reads_staff_command(n), c ? &c->strings() : nullptr))
         return HAILSTONE_COMMAND_GAME;
-    if (added_command_for(n, l.host->env.hooks->commands())) return HAILSTONE_COMMAND_ADDED;
     return HAILSTONE_COMMAND_NONE;
 }
 
