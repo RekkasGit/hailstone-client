@@ -168,8 +168,20 @@ Commands::Commands(CommandEnv env) : env_(std::move(env)) {
             say(std::format("[MQ] /timed holds at most {} commands at once: this one is dropped", kMaxTimedCommands));
             return;
         }
-        timed_.push_back({now_ms() + static_cast<std::int64_t>(d) * 100, std::string(rest), plugin::caller_caps(),
-                          std::string(plugin::caller_name()), plugin::caller_tlo_proof()});
+        Timed command{now_ms() + static_cast<std::int64_t>(d) * 100, std::string(rest), plugin::caller_caps(),
+                      std::string(plugin::caller_name()), plugin::caller_tlo_proof(), plugin::caller_command_owners(), session_};
+        if (!command.valid(session_)) {
+            say("[MQ] /timed needs a running local script or plugin for a restricted command");
+            return;
+        }
+        timed_.push_back(std::move(command));
+    });
+    h.on_game_state(owner_, [this](int state) {
+        // Ordinary zoning stays in game. A logout or server change ends the old character's authority.
+        if (state == plugin::kGameStatePreCharSelect || state == plugin::kGameStateCharSelect ||
+            state == plugin::kGameStateUnloading) {
+            cancel_addon_timers();
+        }
     });
     h.on_pulse(owner_, [this] { run_timed(); });
     // /doortarget [id <n> | <name>] | clear (MQ's DoorTarget): the door with that id, or the nearest (in 3D) whose name
@@ -515,8 +527,20 @@ std::int64_t Commands::now_ms() const {
         .count();
 }
 
+void Commands::cancel_addon_timers() {
+    ++session_;
+    std::erase_if(timed_, [](const Timed& t) { return t.tlo_caller.has_value(); });
+}
+
+bool Commands::Timed::valid(std::uint64_t current) const {
+    if (!tlo_caller) return true; // player
+    return session == current && !owners.empty() &&
+           std::none_of(owners.begin(), owners.end(), [](const auto& token) { return token.expired(); });
+}
+
 void Commands::run_timed() {
     if (timed_.empty() || !env_.run) return;
+    std::erase_if(timed_, [this](const Timed& t) { return !t.valid(session_); });
     const std::int64_t now = now_ms();
     // Taken out before any runs: a line run here may send /timed again, which adds to timed_.
     std::vector<Timed> due;
@@ -526,7 +550,8 @@ void Commands::run_timed() {
     std::stable_sort(due.begin(), due.end(), [](const Timed& a, const Timed& b) { return a.due_ms < b.due_ms; });
     for (const Timed& t : due) {
         if (t.tlo_caller) {
-            plugin::CallerScope scope(t.caps, t.caller, *t.tlo_caller);
+            if (!t.valid(session_)) continue; // an earlier command in this batch could have stopped it
+            plugin::CallerScope scope(t.caps, t.caller, *t.tlo_caller, {}, t.owners);
             env_.run(t.line);
         } else {
             env_.run(t.line);

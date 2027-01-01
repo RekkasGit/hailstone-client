@@ -710,7 +710,8 @@ key command names: `forward`, `jump`, `hot1_1`, ...), `/squelch <cmd>`, `/docomm
 `${...}` is parsed in every command line, typed or scripted, except:
 
 - `/noparse`;
-- `/timed`, whose line is parsed when it runs, as in MQ;
+- `/timed`, whose line is parsed when it runs, as in MQ. A local script or plugin must still be running with
+  the same permissions. Logout and server switches cancel its timers. Player timers are independent of add-ons;
 - `/nomodkey`, `/shiftkey` and `/ctrlkey`, whose command is parsed once, when it runs under the keys (MQ registers
   them unparsed);
 - the lines the client's own windows send for a button (the guild window's Go to URL, Join Channel and Update MOTD, a
@@ -771,7 +772,12 @@ nested deeper than 32 tables, more than 100,000 values or 16 MB, is an error for
 A handler cannot wait: `mq.delay` there is an error ("an actor handler cannot wait"). A handler's error is a chat
 line, and the script runs on, as in MQ. `mq.exit` in a handler ends the script.
 
-**Between clients.** Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
+**Between clients.** Update all clients and boxes together. The local transport encrypts and authenticates each
+message with a per-publisher session key in the OS user's private cache. A live lock identifies the publisher,
+and receivers drop repeated sequence numbers. There is no fallback to cleartext. Native code running as that
+user remains trusted. A client unable to create the private directory cannot start local messaging.
+
+Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
 file, `actors/<uuid>.peer`, holding its process, port, account, server and character, and whether it takes the
 actors' messages and the broadcast commands. The file is written when the
 client starts and again when one of those changes; nothing rewrites it to say the client is still there.

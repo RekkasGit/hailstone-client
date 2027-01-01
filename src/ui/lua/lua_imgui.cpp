@@ -317,7 +317,12 @@ int SetNextWindowCollapsed(lua_State *L) {
 // ui.IsWindowCollapsed() -> the current window is rolled up to its title bar
 int IsWindowCollapsed(lua_State *L) { return Ret(L, ImGui::IsWindowCollapsed()); }
 int SetNextWindowBgAlpha(lua_State *L) { ImGui::SetNextWindowBgAlpha(F(L, 1)); return 0; }
-int SetWindowFontScale(lua_State *L) { SetWindowFontScaleCompat(F(L, 1, 1)); return 0; }
+int SetWindowFontScale(lua_State *L) {
+	const float scale = F(L, 1, 1);
+	if (!std::isfinite(scale) || scale <= 0 || scale > 16) return luaL_argerror(L, 1, "expected a font scale in (0, 16]");
+	SetWindowFontScaleCompat(scale);
+	return 0;
+}
 
 // --- text ---
 int Text(lua_State *L) { ImGui::TextUnformatted(S(L, 1)); return 0; }
@@ -438,11 +443,16 @@ int InvisibleButton(lua_State *L) { return Ret(L, ImGui::InvisibleButton(S(L, 1)
 // to the window's outer edge (an item is otherwise hit only inside the window's padding): a window's own resize
 // handles.
 int EdgeButton(lua_State *L) {
+	// Finish every argument check before touching the clip stack. A Lua error skips PopClipRect.
+	const char *id = S(L, 1);
+	const float x = F(L, 2), y = F(L, 3), width = F(L, 4) - x, height = F(L, 5) - y;
+	if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height))
+		return luaL_error(L, "expected a finite button rectangle");
 	ImGuiWindow *w = ImGui::GetCurrentWindow();
 	ImGui::PushClipRect(w->Pos, ImVec2(w->Pos.x + w->Size.x, w->Pos.y + w->Size.y), false);
-	ImGui::SetCursorScreenPos(ImVec2(F(L, 2), F(L, 3)));
+	ImGui::SetCursorScreenPos(ImVec2(x, y));
 	ImGui::SetNextItemAllowOverlap();
-	bool pressed = ImGui::InvisibleButton(S(L, 1), ImVec2(std::max(F(L, 4) - F(L, 2), 1.0f), std::max(F(L, 5) - F(L, 3), 1.0f)));
+	bool pressed = ImGui::InvisibleButton(id, ImVec2(std::max(width, 1.0f), std::max(height, 1.0f)));
 	ImGui::PopClipRect();
 	return Ret(L, pressed);
 }
@@ -1559,9 +1569,10 @@ int Clock(lua_State *L) {
 }
 // The window drawing is kept until `seconds` from now at most (0: drawn again on the next refresh).
 int RedrawIn(lua_State *L) {
-	const double seconds = std::max(luaL_checknumber(L, 1), 0.0);
+	const double seconds = luaL_checknumber(L, 1);
+	if (!std::isfinite(seconds)) return luaL_argerror(L, 1, "finite delay expected");
 	paint::note_redraw_in(std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-		std::chrono::duration<double>(std::min(seconds, 3600.0))));
+		std::chrono::duration<double>(std::clamp(seconds, 0.0, 3600.0))));
 	return 0;
 }
 int IsKeyDown(lua_State *L) {

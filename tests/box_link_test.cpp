@@ -14,6 +14,8 @@
 #include "net/box_link.h"
 #include "net/box_stream.h"
 #include "platform/process.h"
+#include "platform/paths.h"
+#include "platform/private_file.h"
 #include "platform/zmq_pubsub.h"
 #include "scratch_dir.h"
 
@@ -39,6 +41,36 @@ TEST_CASE("Box link: an epoch's digits, its topic, and the epoch and kind read f
 
     const auto a = box::new_epoch(), b = box::new_epoch();
     CHECK(a != b);
+}
+
+TEST_CASE("Box link: session credentials are private, scoped to one live loopback publisher") {
+    if (!platform::ZmqPubSub::available()) return;
+    test::ScratchDir dir("box_private_transport");
+    struct ResetPaths {
+        ~ResetPaths() { platform::set_data_dir_for_tests({}); }
+    } reset;
+    platform::set_data_dir_for_tests(dir.path());
+    std::string error;
+    platform::ZmqPubSub source, observer;
+    CHECK_FALSE(source.open("0.0.0.0", 0, 64, error));
+    REQUIRE_MESSAGE(source.open("127.0.0.1", 0, 64, error), error);
+    REQUIRE_MESSAGE(observer.open("127.0.0.1", 0, 64, error), error);
+    const auto port = source.port();
+    const auto key = platform::cache_dir() / "ipc-v1" / (std::to_string(port) + ".session");
+    REQUIRE(std::filesystem::file_size(key) == 32);
+#ifndef _WIN32
+    using P = std::filesystem::perms;
+    CHECK((std::filesystem::status(key).permissions() & (P::group_all | P::others_all)) == P::none);
+#endif
+    CHECK_FALSE(observer.connect("0.0.0.0", port));
+    CHECK(observer.connect("127.0.0.1", port));
+    CHECK_FALSE(source.publish("s", std::vector<std::byte>(65)));
+    CHECK_FALSE(source.publish(std::string("s\0x", 3), {}));
+    observer.disconnect("127.0.0.1", port);
+    source.close();
+    CHECK_FALSE(std::filesystem::exists(key));
+    REQUIRE(platform::write_private_file(key, std::string(32, 'x'))); // a stale file without a live publisher
+    CHECK_FALSE(observer.connect("127.0.0.1", port));
 }
 
 TEST_CASE("Box link: a box's status says its stream port and epoch; the display's port is read while it runs") {
@@ -68,6 +100,10 @@ TEST_CASE("Box link: a box's status says its stream port and epoch; the display'
     test::ScratchDir dir("hailstone_box_link_display");
     CHECK_FALSE(read_display_stream(dir.path())); // no display
     REQUIRE(write_display_stream(dir.path(), 40000));
+#ifndef _WIN32
+    using P = std::filesystem::perms;
+    CHECK((std::filesystem::status(dir.path() / "display.stream").permissions() & (P::group_all | P::others_all)) == P::none);
+#endif
     CHECK_FALSE(read_display_stream(dir.path())); // written, but no display holds the lock: a display gone
     platform::HeldLock lock;
     std::string why;

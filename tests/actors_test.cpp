@@ -350,7 +350,11 @@ TEST_CASE("Actors: between post offices a message reaches every client its addre
     replies.clear();
     actors::Address to_bob = to_mailbox("lua:recv");
     to_bob.character = "Bob";
-    alice->post("lua:recv", to_bob, "late", on_reply);
+    alice->post("lua:recv", to_bob, "late", [&](int status, const actors::Envelope& e) {
+        on_reply(status, e);
+        alice->forget_calls(42); // the very next call in the map
+    });
+    alice->post("lua:recv", to_bob, "forgotten", on_reply, 42);
     bob_net->present = false;
     bob_net->in.clear();
     alice->process();

@@ -19,6 +19,7 @@
 #include "mq/lua_mq.h"
 #include "plugin/lua_keep.h"
 #include "plugin/policy.h"
+#include "plugin/ui_bridge.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {
@@ -126,8 +127,12 @@ int Scripts(lua_State* L) {
         // A plugin's code sees its own row alone (a script of its tag's name), and no folders: the others' errors,
         // permissions and where the player keeps them are not its business.
         if (plugin_code()) {
-            const std::string_view tag = ui::lua::LuaUi::caller_tag();
-            std::erase_if(rows, [&](const Row& r) { return r.name != tag; });
+            const auto tag = ui::lua::LuaUi::caller_tag();
+            const auto owner = plugin::UiBridge::parse_tag(tag);
+            std::erase_if(rows, [&](const Row& r) {
+                if (!owner) return r.name != tag; // a folder registered under the bare name
+                return owner->first != plugin::UiBridge::Kind::Script || r.name != owner->second;
+            });
             c.folders.clear();
         }
     });

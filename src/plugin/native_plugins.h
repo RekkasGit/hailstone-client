@@ -229,8 +229,8 @@ public:
     // which comes back at the next zone-in.
     void answer_consent(std::optional<bool> allow);
     // The answers kept in the file again (another Hailstone of a box set answered the same question): a question
-    // they settle goes. Cheap enough for once a second.
-    void recheck_consent();
+    // they settle goes. Request a read once a second and poll with request=false between reads.
+    void recheck_consent(bool request = true);
 
     struct Impl;
 

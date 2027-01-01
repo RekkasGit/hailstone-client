@@ -1052,9 +1052,9 @@ if(MSVC)
 else()
   set_source_files_properties(src/audio/codec_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 endif()
-# The MQ TLO members outgrow MSVC's default object file (C1128, too many sections).
+# The MQ TLO members and box tests outgrow MSVC's default object file (C1128, too many sections).
 if(MSVC)
-  set_source_files_properties(src/mq/tlo_game.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+  set_source_files_properties(src/mq/tlo_game.cpp tests/box_app_test.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()
 # The character rules reproduce the original's x87 rounding step by step (src/game/mechanics/fpu.h): no fused
 # multiply-adds there.
@@ -1181,7 +1181,7 @@ set_property(SOURCE src/app/updater.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_PROJECT_PAGE="${HAILSTONE_PROJECT_PAGE}")
 target_link_libraries(hailstone_engine PUBLIC SDL3::SDL3 Vulkan::Headers volk::volk_headers GPUOpen::VulkanMemoryAllocator glm::glm ZLIB::ZLIB)
 if(WIN32)
-  target_link_libraries(hailstone_engine PUBLIC ws2_32 advapi32 dbghelp winhttp ole32 sapi shell32)
+  target_link_libraries(hailstone_engine PUBLIC shlwapi bcrypt ws2_32 advapi32 dbghelp winhttp ole32 sapi shell32)
 elseif(APPLE)
   set_source_files_properties(src/platform/chat_speech.cpp PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
   set_target_properties(hailstone_engine PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
@@ -2754,6 +2754,10 @@ if(HAILSTONE_LIBFUZZER)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "HAILSTONE_LIBFUZZER needs Clang")
   endif()
+  # Coverage belongs on the parser objects too. Only the fuzz executables supply libFuzzer's main.
+  foreach(parser_library hailstone_runtime hailstone_engine)
+    target_compile_options(${parser_library} PRIVATE -fsanitize=fuzzer-no-link)
+  endforeach()
   set(HAILSTONE_FUZZ_TARGETS pfs wld texture sound soe packets decoders zip gpucache models server_cfg)
   if(HAILSTONE_M2)
     list(APPEND HAILSTONE_FUZZ_TARGETS m2) # the M2 models extension's readers (cmake/extensions/m2.cmake)

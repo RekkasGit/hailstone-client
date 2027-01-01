@@ -21,6 +21,7 @@
 #include <imgui_internal.h>
 #include <lua.hpp>
 
+#include "core/ui_revision.h"
 #include "ui/dev_screens.h"
 #include "seed_defaults.h"
 #include "game/accessibility.h"
@@ -2593,7 +2594,9 @@ TEST_CASE("Unit Frame Manager: an add-on settings page opens only for its owning
     CHECK(r.run("return not ui.managed_frame_open('fixture')") == "true");
     CHECK(r.lua->run_for_test(first_owner, "return not ui.managed_frame_open('missing') and ui.managed_frame_take_open == nil") == "true");
     REQUIRE(r.run("buttons = {}; return true") == "true");
+    const auto before_open = core::ui_revision::get(core::ui_revision::Source::Ui);
     REQUIRE(r.lua->run_for_test(first_owner, "return ui.managed_frame_open('fixture')") == "true");
+    CHECK(core::ui_revision::get(core::ui_revision::Source::Ui) != before_open);
     r.frames(2);
     CHECK(r.lua->run_for_test(first_owner, "return paints == 2") == "true");
     CHECK(r.lua->run_for_test(second_owner, "return paints == nil") == "true");

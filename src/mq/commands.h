@@ -99,6 +99,8 @@ public:
     // A command line whose ${...} were read already (a broadcast command's, by the client that sent it): run as it
     // is, for whoever is the caller now. What the command runs in turn (a bind's own lines) is parsed as always.
     void run_expanded(const std::string& line);
+    // A session boundary cancels a script's or plugin's pending commands, even in the batch being run.
+    void cancel_addon_timers();
     // /noparse is running the line now: a command it runs has its ${...} as written, not read yet.
     bool unparsed() const { return noparse_; }
 
@@ -126,10 +128,14 @@ private:
         std::uint32_t caps = 0;
         std::string caller;
         std::optional<plugin::WeakTloCaller> tlo_caller;
+        plugin::CommandOwners owners;
+        std::uint64_t session = 0;
+        bool valid(std::uint64_t current) const;
     };
     std::int64_t now_ms() const;
     void run_timed(); // each pulse: the lines due, in the order they fall due (sent order for the same time)
     std::vector<Timed> timed_;
+    std::uint64_t session_ = 0;
     CommandEnv env_;
     std::unique_ptr<MapFilters> own_map_filters_;
     plugin::Hooks::Owner owner_ = 0;

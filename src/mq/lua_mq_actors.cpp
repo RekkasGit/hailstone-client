@@ -88,7 +88,13 @@ template <class T> int destroy(lua_State* L) {
     return 0;
 }
 
-actors::Bus* bus_of(lua_State* L) { return Script::of(L).host->bus; }
+actors::Bus* bus_of(lua_State* L) {
+    const Script& s = Script::of(L);
+    if (s.closing) luaL_error(L, "actors: the script is stopping");
+    if (s.dry) luaL_error(L, "actors does nothing in a dry run");
+    if (s.face_eval) luaL_error(L, "actors: no messages from a button face");
+    return s.host->bus;
+}
 
 ScriptActors& ensure_actors(Script& s) {
     if (!s.actors) {
@@ -226,6 +232,7 @@ int l_actors_send(lua_State* L) { return do_send(L, nullptr, 1); }
 // The mailbox goes at once (MQ's unregister only forgets the dropbox; its mailbox lives on until the collector
 // takes it: a Hailstone change, docs/plugins.md "Actors").
 int l_dropbox_unregister(lua_State* L) {
+    bus_of(L);
     auto* d = static_cast<Dropbox*>(luaL_checkudata(L, 1, kDropboxMeta));
     auto a = d->owner.lock();
     if (!a) return 0;
@@ -331,6 +338,7 @@ void push_sender(lua_State* L, const Message& m) {
 
 // message:reply([status,] value): to a call only (LuaDropbox::Reply; the status as MQ's uint8_t).
 int l_message_reply(lua_State* L) {
+    bus_of(L);
     Message* m = check_message(L);
     int value = 2;
     lua_Integer status = 0;

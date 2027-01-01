@@ -334,7 +334,7 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
 }
 
 TEST_CASE("box: a key, a target and a hot button from the display run in the box, attached, in their zone") {
-    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {}, {}, true);
+    BoxRig rig("gEnNrO", MockConfig::standard(), nullptr, nullptr, {}, {}, true); // use the roster spelling
     rig.box.set_stream_sink([](std::vector<std::byte>) {});
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
@@ -2427,6 +2427,41 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     const bool before = ui.shown("InventoryWindow");
     press(game::KeyCommand::INVENTORY);
     CHECK(ui.shown("InventoryWindow") == before);
+}
+
+TEST_CASE("box: remote texture storage counts full display sizes and releases destroyed IDs") {
+    app::BoxRemoteUi remote;
+    net::box::UiTexture t;
+    t.id = 1;
+    t.width = t.height = net::box::kMaxUiTextureSide;
+    t.format = net::box::UiTextureFormat::Alpha8;
+    t.w = t.h = 1;
+    t.pixels = {std::byte{1}};
+    remote.texture(t);
+    CHECK_FALSE(remote.texture(1));
+
+    t.width = t.height = 1;
+    for (t.id = 1; t.id <= app::BoxRemoteUi::kMaxTextures + 1; ++t.id) remote.texture(t);
+    REQUIRE(remote.textures().size() == app::BoxRemoteUi::kMaxTextures);
+    t.id = 1;
+    const auto first = remote.texture(t.id)->revision;
+    t.op = net::box::UiTextureOp::Destroy;
+    remote.texture(t);
+    t.op = net::box::UiTextureOp::Create;
+    remote.texture(t);
+    REQUIRE(remote.texture(1));
+    CHECK(remote.texture(1)->revision > first);
+
+    const net::box::UiName n{2, std::string(1024, 'a')};
+    std::vector<net::box::UiName> batch(app::BoxRemoteUi::kMaxNameBytes / n.name.size() + 1, n);
+    for (std::size_t i = 0; i < batch.size(); ++i) batch[i].id = i;
+    remote.names(batch);
+    CHECK(remote.name(0));
+    CHECK_FALSE(remote.name(batch.back().id));
+    remote.reset();
+    remote.names(std::span(batch).last(1));
+    CHECK(remote.name(batch.back().id));
+    CHECK(remote.textures().empty());
 }
 
 TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {

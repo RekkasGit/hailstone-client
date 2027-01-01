@@ -59,6 +59,7 @@ struct Client {
         std::uint32_t caps;
     };
     std::vector<Ran> ran;
+    std::uint32_t script_caps = plugin::kCapAll;
     std::vector<std::string> said;
     std::function<bool()> unparsed;
     std::unique_ptr<app::BroadcastCommands> commands;
@@ -69,6 +70,10 @@ struct Client {
         A::profile(*world.conn)->class_ = static_cast<std::uint8_t>(class_id);
         app::BroadcastEnv env;
         env.hooks = &hooks;
+        env.origin = [](std::string_view) { return net::broadcast::Origin::Script; };
+        env.allowed_caps = [this](net::broadcast::Origin origin) {
+            return origin == net::broadcast::Origin::Script ? script_caps : 0u;
+        };
         env.connection = [this] { return world.conn.get(); };
         env.server_name = [this] { return server; };
         env.channels_file = [this] { return world.dir / (this->name() + "-broadcast.ini"); };
@@ -251,6 +256,7 @@ TEST_CASE("Broadcast: a message goes through its bytes whole, and no prefix or j
     m.sender = "Alice";
     m.server = "Test Server";
     m.restricted = true;
+    m.origin = net::broadcast::Origin::Plugin;
     m.caps = 0x1234;
     m.caller = "script";
     m.same_zone = m.direct = true;
@@ -263,6 +269,9 @@ TEST_CASE("Broadcast: a message goes through its bytes whole, and no prefix or j
     CHECK(*back == m);
     for (std::size_t n = 0; n < bytes.size(); ++n)
         CHECK_FALSE(net::broadcast::decode(std::span(bytes).first(n)));
+    auto inconsistent = m;
+    inconsistent.restricted = false;
+    CHECK_FALSE(net::broadcast::decode(net::broadcast::encode(inconsistent)));
     auto more = bytes;
     more.push_back(std::byte{0});
     CHECK_FALSE(net::broadcast::decode(more));
@@ -467,6 +476,33 @@ TEST_CASE("Broadcast: a line waits while the character zones and never runs on a
     alice.type("/hsbc /stand");
     CHECK(alice.heard("you are not in the world"));
     CHECK(bob.frame().empty());
+}
+
+TEST_CASE("Broadcast: a restricted sender is held to the receiver's policy when the line runs") {
+    Machine pc;
+    Client alice(pc, "Alice", kCleric), bob(pc, "Bob", kWarrior);
+    {
+        plugin::CallerScope script(plugin::kCapAll, "myscript");
+        alice.type("/hsbc /stand");
+        alice.type("/hsbc greetings");
+    }
+    bob.script_caps = plugin::kCapCommands | plugin::kCapMove;
+    bob.commands->frame(false);
+    REQUIRE(bob.ran.size() == 1);
+    CHECK(bob.ran.front().caps == bob.script_caps);
+    CHECK_FALSE(bob.heard("greetings"));
+    {
+        plugin::CallerScope script(plugin::kCapAll, "myscript");
+        alice.type("/hsbc /stand");
+    }
+    bob.script_caps = 0;
+    bob.commands->frame(false);
+    CHECK(bob.ran.size() == 1);
+
+    alice.type("/hsbc /say " + std::string(net::broadcast::kMaxLine, 'x'));
+    CHECK(alice.heard("too long"));
+    CHECK_FALSE(alice.heard("=> all: /say"));
+    CHECK(bob.in.empty());
 }
 
 TEST_CASE("Broadcast: a script's line runs with the script's permissions, the player's with all") {

@@ -18,11 +18,14 @@ inline constexpr std::size_t kMaxName = 256;
 inline constexpr std::size_t kMaxNames = 1024; // covers the extended raid roster (checked by BroadcastCommands)
 inline constexpr std::size_t kMaxLine = 8192;
 
+enum class Origin { Unknown, Script, Plugin };
+
 struct Message {
     std::string sender, server; // the sender's character and its world: only that world's characters take it
     // An add-on or script sent it, not the player: it runs with no more than the sender's capabilities
     // (plugin/policy.h), under `caller`, the sender's name for it.
     bool restricted = false;
+    Origin origin = Origin::Unknown; // restricted senders only, to apply the receiver's current limits
     std::uint32_t caps = 0;
     std::string caller;
     bool same_zone = false; // only for characters in the sender's zone, as each finds when it runs the line

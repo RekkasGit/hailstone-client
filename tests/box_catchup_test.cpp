@@ -48,6 +48,20 @@ std::vector<std::uint16_t> opcodes(const std::vector<box::StreamPacket>& v) {
 
 } // namespace
 
+TEST_CASE("Catch-up log: a full zone defers replay until zoning without losing login state") {
+    box::CatchupLog log;
+    log.record(box::Stream::World, op(Op::GuildsList), 1);
+    const auto entry = op(Op::ZoneEntry);
+    for (std::size_t i = 0; i < box::CatchupLog::kMaxEntries; ++i) log.record(box::Stream::Zone, entry, 1);
+    CHECK(log.complete());
+    log.record(box::Stream::Zone, entry, 1);
+    CHECK_FALSE(log.complete());
+    CHECK(log.packets().empty());
+    log.record(box::Stream::Zone, entry, 2);
+    REQUIRE(log.complete());
+    CHECK(log.packets().size() == 2);
+}
+
 TEST_CASE("Catch-up log: kept in order, the newest per key, presentation and the box's own left out") {
     box::CatchupLog log;
     log.record(box::Stream::World, op(Op::GuildsList), 1);       // login, kept

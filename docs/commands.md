@@ -315,6 +315,10 @@ one is a row of `kHsSettings` (`src/app/hs_settings.cpp`).
 
 ## Broadcast commands
 
+All participating clients must use the same local messaging protocol and share a private cache under the same
+OS account. Update them together. A restricted broadcast runs with the permissions both ends allow. The receiver
+requires command permission and also chat permission for plain text. Remote add-ons cannot queue a local timer.
+
 Hailstone's own: run a command on your other clients on this computer, whether they have a window or run as headless
 boxes. They are E3's `/e3bc` commands under another name, and need neither E3 nor any script. They reach Hailstone
 clients on this computer only, playing on the same server; E3 on MacroQuest does not hear them.
@@ -438,7 +442,7 @@ one, the server's add-on rules decide whether it may.
 | `/loadcfg <name>` | Run a `.cfg` file's command lines now, as MacroQuest does (docs/autoexec.md): a name from the character's, the server's or the global `cfg/` folder, or (typed by you only) a path to a `.cfg` file inside one of those folders. |
 | `/invoke ${...}` | Read the line's `${...}` and do nothing else: what acts is the read, for MacroQuest's window methods (`${Window[InventoryWindow].DoOpen}`, `${Window[BigBankWnd].Child[BIGB_AutoButton].LeftMouseUp}`). Where the server's command rules block `/notify`, a method that clicks is refused from any line, and where they block `/invoke`, `DoOpen` and `DoClose` are. |
 | `/squelch <line>` | Run a line without the chat lines it prints. |
-| `/timed <deciseconds> <line>` | Run a line that many tenths of a second later (MacroQuest's). Its `${...}` are read when it runs; a script's line keeps the script's permissions. At most 1000 wait at once. |
+| `/timed <deciseconds> <line>` | Run a line that many tenths of a second later (MacroQuest's). Its `${...}` are read when it runs; a local add-on's line is cancelled on logout, server switch, unload or a change in its capabilities. At most 1000 wait at once. |
 | `/doortarget [id <n> \| <name>]`, `/doortarget clear` | Pick a door for `${DoorTarget}` (MacroQuest's): the one with that id, or the nearest whose name holds the text (the nearest door with no text); `clear` drops it. |
 | `/itemtarget [id <n> \| <name>]`, `/itemtarget clear` | Pick a ground item (a temporary ground spawn) for `${ItemTarget}`: that drop id, or the nearest whose name holds the text; bare, the nearest. `clear` drops it. |
 | `/makemevisible` | End your invisibility (MacroQuest's; the client's own MakeMeVisible). |

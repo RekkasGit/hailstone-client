@@ -6,6 +6,9 @@
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.
 
 ## 0.8.0-beta
+- Update all local windows and headless boxes together. Local commands, actor messages and box streams now use authenticated, encrypted messages and require a private cache.
+- Scripts and plugins lose pending timed commands when they stop, their permissions change or the session ends. Receiving clients apply their own server rules to restricted broadcasts.
+- Fixed Windows script configuration paths, cross-window plugin approval checks, script UI clipping after errors and spell grid crops.
 - Updates respect Skip and rollback even when the download is still on disk. A corrected package at the same version replaces the earlier download after a new check.
 - Repeating `/mapfilter custom pc guild` after a guild change now uses the current guild. Raid broadcasts reach all 1,024 members of an extended roster.
 - Script animations fall back to the stock spell and gem sheets when the UI grid lacks cell dimensions.

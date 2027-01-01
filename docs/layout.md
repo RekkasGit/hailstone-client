@@ -3,6 +3,10 @@
 Hailstone keeps everything in one folder, the one that holds the binary. It is portable: copy the folder and the
 settings, servers and characters' files go with it.
 
+Local messaging keeps per-publisher session files and liveness locks under `cache/ipc-v1/`. The keys belong
+to the current OS user. Box status and display files are replaced through private temporary files. Leave these
+files out of shared folders and backups.
+
 The game install the player picks (RoF2 or a current one) is read-only. On the first start with an asset folder,
 Hailstone copies supported settings from the base folder's `eqclient.ini` into its own `hailstone.ini`.
 The shared keys use `initial.<section>.<key>`. The marker `initial.complete=1` is saved even if the file is absent.

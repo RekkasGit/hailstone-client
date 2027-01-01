@@ -86,7 +86,7 @@ bool usable(const Script& s) {
 bool call_script(Script& s, int nargs, int nres) {
     lua_State* L = s.L;
     ++s.busy;
-    plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
+    plugin::CallerScope scope(s.caps, s.name, s.tlo_caller, s.command_lifetime);
     const std::int64_t runaway = s.runaway_ms;
     const Clock::time_point start = s.slice_start;
     s.runaway_ms = kHookMs;
@@ -1730,7 +1730,7 @@ int l_call_service(lua_State* L) {
     if (!Bus::valid_name(name) || !Bus::valid_text(request)) return missing_read(L);
     auto& reply = plugin::lua_state_value<Bus::Reply>(L);
     plugin::cxx_guard(L, [&] {
-        plugin::CallerScope scope(s.caps & s.narrowed, s.name, s.tlo_caller);
+        plugin::CallerScope scope(s.caps & s.narrowed, s.name, s.tlo_caller, s.command_lifetime);
         reply = s.host->env.hooks->addons().call(name, version, request);
     });
     if (!reply) return missing_read(L);
@@ -1779,16 +1779,20 @@ int l_service(lua_State* L) {
 int l_spawns(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.spawns");
     const net::GameConnection* c = readable(Script::of(L));
-    lua_newtable(L);
-    if (!c) return 1;
-    std::vector<const game::Spawn*> all;
-    for (const auto& [id, s] : c->world().spawns) all.push_back(&s);
-    std::sort(all.begin(), all.end(), [](const game::Spawn* a, const game::Spawn* b) { return a->id < b->id; });
+    // Keep snapshots in Lua-owned storage across pushes that can raise under the script's memory limit.
+    plugin::LuaScratch<std::vector<const game::Spawn*>> scratch(L);
+    auto& all = *scratch;
+    if (c) plugin::cxx_guard(L, [&] {
+        for (const auto& [id, s] : c->world().spawns) all.push_back(&s);
+        std::sort(all.begin(), all.end(), [](const game::Spawn* a, const game::Spawn* b) { return a->id < b->id; });
+    });
+    lua_createtable(L, static_cast<int>(all.size()), 0);
     lua_Integer i = 0;
     for (const game::Spawn* s : all) {
         push_spawn(L, *s);
         lua_rawseti(L, -2, ++i);
     }
+    scratch.release();
     return 1;
 }
 
@@ -1798,7 +1802,9 @@ int l_raid(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.raid");
     const net::GameConnection* c = readable(Script::of(L));
     if (!c) return missing_read(L);
-    const plugin::RaidSnapshot raid = plugin::build_raid_snapshot(*c);
+    plugin::LuaScratch<plugin::RaidSnapshot> scratch(L);
+    plugin::cxx_guard(L, [&] { *scratch = plugin::build_raid_snapshot(*c); });
+    const auto& raid = *scratch;
     lua_createtable(L, 0, 21);
     set_bool(L, "active", raid.active);
     set_bool(L, "locked", raid.locked);
@@ -1848,6 +1854,7 @@ int l_raid(lua_State* L) {
     column_num("y", [](const plugin::RaidMemberSnapshot& m) { return m.y; });
     column_num("z", [](const plugin::RaidMemberSnapshot& m) { return m.z; });
     column_num("distance", [](const plugin::RaidMemberSnapshot& m) { return m.distance; });
+    scratch.release();
     return 1;
 }
 
@@ -2137,8 +2144,9 @@ int l_use_ability(lua_State* L) {
 int l_autoskill_list(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.autoskill_list");
     Script& s = Script::of(L);
-    const auto list = s.host->env.autoskill_list ? s.host->env.autoskill_list()
-                                                 : std::vector<std::pair<game::AutoskillRule, std::string>>{};
+    plugin::LuaScratch<std::vector<std::pair<game::AutoskillRule, std::string>>> scratch(L);
+    if (s.host->env.autoskill_list) plugin::cxx_guard(L, [&] { *scratch = s.host->env.autoskill_list(); });
+    const auto& list = *scratch;
     lua_createtable(L, static_cast<int>(list.size()), 0);
     lua_Integer n = 0;
     for (const auto& [r, name] : list) {
@@ -2157,6 +2165,7 @@ int l_autoskill_list(lua_State* L) {
         lua_setfield(L, -2, "keep_buff");
         lua_rawseti(L, -2, ++n);
     }
+    scratch.release();
     return 1;
 }
 
@@ -2171,10 +2180,14 @@ net::GameConnection* acting(lua_State* L, const char* what); // (below, with the
 int l_alt_abilities(lua_State* L) {
     need_cap(L, plugin::kCapRead, "hailstone.alt_abilities");
     const net::GameConnection* c = readable(Script::of(L));
-    const auto list = c ? c->aa_list(0, game::AAFilter{}) : std::vector<const game::AltAbility*>{};
-    std::vector<const game::AltAbility*> sorted(list.begin(), list.end());
-    std::stable_sort(sorted.begin(), sorted.end(),
-                     [](const game::AltAbility* a, const game::AltAbility* b) { return a->type < b->type; });
+    plugin::LuaScratch<std::vector<const game::AltAbility*>> scratch(L);
+    auto& sorted = *scratch;
+    if (c) plugin::cxx_guard(L, [&] {
+        const auto list = c->aa_list(0, game::AAFilter{});
+        sorted.assign(list.begin(), list.end());
+        std::stable_sort(sorted.begin(), sorted.end(),
+                         [](const game::AltAbility* a, const game::AltAbility* b) { return a->type < b->type; });
+    });
     lua_createtable(L, static_cast<int>(sorted.size()), 0);
     lua_Integer n = 0;
     for (const game::AltAbility* a : sorted) {
@@ -2185,9 +2198,11 @@ int l_alt_abilities(lua_State* L) {
         lua_createtable(L, 0, 14);
         set_int(L, "id", a->id);
         set_int(L, "group", a->group);
-        set_str(L, "name", c->aa_name(*a));
+        plugin::push_made(L, c->aa_name(*a));
+        lua_setfield(L, -2, "name");
         set_int(L, "tab", a->type);
-        set_str(L, "category", c->aa_category(*a));
+        plugin::push_made(L, c->aa_category(*a));
+        lua_setfield(L, -2, "category");
         set_int(L, "rank", std::max(cur, 0));
         set_int(L, "max_rank", a->max_rank);
         set_int(L, "cost", maxed ? 0 : a->cost);
@@ -2211,6 +2226,7 @@ int l_alt_abilities(lua_State* L) {
         lua_setfield(L, -2, "prereqs");
         lua_rawseti(L, -2, ++n);
     }
+    scratch.release();
     return 1;
 }
 
@@ -2372,7 +2388,7 @@ void deliver_ucs_messages(Script& s) {
         lua_pushlstring(s.L, message.payload.data(), message.payload.size());
         lua_pushlstring(s.L, message.topic.data(), message.topic.size());
         plugin::CallerScope scope(caps, s.name,
-                                  sub.tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{});
+                                  sub.tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{}, s.command_lifetime);
         const auto before = std::exchange(s.narrowed, caps);
         call_script(s, 3, 0);
         s.narrowed = before;
@@ -2405,7 +2421,7 @@ void register_hailstone(lua_State* L) {
                 Narrowed(Script& s,std::uint32_t caps):script(s),before(s.narrowed){s.narrowed=caps;}
                 ~Narrowed(){script.narrowed=before;}
             } narrowed(*sp,effective);
-            plugin::CallerScope scope(effective,sp->name,sp->tlo_caller);
+            plugin::CallerScope scope(effective,sp->name,sp->tlo_caller, sp->command_lifetime);
             return call_canvas_script(*sp,args,results);
         };
         return owner;
