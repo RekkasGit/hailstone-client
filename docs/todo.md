@@ -999,6 +999,8 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [x] Search chat history across tabs and jump to matching messages in Modern and Gamepad.
+
 - [x] **Keybinding Diagnostics** in both packs. Remap shared shortcuts and repair broken hotbuttons from Options, Help or `/keydiagnostics`.
 
 - [ ] Verify [Vulkan Streamer Mode](graphics.md#streamer-mode-vulkan-only) in OBS across login, zoning, resize,

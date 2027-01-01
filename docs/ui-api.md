@@ -86,6 +86,26 @@ Tab records expose `unread` (also with flashing off), `flash`, `flashColor` (nil
 highlight this frame). A background message flashes the label every half second for five seconds, then leaves it
 highlighted until selected. Mutations need `commands`. Feature-check with `hs.UI.Supports('chat', 'SplitTab')`.
 
+UI API 1.38 adds chat history search. Test for `hs.UI.Supports("chat", "Search")` on older clients.
+
+- `hs.UI.chat.Search(query[, version, into, first, limit, serial, seq, part])` returns
+  `version, rows, total, position`. It searches retained messages in open tabs without marking them read.
+  Matching is literal with ASCII case ignored. An empty query returns no hits. Results are newest first.
+  `first` starts at 1, and `limit` defaults to 50 and is clamped to 1..128. Pass nil for `version` to force a
+  page read. A matching version returns nil for `rows`. The caller's optional `into` array and records are
+  overwritten on refresh. Rows carry logical tab `slot`, tab name `tab`, `serial`, `seq`, `part`, plain `text`,
+  first match `start` (one-based byte offset), `color` (0xRRGGBB), and local `time` (HH:MM or empty).
+  Pass a previous hit's `serial, seq, part` to get its current one-based result `position`, or nil if absent.
+- `hs.UI.chat.Jump(serial, seq[, part])` selects the tab and expands the group if needed. It returns the current
+  `windowSlot, tabSlot, index, part` or nil if the entry is gone. `index` refers to the full grouped
+  `Text` output, starting at 1. A regular line or group heading has `part = 0`. Children start at 1.
+  The pack places the viewport using its own wrapping. This action requires `commands`.
+- `hs.UI.chat.Locate(serial, seq[, part])` returns the same position without selecting a tab or expanding a group.
+  A hidden group child returns nil. Keep the identity only within the current character session.
+- `hs.UI.chat.SubmitDraft(serial, text)` submits a draft through its original tab after a jump. The tab record in
+  `Windows()` supplies its `serial`. A closed or replaced tab returns false, leaving the caller's draft unsent.
+  This action requires `commands`.
+
 `hs.UI.chat.Text(slot, version, names, timestamps, incremental, groups)` accepts an optional sixth argument.
 When true, a chat group occupies one STML entry. Its coloured heading shows the title and count in both states
 and carries a `WndNotify="1003,id"` disclosure link. An expanded group includes its messages on subsequent lines.

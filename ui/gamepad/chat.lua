@@ -9,8 +9,10 @@
 --                  Tell lists the players to reply to, the friends and the raid members to start a tell to (the
 --                  chat window menu's Reply to..., Tell a friend... and Tell a raidmember...).
 --                  The keyboard has the lines sent before (Older / Newer) and Reply; Settings opens Chat Settings.
+--                  Search chat lists results across tabs without taking the draft or marking tabs read.
 -- What is sent goes through the stock chat window (hs.ChatSubmit): its history and the game's command interpreter.
 local API = hs.UI
+local canSearch = API.Supports("chat", "Search")
 local T = dofile("lib/theme.lua")
 local pad = dofile("lib/pad.lua")
 local W = dofile("lib/window.lua")
@@ -114,6 +116,7 @@ local tickerRows = {}
 -- The chat keys (Enter, '/', ...): the text they start with; opens the log with the keyboard on its input.
 local typed = nil
 local input, inputLinks, inputError = "", {}, nil
+local draftClosed = false
 local activeInput
 local function editSpans(first, removed, inserted) chatlinks.Edit(inputLinks, first, removed, inserted) end
 local inputOpts = {
@@ -311,6 +314,10 @@ end
 
 local function send(text, composed)
   if text == "" then return true end
+  if composed and draftClosed then
+    inputError = "The original tab closed. Choose a channel before sending this draft."
+    return false
+  end
   local win = currentWindow()
   local slot = win and win.slot or 1
   local p = (text:sub(1, 1) == "/" or not prefix) and "" or prefix
@@ -411,6 +418,7 @@ end
 
 local function chooseTell(row)
   if row.empty then return end
+  draftClosed = false
   inputLinks = {}
   input, inputError = tellLine(row.name), nil
   mode, focusFirst = "keys", true
@@ -419,6 +427,7 @@ end
 local function chooseChannel(row)
   if row.reply then reply() return end
   if row.tells then openTells() return end
+  if draftClosed then draftClosed, inputError = false, nil end
   if row.prefix then prefix, prefixName = row.prefix, row[1]
   else
     API.chat.ManagerAction("channel", row.tab.slot, row.tab.serial, row.id, row.index)
@@ -498,8 +507,172 @@ local function tellLabel(i)
 end
 local function tellChoose(i) chooseTell(tellRows[i]) end
 
+-- Search keeps its own keyboard and only the page of results on screen. The page records are reused, so a
+-- jump keeps the message identity, never the row or the tab's position in a window.
+local SEARCH_HINTS = { { "a", "Jump" }, { "lb", "Newer" }, { "rb", "Older" }, { "y", "Keyboard" },
+  { "x", "Back to live" }, { "b", "Back" } }
+local search
+local function searchQuery(text)
+  local s = search
+  if text == s.query then return end
+  s.query, s.version, s.offset, s.selected, s.serial, s.target = text, nil, 0, nil, nil, nil
+end
+
+local function openSearch(up)
+  openList("search")
+  search = { query = "", kb = K.new(), offset = 0, rows = {}, total = 0 }
+  if input ~= "" and up then search.destination = up.serial end
+  if pad.connected() and pad.mode() == "menu" then K.open(search.kb, "Search all tabs", "", 128)
+  else search.focusInput = true end
+end
+
+local function closeSearch()
+  if search.destination and not draftClosed then
+    -- Follow a moved tab by serial. If it closed, never send its draft to the result's channel.
+    draftClosed = true
+    windowsFrame = nil
+    for i, win in ipairs(chatWindows()) do
+      for j, entry in ipairs(win.tabs) do
+        if entry.serial == search.destination then
+          slotIdx, draftClosed = i, false
+          if j ~= win.tab then API.chat.SelectTab(win.slot, j) end
+          break
+        end
+      end
+      if not draftClosed then break end
+    end
+  end
+  mode, focusFirst, scroll, search, windowsFrame = backMode, true, 0, nil, nil
+end
+
+local function jumpTo(i)
+  local s = search
+  local hit = s.rows[i - s.first + 1]
+  if not hit then return end
+  local frame = API.chat.Jump(hit.serial, hit.seq, hit.part)
+  if not frame then s.version = nil; return end
+  s.serial, s.seq, s.part, s.selected = hit.serial, hit.seq, hit.part, i
+  s.logVersion, s.follow, s.focusNext = nil, true, i - s.offset
+  windowsFrame = nil
+  for wi, win in ipairs(chatWindows()) do
+    if win.slot == frame then slotIdx = wi; break end
+  end
+end
+
+-- A grouped line in ChatText becomes a heading plus each expanded message in the log. Measure just enough
+-- wrapped rows after the hit to put it near the middle. Keep it there on new chat until the player scrolls.
+local function positionHit(c, width, font, rows)
+  local s = search
+  if not s.serial then return end
+  if s.logVersion == c.version and s.font == font and s.width == width and s.height == rows then return s.target end
+  s.logVersion, s.font, s.width, s.height = c.version, font, width, rows
+  local _, tab, index, part = API.chat.Locate(s.serial, s.seq, s.part)
+  local line = tab == c.tab and c.lines[index]
+  s.target = line and (part == 0 and line or line.messages and line.messages[part])
+  if not s.target or not s.follow then return s.target end
+  local at = index
+  for i = 1, index - 1 do
+    if c.lines[i].messages then at = at + #c.lines[i].messages end
+  end
+  at = at + part
+  local space = (rows - #S.rows(s.target, width, font)) / 2
+  while at < #c.display and space > 0 do
+    space = space - #S.rows(c.display[at + 1], width, font)
+    if space >= 0 then at = at + 1 end
+  end
+  scroll = #c.display - at
+  return s.target
+end
+
+local function hitKey(i) return search.rows[i - search.first + 1].key end
+local function hitRow(i, x0, y0, x1, y1)
+  local r = search.rows[i - search.first + 1]
+  local left, mid = x0 + T.px(14), (y0 + y1) / 2
+  T.textIn(left, y0, x1, mid, r.source, C.accent, 0)
+  T.rect(left + r.a, mid, left + r.b, y1, C.gold, 0.24, T.px(3))
+  T.textIn(left, mid, x1, y1, r.excerpt, C.text, 0)
+end
+
+local function searchRows(visible, width)
+  local s = search
+  local first, font = s.offset + 1, S.fontKey()
+  if s.first ~= first or s.visible ~= visible then s.version = nil end
+  local rev, rows, total, selected = API.chat.Search(s.query, s.version, s.rows, first, visible, s.serial, s.seq, s.part)
+  if rows then
+    s.rows, s.total, s.version, s.first, s.visible = rows, total, rev, first, visible
+    if s.serial then
+      s.selected = selected
+      if not selected then s.serial, s.target = nil, nil end
+    end
+    local last = math.max(0, total - visible)
+    if s.offset > last then s.offset = last; return searchRows(visible, width) end
+  elseif s.resultFont == font and s.resultWidth == width then return end
+  s.resultFont, s.resultWidth = font, width
+  for _, r in ipairs(s.rows) do
+    r.key = r.serial .. ":" .. r.seq .. ":" .. r.part
+    r.source = r.time ~= "" and (r.time .. "   " .. r.tab) or r.tab
+    -- Keep the matched word visible even when the beginning of the message is outside the excerpt.
+    local text = r.text:gsub("[%c]", " ")
+    local from = T.charStart(text, math.max(1, r.start - 14))
+    local before = (from > 1 and "..." or "") .. text:sub(from, r.start - 1)
+    if ui.CalcTextSize(before) > width * 0.45 then before = "..." end
+    r.excerpt = T.fit(before .. text:sub(r.start), width)
+    r.a = ui.CalcTextSize(before)
+    r.b = math.min(width, r.a + ui.CalcTextSize(text:sub(r.start, r.start + #s.query - 1)))
+  end
+end
+
+local function drawSearch(x0, y0, x1, y1)
+  local s = search
+  local wx, wy = ui.GetWindowPos()
+  local width = x1 - x0
+  if s.kb.open then
+    local done = K.draw(s.kb, pad, x0, y0, width)
+    if done == "ok" then searchQuery(s.kb.text); s.focusNext = 1
+    elseif done == "cancel" and s.query == "" then closeSearch() end
+    return
+  end
+  local action = T.px(150)
+  ui.SetNextItemWidth(width - action - T.px(10))
+  if s.focusInput then ui.SetKeyboardFocusHere(); s.focusInput = false end
+  local text, enter = ui.InputText("##chatquery", s.query, 129, ui.InputTextFlags.EnterReturnsTrue)
+  searchQuery(text)
+  ui.SameLine(0, T.px(10))
+  if T.button("##editquery", "Keyboard", action, T.px(42), NO_OPTS, pad) or W.pressed("y") then
+    K.open(s.kb, "Search all tabs", s.query, 128)
+  end
+  local top = select(2, ui.GetCursorScreenPos())
+  local endY = y1 - T.px(62)
+  T.font(20)
+  local visible = math.max(1, math.floor((endY - top - T.px(30)) / T.px(78)))
+  local space = width - T.px(42)
+  searchRows(visible, space)
+  local step = W.pressed("lb") and -1 or W.pressed("rb") and 1
+  if (step or enter) and s.total > 0 then
+    local i = enter and 1 or ((s.selected or (step < 0 and 1 or 0)) + step - 1) % s.total + 1
+    if i <= s.offset or i > s.offset + visible then
+      s.offset = math.max(0, math.min(i - 1, s.total - visible))
+      searchRows(visible, space)
+    end
+    jumpTo(i)
+  end
+  local label = s.query == "" and "Search all tabs" or s.total == 0 and "No matches in any tab"
+    or (s.selected and (s.selected .. " / ") or "") .. s.total .. (s.total == 1 and " match" or " matches") .. " · All tabs"
+  T.draw(x0, top, label, C.dim)
+  ui.SetCursorPos(x0 - wx, top + T.px(34) - wy)
+  W.list("##matches", s, s.total, visible, 68, width, hitRow, jumpTo, hitKey)
+  T.unfont()
+  ui.SetCursorPos(x0 - wx, endY + T.px(10) - wy)
+  if T.button("##chatlive", "Back to live", width, T.px(52), NO_OPTS, pad) or W.pressed("x") then closeSearch() end
+end
+
 ui.window("Chat Log", function()
-  if not API.session.InGame() then input, inputLinks, inputError, typed = "", {}, nil, nil; return end
+  if input == "" then draftClosed = false end
+  if not API.session.InGame() then
+    if search then search, mode, scroll = nil, "quick", 0 end
+    input, inputLinks, inputError, typed = "", {}, nil, nil
+    return
+  end
   -- Back + Start: the chat input (here, the keyboard)
   -- (in game mode the client's own back+start binding opens it, through the chat key: the ticker above, this frame)
   if pad.mode() == "menu" and not pad.pressed("menu") and pad.setting("enabled") ~= 0
@@ -512,7 +685,9 @@ ui.window("Chat Log", function()
     GPSTATE.menuOpen = false
   end
   -- another window's tell or reply (W.chat): the keyboard with that text, the pad's focus on the window
+  if search and (not GPSTATE.chatOpen or GPSTATE.chatText or typed) then closeSearch() end
   if GPSTATE.chatText then
+    draftClosed = false
     inputLinks = {}
     input, mode, GPSTATE.chatText = chatlinks.Collapse(inputLinks, GPSTATE.chatText), "keys", nil
     inputError = nil
@@ -527,7 +702,7 @@ ui.window("Chat Log", function()
   end
   chatDrawn = f
   if typed then
-    if typed.replace then input, inputLinks = "", {} end
+    if typed.replace then input, inputLinks, draftClosed = "", {}, false end
     input = input .. chatlinks.Collapse(inputLinks, typed.text, #input)
     mode, typed, inputError = "keys", nil, nil
     GPSTATE.chatFocusInput = GPSTATE.chatByKeyboard -- (the pad uses the on-screen keys)
@@ -535,9 +710,10 @@ ui.window("Chat Log", function()
   local win, windows = currentWindow()
   local slot = win and win.slot or 1
   local up = win and win.tabs[win.tab]
-  local listing = mode == "channel" or mode == "tell" or mode == "links" or mode == "player"
+  local listing = mode == "channel" or mode == "tell" or mode == "links" or mode == "player" or mode == "search"
   local hints
-  if listing then hints = { { "a", "Choose" }, { "b", "Back" } }
+  if search then hints = search.kb.open and K.HINTS or SEARCH_HINTS
+  elseif listing then hints = { { "a", "Choose" }, { "b", "Back" } }
   else
     hints = { { "lb", "Tab" }, { "rb", "Tab" }, { "x", "Channel" }, { "y", mode == "quick" and "Keyboard" or "Quick chat" },
       { "b", "Close" } }
@@ -567,6 +743,7 @@ ui.window("Chat Log", function()
     local logActivated = ui.InvisibleButton("##log", logX1 - x0, y1 - y0, ui.ButtonFlags.EnableNav)
     logActivated = logActivated and not listing and not pad.yActivated(logActivated) -- (A or a click; Y is the mode's)
     local logFocused = pad.focused()
+    local previousScroll = scroll
     if logFocused then
       if pad.menuPressed("up") then scroll = scroll + 3 end
       if pad.menuPressed("down") then scroll = math.max(0, scroll - 3) end
@@ -591,8 +768,13 @@ ui.window("Chat Log", function()
     ui.PushClipRect(x0 + T.px(8), y0 + T.px(8), logX1 - T.px(8), y1 - T.px(8), true)
     local y = y1 - T.px(14)
     local n = #c.display
-    scroll = math.min(scroll, math.max(0, n - 1))
     local font = S.fontKey()
+    local target
+    if search then
+      if scroll ~= previousScroll then search.follow = false end
+      target = positionHit(c, logX1 - x0 - T.px(32), font, math.floor((y1 - y0 - T.px(28)) / lh))
+    end
+    scroll = math.min(scroll, math.max(0, n - 1))
     local left, top, bottom = x0 + T.px(16), y0 + T.px(8), y1 - T.px(8)
     local mx, my = ui.GetMousePos()
     local clickedGroup
@@ -604,6 +786,10 @@ ui.window("Chat Log", function()
       for r = #rows, 1, -1 do
         y = y - lh
         local row = rows[r]
+        if line == target then
+          T.rect(left - T.px(6), y, logX1 - T.px(10), y + lh, C.chatLink, 0.18)
+          T.rect(left - T.px(8), y, left - T.px(4), y + lh, C.chatLink, 1)
+        end
         S.drawRow(row, left, y)
         if y >= top and y + lh <= bottom then lineShown = true end
         local last = row[#row]
@@ -649,10 +835,17 @@ ui.window("Chat Log", function()
     local ry0 = select(2, W.area())
     ui.SetCursorPos(rx0 - wx, ry0 - wy)
     T.font(20)
-    if listing then
+    if search then
+      drawSearch(rx0, ry0, x1, y1)
+    elseif listing then
       T.draw(rx0, ry0, mode == "player" and (player or "") or SIDE_TITLES[mode], C.accent)
-    else
+    elseif not canSearch then
       T.draw(rx0, ry0, "To: " .. channelName(slot), C.accent)
+    else
+      local sw = T.px(158)
+      T.textIn(rx0, ry0, x1 - sw - T.px(8), ry0 + T.px(34), "To: " .. channelName(slot), C.accent, 0)
+      ui.SetCursorPos(x1 - sw - wx, ry0 - wy)
+      if T.button("##chatsearch", "Search chat", sw, T.px(34), NO_OPTS, pad) then openSearch(up) end
     end
     T.unfont()
     local listTop = ry0 + T.px(40)
@@ -668,7 +861,7 @@ ui.window("Chat Log", function()
     elseif mode == "player" then
       sideRows("##player", #PLAYER_ACTIONS, rx0, listTop, x1, y1, function(i) return PLAYER_ACTIONS[i] end,
         function(i) playerAction(slot, i) end)
-    elseif mode == "quick" then
+    elseif mode == "quick" and not listing then
       ui.SetCursorPos(rx0 - wx, listTop - wy)
       local cols = 2
       local bw = (rw - T.px(10)) / cols
@@ -698,7 +891,7 @@ ui.window("Chat Log", function()
         GPSTATE.chatSettingsTab = up and up.slot or nil
         API.windows.Show("ChatWindowManagerWindow", true)
       end
-    else
+    elseif mode == "keys" and not listing then
       -- the typed line (a keyboard types into it too)
       ui.SetCursorPos(rx0 - wx, listTop - wy)
       ui.SetNextItemWidth(rw)
@@ -713,7 +906,7 @@ ui.window("Chat Log", function()
       activeInput = ui.IsItemActive() and text or nil
       if text ~= input then inputError = nil end
       input = text
-      if input == "" then inputLinks = {} end
+      if input == "" then inputLinks, draftClosed = {}, false end
       if entered then
         if send(text, true) then
           input, inputLinks = "", {}
@@ -766,10 +959,13 @@ ui.window("Chat Log", function()
     end
   end
   -- Escape closes it too while its input has the keyboard (the game does not see that key then)
-  if GPSTATE.chatOpen and ui.IsKeyPressed(ui.Key.Escape) then GPSTATE.chatOpen = false end
-  if W.finish() then
+  local escape = GPSTATE.chatOpen and ui.IsKeyPressed(ui.Key.Escape)
+  if W.finish() or escape then
     -- B in a list goes back (a player's actions to the links, a list to what was on the right); else it closes
-    if mode == "player" then mode, sideList.focusNext = "links", 1
+    if search then
+      if search.kb.open and search.query ~= "" then K.cancel(search.kb) else closeSearch() end
+    elseif escape then GPSTATE.chatOpen = false
+    elseif mode == "player" then mode, sideList.focusNext = "links", 1
     elseif listing then mode, focusFirst = backMode, true
     else GPSTATE.chatOpen = false end
   end

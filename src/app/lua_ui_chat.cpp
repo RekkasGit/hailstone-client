@@ -381,12 +381,13 @@ std::string formatted_stamp(TimestampFormat format, std::uint32_t rgb, int hour,
     return std::format("<c \"#{:06x}\">[{:02d}:{:02d}:{:02d}] </c>", rgb, hour, minute, second);
 }
 
-std::string timestamp_stml(std::int64_t time, TimestampFormat format, std::uint32_t rgb = 0x8a8a8a) {
-    if (format == TimestampFormat::Off || time <= 0) return {};
-    struct Minute {
-        std::int64_t minute = -1;
-        int hour = 0, min = 0;
-    };
+struct Minute {
+    std::int64_t minute = -1;
+    int hour = 0, min = 0;
+};
+
+std::optional<Minute> local_minute(std::int64_t time) {
+    if (time <= 0) return {};
     static std::array<Minute, 64> minutes; // (main thread: the Lua UI's)
     const std::int64_t minute = time / 60;
     Minute& m = minutes[static_cast<std::size_t>(minute % 64)];
@@ -395,7 +396,13 @@ std::string timestamp_stml(std::int64_t time, TimestampFormat format, std::uint3
         if (!tm) return {};
         m = {minute, tm->tm_hour, tm->tm_min};
     }
-    return formatted_stamp(format, rgb, m.hour, m.min, static_cast<int>(time % 60));
+    return m;
+}
+
+std::string timestamp_stml(std::int64_t time, TimestampFormat format, std::uint32_t rgb = 0x8a8a8a) {
+    if (format == TimestampFormat::Off) return {};
+    const auto m = local_minute(time);
+    return m ? formatted_stamp(format, rgb, m->hour, m->min, static_cast<int>(time % 60)) : std::string();
 }
 
 // The text between a line's links: its MacroQuest colour codes (a plugin's or script's line: game/mq_colors.h) as
@@ -457,14 +464,19 @@ SpeakerStyle speaker_style(const ChatPresentation& speaker, const chat_tabs::For
     return result;
 }
 
+std::uint32_t line_rgb(const ui::ChatLine& l, const ui::ChatVision::Style& cue) {
+    if (cue.rgb) return cue.rgb;
+    if (l.rgb) return l.rgb;
+    return l.color ? chat_index_rgb(static_cast<int>(l.color)) : channel_rgb(l.channel);
+}
+
 // One line as STML: its colour, item links as <a WndNotify="27,data"> (the tag between the two \x12, encoded by
 // game::stml_link_data), and with `names`, a link on its player's name. A colour code's colour lasts across the
 // links, which keep their own link colour; any still open close at the end of the line.
 std::string line_stml(const ui::ChatLine& l, std::string_view text, bool names, TimestampFormat stamps,
                       const ui::ChatVision& vision, const chat_tabs::Formatting& style = {}, int sample_seconds = -1) {
     const auto cue = vision.style(l, style.tags == chat_tabs::ChannelTags::Short);
-    const auto override_rgb = cue.rgb ? cue.rgb : l.rgb;
-    const auto rgb = override_rgb ? override_rgb : l.color ? chat_index_rgb(static_cast<int>(l.color)) : channel_rgb(l.channel);
+    const auto rgb = line_rgb(l, cue);
     const std::uint32_t stamp_rgb = style.stamp_color.value_or(0x8a8a8a);
     std::string out = sample_seconds >= 0
         ? formatted_stamp(stamps, stamp_rgb, sample_seconds / 3600, sample_seconds / 60 % 60, sample_seconds % 60)
@@ -679,6 +691,23 @@ struct ChatGroup {
     std::uint64_t last_visible_message = 0; // newest arrival in the tab selected when the line was routed
 };
 
+// Keep positions, never pointers into lines that can expire between draws. One search is shared by
+// the chat frames. Its matching entries stay in arrival order, like the log and each tab's index.
+struct ChatSearchView {
+    struct Match {
+        std::uint64_t seq;
+        std::size_t part, start;
+        int window;
+    };
+    std::vector<Match> matches;
+    std::string query;
+    const ui::ChatView* source = nullptr;
+    std::uint64_t revision = 0, serial = 0, settings = 0, colors = 0, catalog = 0;
+    std::size_t size = 0;
+    lua_Integer first = 0, limit = 0;
+    ui::ChatVision vision;
+};
+
 struct ChatManager {
     std::array<ChatWnd, kMaxChatWindows> wnd{};
     std::array<ChatGroup, kMaxChatWindows> groups{};
@@ -694,6 +723,8 @@ struct ChatManager {
     std::uint64_t serial = 1;   // bumped by every change (every window's hs.ChatText version changes)
     std::uint64_t settings_revision = 1; // ManagerState reads the layout without caching or walking chat lines
     std::uint32_t next_serial = 1;
+    ChatSearchView search;
+    std::uint64_t search_version = 0;
     const ui::ChatView* scanned = nullptr; // what scan_windows last looked at
     std::uint64_t scanned_revision = 0, scanned_serial = 0, scanned_colors = 0, scanned_class_colors = 0,
                   scanned_achievement_catalog = 0;
@@ -705,6 +736,7 @@ struct ChatManager {
 
     ChatManager() { reset(); }
     void reset() {
+        search = {};
         wnd = {};
         groups = {};
         wnd[0].used = true;
@@ -2149,10 +2181,14 @@ bool manager_filter_joined(const game::ChatFilterItem& item, const ChatManagerVi
            static_cast<std::size_t>(item.channel - game::kChatChannelFirstServer) < view.joined.size();
 }
 
-bool manager_filter_search(std::string_view text, std::string_view query) {
-    return query.empty() || std::search(text.begin(), text.end(), query.begin(), query.end(), [](char a, char b) {
+auto find_in_chat(std::string_view text, std::string_view query) {
+    return std::search(text.begin(), text.end(), query.begin(), query.end(), [](char a, char b) {
         return ascii_lower(a) == ascii_lower(b);
-    }) != text.end();
+    });
+}
+
+bool manager_filter_search(std::string_view text, std::string_view query) {
+    return query.empty() || find_in_chat(text, query) != text.end();
 }
 
 // received, available = hs.ChatManagerFilters(tab, serial, category, query[, receivedInto[, availableInto]]).
@@ -2506,7 +2542,7 @@ struct ManagerPreviewRun {
     std::optional<std::uint32_t> background;
 };
 
-// Only the four trusted examples use this path. Their color tags come from the same formatter as the chat window.
+// The manager examples and search read the chat formatter's own markup. User text has already been escaped.
 std::vector<ManagerPreviewRun> manager_preview_runs(std::string_view line) {
     struct Style {
         std::uint32_t foreground = 0xebf0f7;
@@ -2597,7 +2633,7 @@ int ChatManagerPreview(lua_State* L) {
 // main, tells, tab (selected position, 1-based), select (a selection request), tellsIn (received tell count),
 // lastMessage (latest live message sequence in any tab), lastVisibleMessage (latest received while its tab
 // was selected, both sequences initially 0), and
-// ordered tabs with slot, title, unread, tell, scrollbar, flash, flashColor (RGB or nil), and highlighted (current phase).
+// ordered tabs with slot, serial, title, unread, tell, scrollbar, flash, flashColor (RGB or nil), and highlighted (current phase).
 // A caller supplying `into` receives the same list and reusable records. Copy any data needed past the next fill.
 int ChatWindows(lua_State* L) {
     UiHost& h = host(L);
@@ -2635,7 +2671,8 @@ int ChatWindows(lua_State* L) {
         for (std::size_t t = 0; t < tabs.size(); ++t) {
             const auto tab = chat_tabs::tab(tabs[t]);
             tells_in += tab.tells_in;
-            record::element(L, static_cast<lua_Integer>(t + 1), 8);
+            record::element(L, static_cast<lua_Integer>(t + 1), 9);
+            manager_integer(L, "serial", tab.serial);
             lua_pushinteger(L, tab.slot);
             lua_setfield(L, -2, "slot");
             record::text(L, "title", tab.title);
@@ -2666,6 +2703,199 @@ int ChatWindows(lua_State* L) {
     }
     record::trim(L, n + 1);
     return 1;
+}
+
+// Most rows need no conversion. For compact chat and links, search the same labels the formatter
+// displays, never the markup, colour codes or opaque item and achievement metadata.
+std::string_view search_text(const ui::ChatLine& line, std::size_t part, int w, const ui::ChatVision& vision,
+                             std::string& scratch) {
+    if (!part && !line.group_messages.empty()) return line.text;
+    const auto& text = part ? line.group_messages[part - 1] : line.text;
+    const auto style = part ? chat_tabs::Formatting{} : wnd(w).formatting;
+    if (!vision.symbols && style.tags == chat_tabs::ChannelTags::Standard && !style.show_level &&
+        style.class_label == chat_tabs::ClassLabel::Off && text.find('\x12') == std::string::npos &&
+        text.find(game::kMqColorCode) == std::string::npos) return text;
+    scratch.clear();
+    const auto stml = line_stml(line, text, !part, TimestampFormat::Off, vision, style);
+    for (const auto& run : manager_preview_runs(stml)) scratch += run.text;
+    return scratch;
+}
+
+void refresh_search(UiHost& h, std::string_view query, lua_Integer first, lua_Integer limit) {
+    auto& m = manager();
+    auto& view = m.search;
+    auto* chat = h.in_game ? h.chat : nullptr;
+    if (chat) sync_lines(*chat);
+    const auto revision = chat ? chat->revision : 0;
+    const auto size = chat ? chat->lines.size() : 0;
+    const auto catalog = h.conn ? h.conn->achievements().catalog_token() : 0;
+    const auto vision = ui::chat_vision();
+    // A jump saves the selected tab. Refresh labels on settings changes, but only rescan the log
+    // when the searchable text or its ownership changed (set_formatting invalidates the scan).
+    const bool reset = view.source != chat || view.serial != m.serial || view.query != query ||
+        view.vision != vision || view.catalog != catalog || revision < view.revision;
+    bool changed_page = reset || first != view.first || limit != view.limit || view.colors != state().colors ||
+        view.settings != m.settings_revision;
+    if (reset) {
+        view.matches.clear();
+        view.query = query;
+        view.source = chat;
+        view.serial = m.serial;
+        view.vision = vision;
+        view.catalog = catalog;
+    }
+    if (chat && !query.empty() && (reset || revision != view.revision || size != view.size)) {
+        // Retention is per tab. Only a prefix of each tab's matches can have expired.
+        if (!reset && size < view.size + (revision - view.revision)) {
+            std::array<std::uint64_t, kMaxChatWindows> oldest{};
+            for (std::size_t i = 0; i < m.wnd.size(); ++i) {
+                if (!m.wnd[i].used) continue;
+                const auto& rows = chat->lines.tab(m.wnd[i].serial);
+                if (!rows.empty()) oldest[i] = rows.front().line->seq;
+            }
+            const auto removed = std::erase_if(view.matches, [&](const auto& hit) {
+                const auto seq = oldest[static_cast<std::size_t>(hit.window)];
+                return !seq || hit.seq < seq;
+            });
+            if (removed) changed_page = true;
+        }
+        auto next = chat->lines.begin();
+        if (!reset) {
+            next = chat->lines.end();
+            while (next != chat->lines.begin() && std::prev(next)->seq > view.revision) --next;
+        }
+        std::string scratch;
+        for (; next != chat->lines.end(); ++next) {
+            const int w = window_of_line(*next);
+            if (w < 0 || next->seq <= wnd(w).cleared) continue;
+            for (std::size_t part = 0; part <= next->group_messages.size(); ++part) {
+                const auto text = search_text(*next, part, w, vision, scratch);
+                const auto found = find_in_chat(text, query);
+                if (found == text.end()) continue;
+                view.matches.push_back({next->seq, part, static_cast<std::size_t>(found - text.begin()) + 1, w});
+                changed_page = true;
+            }
+        }
+    }
+    view.revision = revision;
+    view.size = size;
+    view.first = first;
+    view.limit = limit;
+    view.settings = m.settings_revision;
+    view.colors = state().colors;
+    if (changed_page) ++m.search_version;
+}
+
+// version, rows or nil, total, anchorPosition = hs.ChatSearch(query[, version, into, first, limit, serial, seq, part])
+// The optional anchor survives new matches inserted ahead of it. Only the requested page crosses into Lua.
+int ChatSearch(lua_State* L) {
+    UiHost& h = host(L);
+    const auto query = manager_string(L, 1);
+    const auto previous = lua_tointeger(L, 2);
+    const auto first = std::max<lua_Integer>(1, luaL_optinteger(L, 4, 1));
+    const auto limit = std::clamp<lua_Integer>(luaL_optinteger(L, 5, 50), 1, 128);
+    const auto serial = lua_tointeger(L, 6);
+    const auto seq = lua_tointeger(L, 7);
+    const auto part = lua_tointeger(L, 8);
+    plugin::cxx_guard(L, [&] { refresh_search(h, query, first, limit); });
+    const auto& view = manager().search;
+    const auto version = static_cast<lua_Integer>(manager().search_version);
+    const auto total = static_cast<lua_Integer>(view.matches.size());
+    lua_pushinteger(L, version);
+    if (previous == version) {
+        lua_pushnil(L);
+    } else {
+        record::push(L, 3, 0);
+        lua_Integer count = 0;
+        for (lua_Integer i = total - first; i >= 0 && count < limit; --i) {
+            const auto& hit = view.matches[static_cast<std::size_t>(i)];
+            const auto& tab = wnd(hit.window);
+            const auto& rows = view.source->lines.tab(tab.serial);
+            const auto row = after_seq(rows, hit.seq - 1);
+            if (row == rows.end() || row->line->seq != hit.seq) continue;
+            const auto& line = *row->line;
+            record::element(L, ++count, 9);
+            manager_integer(L, "slot", hit.window + 1);
+            manager_integer(L, "serial", tab.serial);
+            manager_integer(L, "seq", static_cast<lua_Integer>(hit.seq));
+            manager_integer(L, "part", static_cast<lua_Integer>(hit.part));
+            manager_integer(L, "start", static_cast<lua_Integer>(hit.start));
+            record::text(L, "tab", tab.name);
+            manager_integer(L, "color", !hit.part && !line.group_messages.empty() ? ui::kChatGroupRgb :
+                line_rgb(line, view.vision.style(line)));
+            push_text(L, [&] {
+                const auto m = local_minute(line.time);
+                return m ? std::format("{:02d}:{:02d}", m->hour, m->min) : std::string();
+            });
+            lua_setfield(L, -2, "time");
+            push_text(L, [&] {
+                std::string scratch;
+                return std::string(search_text(line, hit.part, hit.window, view.vision, scratch));
+            });
+            lua_setfield(L, -2, "text");
+            lua_rawseti(L, -2, count);
+        }
+        record::trim(L, count + 1);
+    }
+    lua_pushinteger(L, total);
+    lua_Integer anchor = 0;
+    if (serial > 0 && seq > 0 && part >= 0) {
+        const auto key = std::pair{static_cast<std::uint64_t>(seq), static_cast<std::uint64_t>(part)};
+        const auto it = std::lower_bound(view.matches.begin(), view.matches.end(), key, [](const auto& hit, auto k) {
+            return std::pair{hit.seq, static_cast<std::uint64_t>(hit.part)} < k;
+        });
+        if (it != view.matches.end() && it->seq == key.first && it->part == key.second && wnd(it->window).serial == serial)
+            anchor = static_cast<lua_Integer>(view.matches.end() - it);
+    }
+    if (anchor) lua_pushinteger(L, anchor);
+    else lua_pushnil(L);
+    return 4;
+}
+
+// Resolve against the tab's current index, never the offset at search time. A move keeps the tab
+// serial, while a clear, trim or slot reuse must not redirect a click to a different message.
+int chat_destination(lua_State* L, bool jump) {
+    UiHost& h = host(L);
+    const auto serial = luaL_checkinteger(L, 1);
+    const auto seq = luaL_checkinteger(L, 2);
+    const auto part = luaL_optinteger(L, 3, 0);
+    if (h.chat && h.in_game && serial > 0 && seq > 0 && part >= 0) {
+        sync_lines(*h.chat);
+        for (int w = 0; w < kMaxChatWindows; ++w) {
+            const auto& tab = wnd(w);
+            if (!tab.used || tab.serial != serial || !group_used(tab.group)) continue;
+            const auto id = static_cast<std::uint64_t>(seq);
+            if (id <= tab.cleared) break;
+            const auto& rows = h.chat->lines.tab(tab.serial);
+            const auto row = after_seq(rows, id - 1);
+            if (row == rows.end() || row->line->seq != id ||
+                static_cast<std::uint64_t>(part) > row->line->group_messages.size()) break;
+            const auto index = row - after_seq(rows, tab.cleared) + 1;
+            if (jump) {
+                const bool switching = group_at(tab.group).selected != w + 1;
+                select_tab(tab.group, w + 1); // leave the outgoing chat destination and keyboard focus alone
+                if (switching) save_manager();
+                if (part && !row->line->group_expanded) h.chat->toggle_chat_group(*row->line);
+            } else if (part && !row->line->group_expanded) break;
+            lua_pushinteger(L, tab.group);
+            lua_pushinteger(L, w + 1);
+            lua_pushinteger(L, static_cast<lua_Integer>(index));
+            lua_pushinteger(L, part);
+            return 4;
+        }
+    }
+    lua_pushnil(L);
+    return 1;
+}
+
+// windowSlot, tabSlot, index, part = hs.ChatLocate(serial, seq[, part])   -- current visible position, or nil
+int ChatLocate(lua_State* L) {
+    return chat_destination(L, false);
+}
+
+// windowSlot, tabSlot, index, part = hs.ChatJump(serial, seq[, part])   -- select and reveal the hit, or nil if stale
+int ChatJump(lua_State* L) {
+    return chat_destination(L, true);
 }
 
 // version, lines = hs.ChatText(slot [, version [, names [, stamps]]])   -- the lines of the window's tab that is up, as
@@ -2809,6 +3039,24 @@ int ChatSubmit(lua_State* L) {
     const char* text = luaL_checkstring(L, 2);
     submit_line(host(L), w, text, !plugin_code());
     return 0;
+}
+
+// sent = hs.ChatSubmitDraft(serial, text)   -- keep the original tab's destination across a search jump.
+// A moved tab retains its serial. A closed tab or a previous character's draft cannot fall through to Say.
+int ChatSubmitDraft(lua_State* L) {
+    auto& h = host(L);
+    const auto serial = luaL_checkinteger(L, 1);
+    const auto* text = luaL_checkstring(L, 2);
+    if (h.in_game && h.chat && h.submit_chat && *text) {
+        for (int w = 0; w < kMaxChatWindows; ++w) {
+            if (!used(w) || wnd(w).serial != serial) continue;
+            submit_line(h, w, text, !plugin_code());
+            lua_pushboolean(L, true);
+            return 1;
+        }
+    }
+    lua_pushboolean(L, false);
+    return 1;
 }
 
 // Pushes the text make() returns: made inside cxx_guard, then out of this frame before the push (push_made), so a push
@@ -3659,6 +3907,7 @@ bool set_formatting(int tab, const Formatting& style) {
     if (window.formatting == style) return true;
     window.formatting = style;
     window.gen = manager().next_gen++;
+    manager().search.serial = 0; // compact formatting can replace the visible sentence
     if (auto* ini = manager().ini) save_window(*ini, tab - 1);
     settings_changed();
     core::ui_revision::bump(core::ui_revision::Source::Chat);
@@ -3972,6 +4221,7 @@ void forget_chat_requests() {
 
 void chat_host_gone(const UiHost& host, const ui::UiIni& ini) {
     if (state().host == &host) {
+        manager().search = {};
         state().detach_history();
         state().host = nullptr;
         state().colors_loaded = false;
@@ -4377,6 +4627,8 @@ void clear_chat_buffer() {
 void register_chat_api(lua_State* L, UiHost& h) {
     state().host = &h;
     static const luaL_Reg fns[] = {{"ChatWindows", ChatWindows}, {"ChatText", ChatText}, {"ChatSubmit", ChatSubmit},
+                                   {"ChatSubmitDraft", ChatSubmitDraft},
+                                   {"ChatSearch", ChatSearch}, {"ChatLocate", ChatLocate}, {"ChatJump", ChatJump},
                                    {"ChatTakeFocus", ChatTakeFocus}, {"ChatHistory", ChatHistory},
                                    {"ChatCycleReply", ChatCycleReply}, {"ChatReplyNames", ChatReplyNames},
                                    {"ChatPage", ChatPage}, {"ChatLinkColors", ChatLinkColors},

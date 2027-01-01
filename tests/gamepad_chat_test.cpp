@@ -278,6 +278,124 @@ return "at the end"
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Chat Log search jumps across windows and keeps the original draft") {
+    namespace tabs = app::chat_tabs;
+    PackFixture f;
+    auto& s = *f.s;
+    const int frame = tabs::new_window("Messages");
+    REQUIRE(frame != 0);
+    const int other = tabs::group(frame).selected;
+    const int guild = tabs::new_tab(frame, "Guild");
+    REQUIRE(guild != 0);
+    REQUIRE(tabs::select(frame, other));
+    const auto serial = tabs::tab(guild).serial;
+    s.view.add(ui::ChatChannel::Say, "Quest");
+    s.view.add_chat_group("Party", {"Greetings", "Qtarget"});
+    s.view.lines.back().window = serial;
+    const auto seq = s.view.lines.back().seq;
+    for (int i = 0; i < 80; ++i) {
+        s.view.add(ui::ChatChannel::Say, "after" + std::to_string(i));
+        s.view.lines.back().window = serial;
+    }
+    f.run(R"lua(
+GPSTATE.chatOpen = true
+local input = ui.InputText
+ui.InputText = function(id, text, ...)
+  if id == "##chatinput" then draft = text end
+  return input(id, text, ...)
+end
+)lua");
+    s.frames(4);
+    f.press("y");
+    f.click("##k2_2"); // w in the outgoing text
+    CHECK(f.run("return draft") == "w");
+    f.click("##chatsearch");
+    f.click("##kb2_1"); // q on the search keyboard
+    f.click("##kbok");
+    REQUIRE(f.no_errors());
+    REQUIRE(f.run("return tostring(drewRecently('2 matches · All tabs'))") == "true");
+    CHECK(tabs::group(frame).selected == other);
+    CHECK_FALSE(s.view.lines[1].group_expanded);
+    f.click_row(std::to_string(serial) + ":" + std::to_string(seq) + ":2");
+    s.frames(3);
+    CHECK(tabs::group(frame).selected == guild);
+    CHECK(s.view.lines[1].group_expanded);
+    CHECK(f.run("return tostring(drewRecently('Qtarget') and drewRecently('after0') and not drewRecently('after79'))") ==
+          "true");
+    f.press("rb");
+    CHECK(f.run("return tostring(drewRecently('2 / 2 matches · All tabs'))") == "true");
+    f.press("lb");
+    CHECK(f.run("return tostring(drewRecently('1 / 2 matches · All tabs'))") == "true");
+    for (int i = 0; i < 60; ++i) {
+        s.view.add(ui::ChatChannel::Say, "Qmore" + std::to_string(i));
+        s.view.lines.back().window = serial;
+    }
+    s.frames(4);
+    // The newest match is in the results pane. Its presence alongside the original hit and its non-matching
+    // neighbour proves that the log stayed on the hit even after it left the visible page of results.
+    CHECK(f.run("return tostring(drewRecently('Qtarget') and drewRecently('after0') and drewRecently('Qmore59'))") ==
+          "true");
+    f.press("rb"); // across a page of results
+    CHECK(f.run("return tostring(drewRecently('62 / 62 matches · All tabs'))") == "true");
+    f.press("lb");
+    f.click("##chatlive");
+    s.frames(3);
+    CHECK(f.run("return tostring(drewRecently('Quest'))") == "true");
+    CHECK(f.run("return draft") == "w");
+    CHECK(f.run("return tostring(#submitted)") == "0");
+
+    // Closing and reusing the draft's tab while searching cannot redirect the pending line.
+    const int draft_tab = tabs::new_tab(1, "Draft");
+    REQUIRE(draft_tab != 0);
+    REQUIRE(tabs::select(1, draft_tab));
+    s.frames(3);
+    f.click("##chatsearch");
+    f.click("##kb2_1");
+    f.click("##kbok");
+    f.press("rb");
+    REQUIRE(tabs::close(draft_tab));
+    REQUIRE(tabs::new_tab(1, "Replacement") == draft_tab);
+    f.click("##chatlive");
+    f.click("##send");
+    s.frames(2);
+    CHECK(f.run("return draft") == "w");
+    CHECK(f.run("return tostring(#submitted)") == "0");
+    f.click("##kchannel");
+    f.click_row("##channels:2");
+    f.click("##send");
+    CHECK(f.run("return tostring(#submitted)") == "1");
+    CHECK(f.no_errors());
+}
+
+TEST_CASE("UI packs (gamepad): Chat Log search handles stale matches and only draws its visible results") {
+    PackFixture f;
+    auto& s = *f.s;
+    for (int i = 0; i < 250; ++i) s.view.add(ui::ChatChannel::Say, "q" + std::to_string(i));
+    f.run("GPSTATE.chatOpen = true");
+    const auto per_frame = [&] {
+        s.frames(30);
+        const auto before = s.lua.allocated_bytes();
+        s.frames(60);
+        return (s.lua.allocated_bytes() - before) / 60;
+    };
+    const auto quick = per_frame();
+    f.click("##chatsearch");
+    f.click("##kb2_1");
+    f.click("##kbok");
+    REQUIRE(f.run("return tostring(drewRecently('250 matches · All tabs'))") == "true");
+    const auto search = per_frame();
+    INFO("Lua bytes per frame: quick chat " << quick << ", search " << search);
+    CHECK(search < quick + 1500);
+    f.press("rb");
+    REQUIRE(f.run("return tostring(drewRecently('1 / 250 matches · All tabs'))") == "true");
+    REQUIRE(app::chat_tabs::clear(1));
+    s.frames(3);
+    CHECK(f.run("return tostring(drewRecently('No matches in any tab'))") == "true");
+    f.press("b");
+    CHECK(f.run("return tostring(GPSTATE.chatOpen and drewRecently('Search chat'))") == "true");
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Options lists the chat's filters and opens the picker on a chat colour") {
     PackFixture f({{"options.section", "Chat Filters"}}); // (the page saved is read as the pack loads)
     auto& s = *f.s;

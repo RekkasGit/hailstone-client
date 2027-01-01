@@ -490,6 +490,144 @@ TEST_CASE("Chat window script: a chat rolls up into its tab strip") {
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Modern chat search: find a background line, read the conversation and return to live chat") {
+    test::ScratchDir scratch("modern_chat_search");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    std::ofstream(dir / "UI.ini") << "[ChatManager]\nNumWindows=1\nChatWindow1_LanguageId=0\n"
+        "ChatWindow1_Name=Guild\nChatWindow1_DefaultChannel=0\nChatWindow1_Group=1\nChatGroup1_Selected=1\n";
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    GameDir game(dir / "game");
+    net::GameConnection conn(game);
+    ui::ChatView view;
+    app::UiHost host;
+    std::vector<std::string> sent;
+    host.submit_chat = [&](const std::string& text) { sent.push_back(text); };
+    host.in_game = host.ui_ready = true;
+    host.game = &game;
+    host.conn = &conn;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, dir / "UI.ini", {});
+    ui::lua::LuaUi lua(ui_dir() / "modern", dir / "modern.txt");
+    lua.set_entry_scripts({"chat.lua"});
+    host.layout_setting = [&](std::string_view key) { return lua.setting(key); };
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    const auto step = [&](int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            api.begin_frame();
+            frame(lua);
+        }
+        REQUIRE(ImGui::FindWindowByName("UI errors") == nullptr);
+    };
+    const auto guild = [&](std::string text) {
+        view.add(ui::ChatChannel::Guild, std::move(text));
+        view.lines.back().window = app::chat_tabs::tab(2).serial;
+    };
+    view.add(ui::ChatChannel::Say, "The old bridge");
+    for (int i = 0; i < 20; ++i) guild("Before the patrol.");
+    guild(std::string(130, 'W') + " Halfway across the BRIDGE.");
+    for (int i = 0; i < 25; ++i) guild("Wait for the group.");
+    step(3);
+    REQUIRE(lua.run_for_test("", R"(
+      local hit, input, rect, search = ui.InvisibleButton, ui.InputText, ui.DrawRectFilled, hs.UI.chat.Search
+      ui.InvisibleButton = function(id, ...)
+        local pressed = hit(id, ...)
+        if id == "##chatfind" then findX,findY = ui.GetItemRect() end
+        if id:sub(1,8) == "##match:" and not rowX then rowX,rowY = ui.GetItemRect() end
+        if id == "##live" then liveX,liveY = ui.GetItemRect() end
+        return pressed
+      end
+      ui.InputText = function(id, value, ...)
+        if id == "##input" and not draft then value = "unsent" end
+        local text, sent = input(id, value, ...)
+        if id == "##input" then
+          draft,submitted = text,submitted or sent
+          editX,editY = ui.GetItemRect()
+        end
+        return text, sent
+      end
+      ui.DrawRectFilled = function(x,y,x1,y1,r,g,b,a,...)
+        if a == 0.38 and g == 0.68 then
+          local _,top = ui.GetWindowPos()
+          local _,height = ui.GetWindowSize()
+          markY = (y + y1)/2 - top - height/2
+        end
+        return rect(x,y,x1,y1,r,g,b,a,...)
+      end
+      hs.UI.chat.Search = function(...)
+        local version, rows, total, pos = search(...)
+        count = total
+        return version,rows,total,pos
+      end
+      return true
+    )") == "true");
+    const auto click = [&](const char* x, const char* y) {
+        auto* L = lua.state();
+        REQUIRE(lua_getglobal(L, x) == LUA_TNUMBER);
+        REQUIRE(lua_getglobal(L, y) == LUA_TNUMBER);
+        io.AddMousePosEvent(static_cast<float>(lua_tonumber(L, -2)) + 8, static_cast<float>(lua_tonumber(L, -1)) + 8);
+        lua_pop(L, 2);
+        step(2);
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+        step();
+        io.AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+        step();
+        io.AddMousePosEvent(-1000, -1000);
+        step(4);
+    };
+    const auto sample = [&](const char* phase) {
+        step(10);
+        const auto before = lua.allocated_bytes();
+        const auto start = std::chrono::steady_clock::now();
+        step(60);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        const auto bytes = (lua.allocated_bytes() - before) / 60;
+        MESSAGE("Modern chat " << std::string(phase) << " " << bytes << " Lua bytes/frame, "
+                << std::chrono::duration<double, std::micro>(elapsed).count() / 60 << " us/frame");
+        return bytes;
+    };
+    const auto normal = sample("closed");
+    click("findX", "findY");
+    io.AddInputCharactersUTF8("bridge");
+    step(3);
+    REQUIRE(lua.run_for_test("", "return count == 2 and draft == 'unsent'") == "true");
+    CHECK(app::chat_tabs::group(1).selected == 1);
+    CHECK(sample("results") < normal + 2048);
+    click("rowX", "rowY");
+    REQUIRE(app::chat_tabs::group(1).selected == 2);
+    CHECK(lua.run_for_test("", "return markY and math.abs(markY) < 20") == "true");
+    guild("A new message about the bridge.");
+    step(3);
+    CHECK(lua.run_for_test("", "return count == 3 and draft == 'unsent' and not submitted") == "true");
+    io.AddKeyEvent(ImGuiKey_DownArrow, true);
+    step();
+    io.AddKeyEvent(ImGuiKey_DownArrow, false);
+    step(4);
+    CHECK(app::chat_tabs::group(1).selected == 1);
+    click("liveX", "liveY");
+    CHECK(lua.run_for_test("", "return draft == 'unsent' and not submitted") == "true");
+    // Enter in the search field should only jump, even with an unsent line in the other field.
+    click("findX", "findY");
+    io.AddInputCharactersUTF8("bridge");
+    step(2);
+    const auto enter = [&] {
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        step();
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        step(3);
+    };
+    enter();
+    CHECK(app::chat_tabs::group(1).selected == 2);
+    CHECK(sent.empty());
+    click("editX", "editY");
+    enter();
+    CHECK(sent == std::vector<std::string>{"unsent"}); // Main, not /guildsay
+}
+
 TEST_CASE("Chat window script: idle fading can ignore background tabs and keeps unread indicators") {
     namespace tabs = app::chat_tabs;
     test::ScratchDir scratch("chat_idle_fade");
