@@ -359,6 +359,9 @@ private:
     // The frame just built to the display (attached): the new texture names, ImGui's textures made, changed or let
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
     void send_ui_frame();
+    // What the display wants of this box from now on (its watch, or a camp's detach): the stream's, and on a detach the
+    // body, the windows and their input let go of.
+    void set_watch(net::box::Watch watch);
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
     bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
     // /keypress (AutomationEnv::keypress): a key command by name, tapped (0), held (1) or let go (2); false for a name
@@ -473,6 +476,9 @@ private:
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;
+    // Back at character select after a camp, until a character is entered: the display cannot attach (it draws no
+    // character select from a box).
+    bool camped_to_select_ = false;
     // A character to enter once a camp to character select ends (EnterCharacter while in the world); otherwise a camp
     // to character select stays there.
     std::string next_character_;

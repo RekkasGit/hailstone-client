@@ -67,6 +67,10 @@ enum class Kind : std::uint16_t {
     // the display's run. The box owns every window but the display's few (app/box_windows.h); these are how its
     // windows reach those.
     DisplayRequest = 14,
+    // Box to display, outside the stream (the header's sequence unused): let go of me. Its character camped to
+    // character select, which the display does not draw: the box has detached itself, and sends this again to each
+    // attached watch it hears there.
+    DetachRequest = 15,
     // Display to box: build my copy again (the header's epoch is the copy's, its sequence the last good one).
     Resync = 16,
     // Display to box: what the display wants of this box (Watch below). The header's epoch and sequence are unused.
@@ -106,7 +110,7 @@ inline bool from_display(Kind k) {
            k == Kind::UiFrameRequest || k == Kind::UiInput || k == Kind::DisplayOptions;
 }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
-inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
+inline bool box_request(Kind k) { return k == Kind::AttachRequest || k == Kind::DetachRequest; }
 
 // What a Kind::Command asks of a box.
 enum class CommandKind : std::uint8_t {
@@ -456,6 +460,7 @@ std::vector<std::byte> encode_catchup_end(Header header, std::uint32_t parts, st
 std::vector<std::byte> encode_resync(Header header);
 std::vector<std::byte> encode_watch(Header header, Watch watch);
 std::vector<std::byte> encode_attach_request(Header header);
+std::vector<std::byte> encode_detach_request(Header header);
 // Text past kMaxCommandText is cut there.
 std::vector<std::byte> encode_command(Header header, const Command& command);
 // Events past kMaxMotionEvents are left out.

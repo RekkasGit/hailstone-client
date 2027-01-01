@@ -226,6 +226,14 @@ void BoxStreamer::request_attach() {
     opt_.send(net::box::encode_attach_request(h)); // (no sequence of the stream's spent: it is not one of its messages)
 }
 
+void BoxStreamer::request_detach() {
+    if (!opt_.send) return;
+    net::box::Header h;
+    h.epoch = opt_.epoch;
+    h.zone_generation = generation_;
+    opt_.send(net::box::encode_detach_request(h)); // (as the attach request: no sequence spent)
+}
+
 void BoxStreamer::flush(Clock::time_point now, const net::box::OwnState& own) {
     if (!opt_.send) return;
     if (!positions_.empty() && now >= positions_due_) {

@@ -481,6 +481,12 @@ void ClientApp::update_box_shown() {
     const auto t0 = Clock::now();
     const auto u = box_copies_->update(t0);
     if (!showing_box()) return;
+    if (u.box_camped) {
+        // At once, not when its status file is next read (update_box_launch): character select is not drawn from a box.
+        log::info("box: {} camped to character select: no longer shown", box_shown_character_);
+        hide_box();
+        return;
+    }
     update_box_windows(t0);
     // Step 3e: the stream applied on the frame (or an idle frame's lock and check).
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

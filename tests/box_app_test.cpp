@@ -2075,19 +2075,23 @@ TEST_CASE("box: the display's UI draws the box's windows in the box, on frames a
     CHECK(rig.box.ui_frames() == 3);
 }
 
-TEST_CASE("box: a camp makes the display's UI again with the stock windows it calls, attached or attached again") {
+TEST_CASE("box: a camp detaches it and makes the display's UI again with the stock windows it calls") {
     // A camp to character select makes the UiApi anew. The Lua UI kept its hs functions on the old one, so the next
     // frame for the display used freed memory (a crash report, 2027-01-01); and the old one's end took the new one's
-    // handlers off the host, so help and the social editor did not open for the next character.
-    bool stays_attached = true;
-    SUBCASE("attached through the camp") {}
-    SUBCASE("detached before it, attached again after") { stays_attached = false; }
+    // handlers off the host, so help and the social editor did not open for the next character. The display draws no
+    // character select from a box: the box detaches itself as the camp ends, and the display attaches in the world.
+    bool shown = true;
+    SUBCASE("shown as it camps") {}
+    SUBCASE("detached before it") { shown = false; }
     test::ScratchDir scratch("hailstone_box_camp_ui");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
     std::filesystem::create_directories(data / "install");
     BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
-    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    int detach_requests = 0;
+    rig.box.set_stream_sink([&](std::vector<std::byte> m) {
+        if (net::box::message_kind(m) == static_cast<std::uint16_t>(net::box::Kind::DetachRequest)) ++detach_requests;
+    });
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
 
@@ -2132,7 +2136,7 @@ TEST_CASE("box: a camp makes the display's UI again with the stock windows it ca
     lua_pushboolean(rig.box.lua_ui()->state(), 1);
     lua_setglobal(rig.box.lua_ui()->state(), "before_the_camp");
 
-    if (!stays_attached) {
+    if (!shown) {
         rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
         rig.step();
         REQUIRE_FALSE(rig.box.attached());
@@ -2141,6 +2145,8 @@ TEST_CASE("box: a camp makes the display's UI again with the stock windows it ca
     // /camp: without the game's files the empty character sheet stands the camper up (the management test above).
     rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
     REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+    CHECK_FALSE(rig.box.attached());
+    CHECK(detach_requests == (shown ? 1 : 0)); // (a display that does not show it is asked nothing)
 
     // A Lua UI of its own for the new UiApi. Required: a frame of the old one would use freed memory.
     REQUIRE(rig.box.lua_ui());
@@ -2160,14 +2166,27 @@ TEST_CASE("box: a camp makes the display's UI again with the stock windows it ca
     CHECK(host.window_presented);
     REQUIRE(host.show_window);
 
-    // The display's frames go on at character select, and in the world again.
-    if (!stays_attached) attach();
-    (void)frames();
+    // At character select the display's attached watch (it repeats it until it lets go) attaches nothing: it is asked
+    // again to let go, and no frame is drawn for it.
+    const int asked = detach_requests;
+    const auto drawn = rig.box.ui_frames();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    CHECK_FALSE(rig.box.attached());
+    CHECK(detach_requests == asked + 1);
+    rig.box.request_ui_frame();
+    rig.step();
+    CHECK(rig.box.ui_frames() == drawn);
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy)); // (it lets go)
+    CHECK(detach_requests == asked + 1);
+
+    // In the world again it attaches as before, over the new windows.
     net::box::Header h;
     h.sequence = 1;
     rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::EnterCharacter, "Gennro"}));
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
-    rig.step(); // (the character's layout and settings loaded)
+    CHECK_FALSE(rig.box.attached()); // (not by itself)
+    attach();
+    CHECK(detach_requests == asked + 1);
     CHECK(rig.box.lua_ui()->setting("hud.pos.InventoryWindow") == "77,88");
     rig.box.ui_api()->show("InventoryWindow", false);
     CHECK_FALSE(rig.box.ui_api()->shown("InventoryWindow"));
@@ -3527,6 +3546,67 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
     CHECK_FALSE(copies->attached());
     CHECK_FALSE(copies->attached_box());
     REQUIRE(until([&] { return !copies->copy_state() && copies->own_states().empty(); }));
+}
+
+TEST_CASE("box: a shown box that camps is let go of at once over the link, and shown again in the world") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    int camped = 0;
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        if (copies->update(app::BoxCopies::Clock::now()).box_camped) {
+            ++camped;
+            copies->attach(std::nullopt); // (as the window: ClientApp::hide_box)
+        }
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    const auto shown = [&] {
+        return rig.box.attached() && copies->attached() && copies->attached()->valid();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); })); // (each end hears the other)
+    copies->attach(epoch);
+    REQUIRE(until(shown));
+    CHECK(camped == 0);
+
+    // The camp's end (the zone logs the character out): the display hears it from the box, not from a status file.
+    rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
+    REQUIRE(until([&] { return camped > 0; }));
+    CHECK_FALSE(copies->attached_box());
+    CHECK_FALSE(rig.box.attached());
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::CharacterSelect; }));
+
+    // Shown at character select: let go of again.
+    const int before = camped;
+    copies->attach(epoch);
+    REQUIRE(until([&] { return camped > before; }));
+    CHECK_FALSE(rig.box.attached());
+
+    // In the world again: shown, and kept.
+    REQUIRE(copies->send_management(epoch, {net::box::CommandKind::EnterCharacter, "Gennro", {}}));
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    const int after = camped;
+    copies->attach(epoch);
+    REQUIRE(until(shown));
+    for (int i = 0; i < 20; ++i) pass();
+    CHECK(camped == after);
+    CHECK(shown());
 }
 
 TEST_CASE("box: the shown connection: its zone to load again, let go of before detaching, else its copy is built anew") {

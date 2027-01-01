@@ -605,7 +605,9 @@ Choosing the character is a management command, so no box has to be attached:
   is changed in the set; Camp and Enter world switch a box to it.
 - Another box set: boxes whose accounts are in the new set switch character; the others are camped or started.
 
-To browse a box's characters with the 3D preview, the display attaches to it at character select:
+Dropped (2027-01-01): character select drawn from a box. A box detaches itself as its camp ends, and cannot be
+attached to until it enters a character. What was proposed, to browse a box's characters with the 3D preview, was that
+the display attaches to it at character select:
 
 - While a box sits at character select, it forwards that screen's world packets (the character list,
   `OP_SendCharInfo`, and those that come with it). Once in the world it stops; they carry nothing a copy needs there.
@@ -1651,9 +1653,15 @@ Measurements are made in the step whose decision they inform, not before any cod
        Gamepad pack's launch (the Box Set window and the login screen's launch page) has both on RT, for the row
        focused, named in its hints.
      - A shown box that leaves the world, or whose status names another character, is let go of by the window.
+     - A camp's end detaches the box itself (decided 2027-01-01): the window read it from the status file, up to half
+       a second late, and still asked for frames at character select. As the camp ends the box takes its watch back to
+       `Copy` and sends `Kind::DetachRequest` (the header alone, outside the stream's numbering, as AttachRequest);
+       the window lets go at its next frame (`BoxCopies::Update::box_camped`). Until it enters a character the box
+       answers each attached watch with the request again and stays detached. The countdown is still shown, and can be
+       canceled. It is not shown again by itself: Show, once it is in the world.
      - Dropped (the user, 2026-12-19): choosing another character per entry in the launch, and switching many at
        once. A box enters its entry's character; to play another, the entry is changed in the set (its Characters
-       tab), then Camp and Enter world. Left: character select drawn from a box.
+       tab), then Camp and Enter world. Character select drawn from a box: dropped too (2027-01-01).
    - 4b as proposed: quit (in the world, /exit), camp to
      character select, enter character X. The launcher's Quit for a headless row goes over the link (the command file
      stays for a box the display has not added). Then switching characters ("Character select and switching

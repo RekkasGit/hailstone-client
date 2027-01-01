@@ -130,6 +130,7 @@ struct BoxCopiesWorker {
     std::map<net::box::Epoch, net::box::OwnState> own;
     std::optional<BoxCopies::CopyState> state;
     std::optional<net::box::Epoch> attach_request;
+    std::optional<net::box::Epoch> detach_request; // the latest box that asked to be let go of (a camp)
     // Attaching (step 3b): the box shown, as the frame last said; the attached copy handed over and not taken yet;
     // the box's messages for the copy the frame holds; a copy the frame gave back; what the frame asks of the box.
     std::optional<std::optional<net::box::Epoch>> attach_in;
@@ -250,6 +251,7 @@ void BoxCopiesWorker::take_boxes(std::vector<Box> in, Clock::time_point now) {
             std::lock_guard g(mutex);
             own.erase(epoch);
             if (attach_request == epoch) attach_request.reset();
+            if (detach_request == epoch) detach_request.reset();
         }
         if (kept == epoch) drop_copy();
         if (attached == epoch) {
@@ -322,6 +324,11 @@ void BoxCopiesWorker::run() {
                     // (from a box added: DisplayLink drops the rest; not the stream's, so not the copy's)
                     std::lock_guard g2(mutex);
                     attach_request = in.box;
+                    continue;
+                }
+                if (kind == static_cast<std::uint16_t>(net::box::Kind::DetachRequest)) {
+                    std::lock_guard g2(mutex);
+                    detach_request = in.box;
                     continue;
                 }
                 if (kind == static_cast<std::uint16_t>(net::box::Kind::OwnState))
@@ -434,6 +441,7 @@ void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
     {
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = epoch;
+        worker_->detach_request.reset(); // (one from before this attach: a box still at character select asks again)
         if (back) worker_->returned = std::move(back);
         if (dropped) worker_->dropped = true;
     }
@@ -447,6 +455,10 @@ BoxCopies::Update BoxCopies::update(Clock::time_point now) {
     std::vector<std::vector<std::byte>> messages;
     {
         std::lock_guard g(worker_->mutex);
+        if (std::exchange(worker_->detach_request, std::nullopt) == attached_box_) {
+            u.box_camped = true;
+            return u;
+        }
         if (!attached_ && worker_->handover && worker_->handover_epoch == *attached_box_) {
             attached_ = std::move(worker_->handover);
             u.handed_over = true;
