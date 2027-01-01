@@ -595,6 +595,11 @@ TEST_CASE("browser protocol: split_frame cuts a large paint into frames that fit
     small.bgra.assign(16, std::byte{0xee});
     f.rects = {big, small};
     const std::size_t max_body = 14 + 8 + 10 * 4 * 4; // four rows of the big one a frame
+    CHECK(split_frame(f, 0).empty());
+    CHECK(split_frame(f, 14 + 8 + 39).empty());
+    Frame malformed = f;
+    malformed.rects.front().width = 0;
+    CHECK(split_frame(malformed, max_body).empty());
     auto parts = split_frame(f, max_body);
     REQUIRE(parts.size() == 3);
     Image want, got;

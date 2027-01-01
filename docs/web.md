@@ -170,6 +170,8 @@ Wine, each through its page in Chromium and on into the client; and the real fee
 
 **Who may use it.** The launcher can write files, so it answers its own page alone:
 
+- The launcher opens a private temporary HTML file that redirects to the one-use address. The browser command
+  line contains the file path. The file expires with the key. An explicit `--no-browser` run prints the address.
 - The browser gets in with a key that works once, and has a cookie from then on (`HttpOnly`, `SameSite=Strict`). Other
   users and programs of the computer, which can reach the port too, have neither.
 - Requests for files carry the header `X-Hailstone-Fetch: 1`, WebSockets their `Origin`, and all the exact host name:

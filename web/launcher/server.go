@@ -60,8 +60,7 @@ func newServer(host, program string, s *settings, data *dataFolder) *server {
 		keys: map[string]time.Time{}, sockets: make(chan struct{}, maxWebSockets)}
 }
 
-// address is where a browser gets in, once: other users of this computer can read a program's arguments, and the key
-// among them is used up by the time they do.
+// address is a one-use URL. openBrowser keeps the key out of the browser arguments.
 func (s *server) address() string {
 	key := randomName()
 	s.mutex.Lock()

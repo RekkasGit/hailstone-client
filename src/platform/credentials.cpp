@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "core/log.h"
+#include "core/wipe.h"
 
 #if defined(_WIN32)
 #include <windows.h>
@@ -45,6 +46,7 @@ public:
             return std::nullopt;
         }
         std::string password(reinterpret_cast<const char*>(cred->CredentialBlob), cred->CredentialBlobSize);
+        if (cred->CredentialBlob) SecureZeroMemory(cred->CredentialBlob, cred->CredentialBlobSize);
         CredFree(cred);
         return password;
     }
@@ -213,6 +215,7 @@ public:
         GError* err = nullptr;
         int ok = store_(&kSchema, "default", label.c_str(), p.c_str(), nullptr, &err, "server", s.c_str(), "username",
                         u.c_str(), nullptr);
+        core::wipe(p);
         return !failed(err, "saving to the keyring") && ok;
     }
     bool erase(std::string_view server, std::string_view username) override {

@@ -317,6 +317,12 @@ std::size_t frame_body_size(const Frame& f) {
 
 std::vector<Frame> split_frame(Frame f, std::size_t max_body) {
     std::vector<Frame> out;
+    if (max_body < kFrameHead) return {};
+    for (const FrameRect& r : f.rects) {
+        const std::size_t row = std::size_t{r.width} * 4;
+        if (!row || !r.height || kFrameHead + kRectHead + row > max_body ||
+            std::uint64_t{r.height} * row != r.bgra.size()) return {};
+    }
     if (frame_body_size(f) <= max_body) {
         out.push_back(std::move(f));
         return out;

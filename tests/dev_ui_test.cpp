@@ -937,6 +937,12 @@ TEST_CASE("Keyring keys: the address in lower case and the port") {
     CHECK(hailstone::platform::credential_server("Play.Example.ORG", 5999) == "play.example.org:5999");
 }
 
+TEST_CASE("External links require a web address before passing them to the OS") {
+    CHECK_FALSE(hailstone::platform::open_url("file:///example.txt"));
+    CHECK_FALSE(hailstone::platform::open_url("https://"));
+    CHECK_FALSE(hailstone::platform::open_url("https://example.org/\n"));
+}
+
 TEST_CASE("Folder URLs for the file manager") {
     using hailstone::platform::file_url;
     CHECK(file_url("/home/me/hailstone/servers/a b/assets") == "file:///home/me/hailstone/servers/a%20b/assets");

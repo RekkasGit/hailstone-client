@@ -311,7 +311,7 @@ windows_start() {
   if ! command -v wine > /dev/null || ! command -v kwin_wayland > /dev/null; then
     note "Windows package: not started (no Wine or no kwin_wayland)"; return 0
   fi
-  local run=$cache/windows-run host port=() rc
+  local run=$cache/windows-run host port=() rc helper
   rsync -a --delete dist/windows-x64/hailstone/ "$run/" || { fail "Windows package: copying it"; return 1; }
   mkdir -p "$logs/windows-data"
   host=${HAILSTONE_LIVE_SERVER%%:*}
@@ -321,24 +321,28 @@ windows_start() {
   # It runs on a virtual screen of its own (KWin's virtual backend, with Xwayland for Wine), not the desktop's: with
   # the monitor switched off for the night the desktop has no outputs, and SDL under Wine then finds no display.
   # KWin starts one program with no arguments, so the command goes in a script, which also keeps the exit code.
+  helper=$(mktemp "$cache/windows-start.XXXXXXXX") || return 1
+  trap 'rm -f "$helper" "$cache/windows-start.rc"' INT TERM EXIT
   {
     printf '#!/bin/bash\ncd %q || exit 1\n' "$run"
     printf 'HAILSTONE_DATA_DIR=%q wine hailstone.exe' "$(winepath -w "$logs/windows-data")"
     printf ' %q' --game-dir "$(winepath -w "$EQ_GAME_DIR")" --host "$host" "${port[@]}" \
-      --user "$HAILSTONE_LIVE_USER" --password "$HAILSTONE_LIVE_PASSWORD" --character "$HAILSTONE_LIVE_CHARACTER" \
+      --user "$HAILSTONE_LIVE_USER" --character "$HAILSTONE_LIVE_CHARACTER" \
       --no-audio --max-fps 60 --frames 3600 --screenshot "$(winepath -w "$logs/windows.png")"
+    printf ' --nightly-password'
     printf '\necho $? > %q\n' "$cache/windows-start.rc"
-  } > "$cache/windows-start.sh"
-  chmod 700 "$cache/windows-start.sh"
+  } > "$helper"
+  chmod 700 "$helper"
   rm -f "$cache/windows-start.rc"
   # winepath above started a wineserver with the desktop's display; one still running when the game starts is joined,
   # and the game then looks for the desktop's display, not KWin's. Wait for it to end.
   wineserver -w
-  env -u DISPLAY -u WAYLAND_DISPLAY timeout 300 kwin_wayland --virtual --xwayland --width 1280 --height 720 \
-    --no-lockscreen --no-global-shortcuts --exit-with-session "$cache/windows-start.sh" > "$logs/windows.log" 2>&1
+  HAILSTONE_LIVE_PASSWORD="$HAILSTONE_LIVE_PASSWORD" env -u DISPLAY -u WAYLAND_DISPLAY timeout 300 kwin_wayland --virtual --xwayland --width 1280 --height 720 \
+    --no-lockscreen --no-global-shortcuts --exit-with-session "$helper" > "$logs/windows.log" 2>&1
   rc=$?
   [ "$rc" = 0 ] && rc=$(cat "$cache/windows-start.rc" 2> /dev/null || echo "none")
-  rm -f "$cache/windows-start.sh" "$cache/windows-start.rc"
+  rm -f "$helper" "$cache/windows-start.rc"
+  trap - INT TERM EXIT
   unset WINEPREFIX WINEDEBUG
   if [ "$rc" = 0 ] && grep -q 'zone-in: loading screen up' "$logs/windows.log" && [ -s "$logs/windows.png" ]; then
     note "Windows package: started under Wine, logged in and entered the world"

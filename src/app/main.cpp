@@ -723,6 +723,10 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--user")) {
                 need(1);
                 o.user = argv[++i];
+            } else if (arg("--nightly-password")) {
+                const char* value = std::getenv("HAILSTONE_LIVE_PASSWORD");
+                if (!value || !*value) throw std::runtime_error("Nightly login password unavailable.");
+                o.password = value;
             } else if (arg("--password")) {
                 need(1);
                 o.password = argv[++i];

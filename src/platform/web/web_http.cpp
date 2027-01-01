@@ -43,7 +43,8 @@ EM_JS(void, hailstone_http_open, (int id, const char* url), {
         for (;;) {
             const {done, value} = await reader.read();
             if (done) return;
-            HEAPU8.set(value, _hailstone_http_buffer(value.length) >>> 0);
+            const to = _hailstone_http_buffer(value.length); // allocation may replace HEAPU8
+            HEAPU8.set(value, to >>> 0);
             _hailstone_http_received(id, value.length);
             // The program writes slower than a fast line delivers: what waits stays small.
             while (_hailstone_http_waiting(id) > 4 << 20) await new Promise(next => setTimeout(next, 10));
@@ -199,7 +200,7 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
     const auto patience = std::chrono::seconds(std::max(1, options.connect_timeout_s) + std::max(1, options.stall_timeout_s));
     auto heard = Clock::now();
     bool started = false;
-    std::uint64_t received = 0;
+    std::uint64_t received = 0, total = 0;
     for (;;) {
         std::vector<std::byte> piece;
         bool ended = false;
@@ -209,6 +210,7 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
             if (f.answered && !started) {
                 started = true;
                 heard = Clock::now();
+                total = f.total;
                 r.status = f.status;
                 if (f.status < 200 || f.status > 299)
                     return fail("the server answered HTTP " + std::to_string(f.status));
@@ -235,9 +237,9 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
         } else if (Clock::now() - heard > patience) {
             return fail("the download stalled");
         }
-        if (progress && !progress(received, f.total)) return fail("cancelled"); // total is set once, before any piece
+        if (progress && !progress(received, total)) return fail("cancelled"); // total is set once, before any piece
     }
-    if (f.total && received != f.total) return fail("the answer ended early");
+    if (total && received != total) return fail("the answer ended early");
     r.ok = true;
     return r;
 }
