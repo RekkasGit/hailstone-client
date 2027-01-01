@@ -861,6 +861,13 @@ void BoxLogin::start_automation() {
         if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
         return mq::ScriptTexture{t->id, t->width, t->height};
     };
+    aenv.script_texture_animation = [this](std::string_view name, int cell) -> std::optional<mq::ScriptAnimationCell> {
+        if (!textures_) return std::nullopt;
+        const auto img = textures_->animation_cell(name, cell);
+        if (!img || !ui::texture_id_live(img->cell.id)) return std::nullopt;
+        return mq::ScriptAnimationCell{img->cell.id, img->cell.u0, img->cell.v0, img->cell.u1, img->cell.v1,
+                                       img->width,   img->height};
+    };
     // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
     aenv.look = [this](float angle) {
         body_.step_for_automation().pitch = std::clamp(angle * std::numbers::pi_v<float> / 256.0f, -1.5f, 1.5f);

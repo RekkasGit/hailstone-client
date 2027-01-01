@@ -48,6 +48,7 @@ namespace hailstone::mq {
 inline constexpr const char* kMqNames[] = {
     "TLO", "cmd", "cmdf", "delay", "event", "unevent", "doevents", "flushevents", "bind", "unbind", "parse", "gettime",
     "exit", "getAllSpawns", "getFilteredSpawns", "pickle", "imgui", "configDir", "luaDir", "addon", "CreateTexture",
+    "FindTextureAnimation",
     "ExtractLinks", "ParseItemLink", "StripTextLinks", "LinkTypes", "web"};
 inline constexpr const char* kMqImguiNames[] = {"init", "destroy", "exists"};
 inline constexpr const char* kMqWebNames[] = {"available", "open", "navigate", "nav", "close", "eval", "post", "text",
@@ -109,6 +110,9 @@ struct ScriptEnv {
     // the script wants the texture (the cache may have let it go). Empty: none.
     std::function<std::optional<ScriptTexture>(const std::filesystem::path& file, std::string_view game_relative)>
         texture;
+    // A stock UI animation cell for mq.FindTextureAnimation / ImGui.DrawTextureAnimation (e.g. A_DragItem,
+    // A_SpellIcons, A_SpellGems, A_RecessedBox); nullopt when unknown or unavailable. Asked on each draw. Empty: none.
+    std::function<std::optional<ScriptAnimationCell>(std::string_view name, int cell)> texture_animation;
     // os.execute's one use, a link (MQ scripts' os.execute('start "" "<url>"')): opened as the player's page (the
     // in-game browser, else the system's), and only on the player's click in the script's window; null: none.
     std::function<void(const std::string& url)> open_link;

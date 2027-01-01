@@ -642,6 +642,14 @@ public:
             if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
             return mq::ScriptTexture{t->id, t->width, t->height};
         };
+        aenv.script_texture_animation = [this](std::string_view name,
+                                               int cell) -> std::optional<mq::ScriptAnimationCell> {
+            if (!ui_textures_) return std::nullopt;
+            const auto img = ui_textures_->animation_cell(name, cell);
+            if (!img || !ui::texture_id_live(img->cell.id)) return std::nullopt;
+            return mq::ScriptAnimationCell{img->cell.id, img->cell.u0, img->cell.v0, img->cell.u1, img->cell.v1,
+                                           img->width,   img->height};
+        };
         aenv.set_max_camera_distance = [this](float d) {
             max_camera_distance_ = d;
             camera_selection_.set_zoom(std::min(camera_distance_, d));

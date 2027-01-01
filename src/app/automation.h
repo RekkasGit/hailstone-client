@@ -92,6 +92,8 @@ struct AutomationEnv {
     std::function<void*(plugin::UiFontKind, std::int32_t)> ui_font; // the client's ImGui fonts (NativeEnv::ui_font)
     // mq.CreateTexture's pictures (mq::ScriptEnv::texture); null: none.
     std::function<std::optional<mq::ScriptTexture>(const std::filesystem::path&, std::string_view)> script_texture;
+    // mq.FindTextureAnimation's stock UI animation cells (mq::ScriptEnv::texture_animation); null: none.
+    std::function<std::optional<mq::ScriptAnimationCell>(std::string_view, int)> script_texture_animation;
     // A link a script opens on the player's click (mq::ScriptEnv::open_link): the player's page; null: none.
     std::function<void(const std::string& url)> open_link;
     // The in-game browser for the scripts (mq.web) and plugins (the host table's web_*); null: none.

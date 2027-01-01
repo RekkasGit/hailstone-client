@@ -830,6 +830,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.pickle(path, table)` | | saves under `mq.configDir`, or raises when it can tell at once that it cannot. The disk is written behind it; a failure there is a chat line ([Settings files](plugins.md#settings-files)). Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
 | `mq.addon(name)` | | version of the running add-on, `""` for one installed by hand, or nil |
 | `mq.CreateTexture(file)` | | `{fileName, size = {x, y}, GetTextureID}` or nil. Call `tex:GetTextureID()` again when drawing because the cached ID can change |
+| `mq.FindTextureAnimation(name)` | | Stock UI animation handle (`SetTextureCell`, `GetCurCell`, `GetName`, `GetSize`, `GetSizeX`, `GetSizeY`, `GetTextureID`) for `ImGui.DrawTextureAnimation(anim [, w [, h]])`, or nil |
 | `mq.ExtractLinks(text)` | | up to 11 links in order as `{type, link, text}` records |
 | `mq.StripTextLinks(text)` | | the visible line without link markup |
 | `mq.ParseItemLink(link)` | | item fields for an item link or its body, or nil. See [Chat links](plugins.md#chat-links) |
