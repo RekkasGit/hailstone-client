@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"strings"
 	"time"
@@ -28,7 +29,7 @@ func handOver(path, host, again string) (bool, error) {
 			time.Sleep(100 * time.Millisecond)
 			continue
 		}
-		if whole && strings.HasPrefix(other, "127.0.0.1:") && askAgain(other, key) {
+		if whole && ownAddress(other) && askAgain(other, key) {
 			return true, nil
 		}
 		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) { // of one that did not end by itself
@@ -36,6 +37,13 @@ func handOver(path, host, again string) (bool, error) {
 		}
 	}
 	return false, errors.New(path + " cannot be written")
+}
+
+// ownAddress is whether host is exactly "127.0.0.1:<port>". launcher.run is the launcher's own file, but a prefix test
+// would take "127.0.0.1:1@other.example" for it, and the session cookie would go there.
+func ownAddress(host string) bool {
+	at, err := netip.ParseAddrPort(host)
+	return err == nil && at.Addr() == netip.AddrFrom4([4]byte{127, 0, 0, 1}) && at.Port() != 0
 }
 
 func askAgain(host, key string) bool {

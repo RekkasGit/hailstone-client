@@ -295,7 +295,7 @@ func (in *installation) undo() error {
 	if err := json.Unmarshal(text, &plan); err != nil {
 		return err
 	}
-	for _, m := range slices.Backward(plan.Moves) {
+	for i, m := range slices.Backward(plan.Moves) {
 		at := in.place(m.Name)
 		if !safeName(m.Name) || at == "" {
 			continue
@@ -307,7 +307,7 @@ func (in *installation) undo() error {
 		} else if kept := in.previous(m.Name); isFile(kept) {
 			if runtime.GOOS == "windows" && isFile(at) { // it may run
 				os.MkdirAll(filepath.Join(in.work, "refused"), 0o755)
-				os.Rename(at, filepath.Join(in.work, "refused", fmt.Sprint(time.Now().UnixNano())))
+				os.Rename(at, filepath.Join(in.work, "refused", fmt.Sprint(time.Now().UnixNano(), "-", i)))
 			}
 			err = errors.Join(err, os.Rename(kept, at))
 		}
@@ -373,16 +373,17 @@ func (in *installation) follow(h handover, version, runFile string) error {
 	client := http.Client{Timeout: 2 * time.Second, Transport: &http.Transport{DisableKeepAlives: true}}
 	for late := time.After(startsWithin); ; {
 		run, _ := os.ReadFile(runFile)
-		if host, _, whole := strings.Cut(string(run), " "); whole && strings.HasPrefix(host, "127.0.0.1:") {
-			request, _ := http.NewRequest(http.MethodGet, "http://"+host+"/launcher/update", nil)
-			request.AddCookie(&http.Cookie{Name: cookieName(host), Value: h.Session})
-			request.Header.Set(pageHeader, "1")
-			if answer, err := client.Do(request); err == nil {
-				var state updateState
-				err = json.NewDecoder(answer.Body).Decode(&state)
-				answer.Body.Close()
-				if err == nil && state.Version == version {
-					return nil
+		if host, _, whole := strings.Cut(string(run), " "); whole && ownAddress(host) {
+			if request, err := http.NewRequest(http.MethodGet, "http://"+host+"/launcher/update", nil); err == nil {
+				request.AddCookie(&http.Cookie{Name: cookieName(host), Value: h.Session})
+				request.Header.Set(pageHeader, "1")
+				if answer, err := client.Do(request); err == nil {
+					var state updateState
+					err = json.NewDecoder(answer.Body).Decode(&state)
+					answer.Body.Close()
+					if err == nil && state.Version == version {
+						return nil
+					}
 				}
 			}
 		}

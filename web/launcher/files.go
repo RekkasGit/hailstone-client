@@ -79,7 +79,7 @@ func validPath(name string) bool {
 
 // Something a system or its player would run from the folder. The client has no business making these at its top.
 var programs = []string{".exe", ".dll", ".com", ".scr", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".lnk", ".url", ".msi", ".local",
-	".manifest", ".app", ".command", ".desktop", ".sh"}
+	".manifest", ".app", ".command", ".desktop", ".sh", ".hta", ".pif", ".jse", ".vbe", ".wsf", ".wsh", ".msc", ".cpl"}
 
 // mayChange keeps the launcher and the page's own program out of the page's reach. The names are compared as files:
 // a system may know one by several (its case, a short name).
@@ -92,7 +92,7 @@ func (d *dataFolder) mayChange(name string) error {
 		return errNotAllowed
 	}
 	for _, own := range d.own {
-		if strings.EqualFold(first, own) {
+		if strings.EqualFold(strings.TrimRight(first, ". "), own) { // Windows drops a trailing dot or space
 			return errNotAllowed
 		}
 	}

@@ -250,6 +250,7 @@ func (p *ports) close() {
 // links has the ports by the page's random name for them.
 type links struct {
 	keep   time.Duration
+	limit  int // of ports waiting for their page; 0: no limit
 	mutex  sync.Mutex
 	byName map[string]*ports
 }
@@ -291,7 +292,13 @@ func (l *links) leave(name string, p *ports, page *webSocket, keep bool) {
 	if !mine {
 		return
 	}
-	if keep && name != "" && used {
+	waiting := 0
+	for _, other := range l.byName {
+		if other.expiry != nil {
+			waiting++
+		}
+	}
+	if keep && name != "" && used && (l.limit == 0 || waiting < l.limit) {
 		var timer *time.Timer
 		timer = time.AfterFunc(l.keep, func() {
 			l.mutex.Lock()

@@ -159,9 +159,27 @@ class GatewayTest(ServeTest):
             self.assertEqual(page.status, 101)
 
     def test_a_named_host(self):
-        port = self.serve(host_names=['play.example'])
+        port = self.serve(host_names=['play.example'], https=True)
         with Page(port, {'Host': 'play.example', 'Origin': 'https://play.example'}) as page:
             self.assertEqual(page.status, 101)
+
+    def test_the_scheme_of_the_origin_counts(self):
+        # Behind a TLS proxy an http:// page of the same name is someone else's; without one, an https:// page is.
+        secure, plain = self.serve(host_names=['play.example'], https=True), self.serve(host_names=['play.example'])
+        with Page(secure, {'Host': 'play.example', 'Origin': 'http://play.example'}) as page:
+            self.assertEqual(page.status, 403)
+        with Page(plain, {'Host': 'play.example', 'Origin': 'https://play.example'}) as page:
+            self.assertEqual(page.status, 403)
+        with Page(plain, {'Host': 'play.example', 'Origin': 'http://play.example'}) as page:
+            self.assertEqual(page.status, 101)
+
+    def test_files_have_the_hardening_headers(self):
+        port = self.serve()
+        page = Page(port, {'Upgrade': None, 'Connection': 'close', 'Origin': None}, '/a.mjs')
+        with page:
+            self.assertEqual(page.headers['x-content-type-options'], 'nosniff')
+            self.assertEqual(page.headers['x-frame-options'], 'DENY')
+            self.assertEqual(page.headers['referrer-policy'], 'no-referrer')
 
     def test_datagrams_both_ways(self):
         port = self.serve()
