@@ -2,6 +2,7 @@
 
 ## Unreleased
 - See 0.8.0-beta below for the current candidate's changes.
+- Scripts: `${Spawn[...].Height}` (and `Me`, `Target` and the other spawns) now gives the avatar height, as MacroQuest does, not the size the server sent: 3.75 for a human, not 6. Plugins already got this height from the bulk spawn read.
 - Browser build, server owners: `web/serve.py` behind a TLS proxy now needs `--https`. Its WebSocket gateway checks the page's scheme as well as its name, and refuses an `http://` page where the proxy serves `https://`. Also fixed in `serve.py`: a page that reconnects no longer races its old connection over the UDP sockets, and a descriptor numbered 1024 or more no longer ends a relay. Its files carry `nosniff`, `X-Frame-Options` and `Referrer-Policy` headers.
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.
 

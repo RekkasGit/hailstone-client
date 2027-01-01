@@ -700,7 +700,10 @@ void register_spawn() {
         return seen ? V::boolean(*seen) : V::nil();
     });
     spawn_member("Named", [](const Context&, const game::Spawn& s, std::string_view) { return V::boolean(is_named(s)); });
-    spawn_member("Height", [](const Context&, const game::Spawn& s, std::string_view) { return V::number(s.size); });
+    // MQ2SpawnType's Height is AvatarHeight (+0x138, the z above the feet), not the server's size (Height, +0x13c).
+    spawn_member("Height", [](const Context&, const game::Spawn& s, std::string_view) {
+        return V::number(s.heights.avatar_height);
+    });
     spawn_member("MaxRangeTo", [](const Context&, const game::Spawn& s, std::string_view) {
         return V::number(std::max(s.melee_radius, 14.0f));
     });
