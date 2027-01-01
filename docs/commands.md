@@ -345,6 +345,49 @@ group or raid is the sender's as it stands when the line is sent; text without a
 
 `hailstone.ini` `broadcast.network = off` turns them off for a client, at its next start.
 
+### From a Lua script
+
+A script sends them as it runs any other command, with `mq.cmd` (docs/plugins.md "MacroQuest Lua scripts"):
+
+```lua
+local mq = require('mq')
+
+mq.cmd('/hsbcga /stand "/only|toon01 war clr"')
+mq.cmd.hsbcga('/stand') -- the same as mq.cmd('/hsbcga /stand')
+
+local target = mq.TLO.Target.ID()
+if target then mq.cmdf('/hsbct %s /target id %d', 'toon01', target) end
+```
+
+`${...}` works as in a typed line. In a quoted Lua string the backslash of `$\{...}` is doubled:
+
+```lua
+mq.cmd('/hsbcaa /gsay ${Me.PctMana}')                          -- everyone says the sender's
+mq.cmd('/noparse /hsbcaa /gsay ${Me.AltCurrency[2]}')          -- each says its own
+mq.cmd('/hsbca /tell ${Me.Name} I have $\\{Me.PctMana} mana')  -- both in one line
+```
+
+To run a function of yours on the other clients, make it a command with `mq.bind` in a script that runs on each of them,
+and send that command:
+
+```lua
+local mq = require('mq')
+
+mq.bind('/mybuffs', function(who)
+    print('buffing ' .. (who or 'nobody'))
+end)
+
+while true do mq.delay(100) end
+```
+
+`/hsbcga /mybuffs toon01`, typed or sent with `mq.cmd`, then runs it on the whole group.
+
+- The script needs the `commands` permission. The line runs on the other clients with the script's permissions, so a
+  command the script may not use itself does not run there either.
+- The function gets the command's words without the filters, which have done their work by then.
+- `mq.cmd` does not wait for the other clients, and nothing comes back. For an answer, or to send data, use the actors
+  (docs/plugins.md "Actors").
+
 ## Add-on and script commands
 
 The client's MacroQuest-style layer adds these (docs/plugins.md, docs/navigation.md). When a script or plugin runs
