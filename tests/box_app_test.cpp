@@ -75,6 +75,7 @@
 #include "mock_server/harness.h"
 #include "platform/process.h"
 #include "platform/zmq_pubsub.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/log.h"
@@ -2698,6 +2699,7 @@ TEST_CASE("box: the display draws the shown box's windows: its UI told, frames a
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_remote_draw");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3074,6 +3076,7 @@ TEST_CASE("box: over the stream link a watch builds the copy, a lost message is 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     using Clock = net::box::DisplayLink::Clock;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
@@ -3263,6 +3266,7 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3343,6 +3347,7 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3467,6 +3472,7 @@ TEST_CASE("box: the shown connection: its zone to load again, let go of before d
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3560,6 +3566,7 @@ TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3606,6 +3613,7 @@ TEST_CASE("box: the character's one chat server session is the box's; the displa
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     MockConfig config = MockConfig::standard();
     config.send_chat_server = true;
     BoxRig rig("Gennro", std::move(config));
@@ -3642,6 +3650,7 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_chat");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3741,6 +3750,7 @@ TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.For
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_foreground");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -4301,6 +4311,7 @@ namespace {
 // the stream costs the frame: BoxCopies::update timed once a frame. `print`: frames 60 a second and each tick a real
 // 100 ms, with EQ_GAME_DIR's game files when set; otherwise a frame each pass, as fast as it goes.
 void run_attached_busy_zone(const BusyZone& z, bool print) {
+    test::IpcDataDir ipc_data;
     using Clock = std::chrono::steady_clock;
     const auto ms_since = [](Clock::time_point t0) {
         return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

@@ -17,6 +17,7 @@
 #include "platform/paths.h"
 #include "platform/private_file.h"
 #include "platform/zmq_pubsub.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -45,11 +46,7 @@ TEST_CASE("Box link: an epoch's digits, its topic, and the epoch and kind read f
 
 TEST_CASE("Box link: session credentials are private, scoped to one live loopback publisher") {
     if (!platform::ZmqPubSub::available()) return;
-    test::ScratchDir dir("box_private_transport");
-    struct ResetPaths {
-        ~ResetPaths() { platform::set_data_dir_for_tests({}); }
-    } reset;
-    platform::set_data_dir_for_tests(dir.path());
+    test::IpcDataDir ipc_data;
     std::string error;
     platform::ZmqPubSub source, observer;
     CHECK_FALSE(source.open("0.0.0.0", 0, 64, error));
@@ -118,6 +115,7 @@ TEST_CASE("Box link: the display reaches a box on its topic, and hears only the 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     using Clock = box::DisplayLink::Clock;
     std::string error;
     auto display = box::DisplayLink::open(nullptr, error);

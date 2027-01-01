@@ -23,6 +23,7 @@
 #include "platform/zmq_pubsub.h"
 #include "plugin/hooks.h"
 #include "plugin/policy.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -548,6 +549,7 @@ TEST_CASE("Actors: the mesh finds the clients by their presence files and carrie
         MESSAGE("built without ZeroMQ: the mesh is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir dir("hailstone_actors_mesh");
     const fs::path folder = dir.path() / "actors";
     auto options = [&] {

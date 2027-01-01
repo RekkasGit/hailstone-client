@@ -5,7 +5,9 @@ settings, servers and characters' files go with it.
 
 Local messaging keeps per-publisher session files and liveness locks under `cache/ipc-v1/`. The keys belong
 to the current OS user. Box status and display files are replaced through private temporary files. Leave these
-files out of shared folders and backups.
+files out of shared folders and backups. A linked drive or directory can prevent private cache creation.
+Under Wine, if the install lives on the mapped Z: drive, set `HAILSTONE_DATA_DIR` to a private folder on
+the prefix's C: drive for all participating clients.
 
 The game install the player picks (RoF2 or a current one) is read-only. On the first start with an asset folder,
 Hailstone copies supported settings from the base folder's `eqclient.ini` into its own `hailstone.ini`.

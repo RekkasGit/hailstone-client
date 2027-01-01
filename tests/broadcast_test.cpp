@@ -26,6 +26,7 @@
 #include "platform/zmq_pubsub.h"
 #include "plugin/hooks.h"
 #include "plugin/policy.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
@@ -592,6 +593,7 @@ TEST_CASE("Broadcast: the mesh carries commands apart from the actors, and eithe
         MESSAGE("built without ZeroMQ: the mesh is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir dir("hailstone_broadcast_mesh");
     auto open = [&](bool messages, bool commands, const std::string& name) {
         actors::MeshOptions o;
