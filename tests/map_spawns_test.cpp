@@ -296,16 +296,19 @@ TEST_CASE("Map breadcrumbs: rotation, clipping, floor filters and resets") {
     CHECK(dot.y == doctest::Approx(300).epsilon(0.005));
     CHECK(marked_vertices(r.L, "hs.DrawMinimap(300, 250, 100, 50)", blue) == 0);
 
+    bool trail_visible = false;
     SUBCASE("Auto Z hides other floors without losing the path") {
         r.host.feet[2] = 50;
         REQUIRE(luaL_dostring(r.L, "hs.MapAutoZ(true, 10) hs.MapAutoZHide(true)") == LUA_OK);
         CHECK(marked_vertices(r.L, mini, blue) == 0);
         REQUIRE(luaL_dostring(r.L, "hs.MapAutoZHide(false)") == LUA_OK);
-        CHECK(marked_vertices(r.L, mini, blue) > 0);
-        return;
+        trail_visible = true;
     }
-    SUBCASE("another zone's map") {
+    SUBCASE("browsing keeps the trail on the minimap alone") {
+        REQUIRE(marked_vertices(r.L, kMapDraws[1], blue) > 0);
         REQUIRE(luaL_dostring(r.L, "hs.ShowZoneMap('qeynos')") == LUA_OK);
+        CHECK(marked_vertices(r.L, kMapDraws[1], blue) == 0);
+        trail_visible = true;
     }
     SUBCASE("entering the same zone again") { ++r.host.zone_entry; }
     SUBCASE("turning off and on") {
@@ -322,7 +325,7 @@ TEST_CASE("Map breadcrumbs: rotation, clipping, floor filters and resets") {
         r.host.feet_valid = true;
     }
     r.api->begin_frame();
-    CHECK(marked_vertices(r.L, mini, blue) == 0);
+    CHECK((marked_vertices(r.L, mini, blue) > 0) == trail_visible);
 }
 
 TEST_CASE("Map spawns: a plugin's marks on the minimap, the zone map and the map window") {
@@ -439,11 +442,19 @@ TEST_CASE("Map lines: the minimap draws the lines that cross its circle, however
         REQUIRE(luaL_dostring(L, "return select('#', hs.DrawMinimap(1e300, 0, 1, 1))") == LUA_OK);
         CHECK(lua_tointeger(L, -1) == 0);
         lua_settop(L, 0);
+        // The minimap keeps the local lines both while the atlas selection loads and once it is visible.
+        const std::string mini = "hs.DrawMinimap(300, 250, 100, 50)";
         REQUIRE(luaL_dostring(L, "hs.ShowZoneMap('qeynos')") == LUA_OK);
+        CHECK(marked_vertices(L, mini, kNear) > 0);
         core::file_writer().read([] {}).get();
         api.begin_frame();
-        CHECK(marked_vertices(L, "hs.DrawMinimap(300, 250, 100, 50)", kOther) > 0);
-        CHECK(marked_vertices(L, "hs.DrawMinimap(300, 250, 100, 50)", kNear) == 0);
+        CHECK(marked_vertices(L, kMapDraws[1], kOther) > 0);
+        CHECK(marked_vertices(L, kMapDraws[1], kNear) == 0);
+        CHECK(marked_vertices(L, mini, kOther) == 0);
+        CHECK(marked_vertices(L, mini, kNear) > 0);
+        REQUIRE(api.click_child("MapViewWnd", "MVW_Layer0Button"));
+        CHECK(marked_vertices(L, mini, kNear) == 0);
+        CHECK(marked_vertices(L, kMapDraws[1], kOther) == 0);
         lua_close(L);
     }
     ImGui::DestroyContext(ctx);
@@ -1685,7 +1696,12 @@ TEST_CASE("Map pace: another layer, another map and the labels show at once") {
     REQUIRE(r.api->click_child("MapViewWnd", "MVW_Layer1Button"));
     CHECK(r.count(zone_map) == with_label);
     REQUIRE(luaL_dostring(r.L, "hs.ShowZoneMap('qeynos')") == LUA_OK);
-    for (const auto& draw : kMapDraws) CHECK(r.count(draw) == 0);
+    CHECK(r.count(kMapDraws[0]) == 0);
+    CHECK(r.count(zone_map) == 0);
+    CHECK(r.count(kMapDraws[2]) > 0);
+    constexpr ImU32 player = IM_COL32(255, 255, 255, 0);
+    CHECK(r.count(kMapDraws[2], player) > 0);
+    CHECK(r.count(zone_map, player) == 0);
 }
 
 TEST_CASE("Map pace: what the server hides goes at once") {

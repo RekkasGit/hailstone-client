@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- In Modern and Gamepad, the minimap now stays on your zone while you browse another zone's map. Your trail, markers and click-to-walk still work on the minimap.
 - See 0.8.0-beta below for the current candidate's changes.
 
 ## 0.8.0-beta
