@@ -396,6 +396,9 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
                 loot_close_on_complete_ = false;
                 system(1370, {}, 0x111);
             } else if (auto it = loot_->items.find(static_cast<std::int16_t>(slot)); it != loot_->items.end()) {
+                // RoF2 has an explicit artifact flag, but no general item rarity or drop probability.
+                if (it->second.artifact && l->looter == world_.player_id && l->lootee == loot_->corpse_id)
+                    presentation_.player_events.artifact_looted = true;
                 auto count = static_cast<std::int32_t>(l->unknown16);
                 auto stack = static_cast<std::int32_t>(it->second.stack_count);
                 if (stack > 1 && count > 0 && count < stack) it->second.stack_count = static_cast<std::uint32_t>(stack - count);

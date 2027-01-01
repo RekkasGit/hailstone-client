@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- **Controller vibration** can alert you to low health, interrupted casts, invitations and other events. Choose a preset, adjust each alert or test your pad in Modern under **Options → Controls → Controller Vibration** or Gamepad under **Options → Vibration**. Alerts start off. Zero-duration pulses now stop vibration, and switching windows cancels it.
 - **Broadcast commands** run a line on your other Hailstone clients on this computer, headless boxes included: `/hsbc` for the others, `/hsbcaa` for all, `/hsbcga` for your group, `/hsbcza` for your zone, `/hsbcra` for your raid, `/hsbct <character>` for one, and more. They work as E3's `/e3bc` commands do, without E3, and take the same filters: `/hsbcga /stand "/only|toon01 war clr"`. Lines sent while a character zones run once it is in. See [Broadcast commands](docs/commands.md#broadcast-commands). Set `broadcast.network = off` in `hailstone.ini` to turn them off.
 - Server owners: the command rules have a new group, `broadcast_commands`, for the `/hsbc` commands. To pick it in the in-game editor, update the server script.
 - Scripts: `${Window[...]}` and `/notify` now find a window by its name in any letter case, as MacroQuest does. `${Window[inventorywindow].Open}` used to be FALSE with the window open. `inventory` also works, as Hailstone's short name for `InventoryWindow`.

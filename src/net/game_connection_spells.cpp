@@ -1674,9 +1674,11 @@ void GameConnection::handle_spell(Op op, const AppPacket& p) {
         break;
     case Op::InterruptCast:
         if (auto ic = decode_interrupt_cast(p)) {
-            if (ic->spawn_id == me)
+            if (ic->spawn_id == me) {
                 log::debug("OP_InterruptCast: message {} (casting {}, {} pending)", ic->message_id,
                            static_cast<std::int32_t>(spells_.casting.spell), spells_.pending);
+                presentation_.player_events.note_spell_failure(ic->message_id);
+            }
             // A song-end message can arrive on its own when a bard starts an item cast.
             if (ic->spawn_id == me && (ic->message_id == 12686 || ic->message_id == 12687))
                 spells_.casting.song_pulse_start_ms.reset();

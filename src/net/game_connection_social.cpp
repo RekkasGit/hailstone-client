@@ -3590,6 +3590,8 @@ void GameConnection::handle_social(Op op, const AppPacket& p) {
                 raid_.locked = false;
                 break;
             case kRaidInviteSent:
+                if (!g.leader_name.empty() && !iequals(raid_.inviter, g.leader_name))
+                    presentation_.player_events.raid_invite = true;
                 // Keep the visible question stable under a click. Only the latest invite needs a waiting dialog.
                 std::erase_if(confirm_queue_, [](const Confirmation& c) { return c.id == kConfirmRaidInvite; });
                 if (client_option(game::ClientOption::RaidInviteConfirm)) {

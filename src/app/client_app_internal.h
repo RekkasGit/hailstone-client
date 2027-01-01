@@ -1589,6 +1589,7 @@ public:
         // The gamepad (app/gamepad.h, docs/gamepad.md; a client extension): hailstone.ini gamepad.*.
         gamepad_ = std::make_unique<Gamepad>(config_, config_path_);
         gamepad_->set_state(&window_.input().pad);
+        gamepad_->set_save_soon([this] { save_config_soon(); });
         gamepad_->set_rumble([this](float low, float high, int ms) { return window_.rumble_gamepad(low, high, ms); });
         ui_host_.gamepad = gamepad_.get();
         if (!opts_.input_script.empty())
@@ -2150,6 +2151,8 @@ private:
     // frame: its mode, and in game mode its key commands (pad_events_, run with the keys' in update_player), its own
     // actions, the camera; in cursor mode the pad's pointer.
     void update_gamepad(float dt);
+    void update_gamepad_alerts();
+    bool pad_tell_ = false;
     void pad_action(const game::PadEvent& e);
     void pad_key(game::KeyCommand c);
     void pad_camera(const platform::GamepadState& pad, float dt);

@@ -953,6 +953,21 @@ public:
                                   std::int32_t cast_ms = 0);
     // The sound events since the last call (doors included).
     std::vector<SoundCue> take_sound_cues();
+    // One-shot events for the local player's alerts. Keep a single flag per kind, independent of audio,
+    // so a frame with several hits (or no audio device) still produces just one attack alert.
+    struct PlayerEvents {
+        bool interrupted = false, fizzled = false, attacked = false;
+        bool group_invite = false, raid_invite = false, resurrection = false;
+        bool level_up = false, achievement = false, artifact_looted = false, fish_caught = false;
+
+        // EQEmu sends a fizzle (or its bard equivalent, a missed note) as the caster's own MessageString
+        // or OP_InterruptCast. Other players' failures and ordinary song endings have different string IDs.
+        void note_spell_failure(std::uint32_t id) {
+            if (id == 439) interrupted = true;
+            if (id == 173 || id == 180) fizzled = true;
+        }
+    };
+    PlayerEvents take_player_events() { return std::exchange(presentation_.player_events, {}); }
     // Whether the connection keeps what only a drawn client shows or plays (ConnectionOptions::presentation): off, it
     // is let go at the end of every update(). A display's copy turns it on when it is drawn (attached, step 3).
     void set_presentation(bool on);
@@ -4942,6 +4957,7 @@ private:
     // every update(), with the doors' sound states, so nothing piles up. The zone's music and post-effects are the
     // zone's state, not cues, and stay outside it. A new member is cleared in let_presentation_go too.
     struct Presentation {
+        PlayerEvents player_events;
         std::vector<SoundCue> sound_cues;
         std::vector<SpellEffectCue> effect_cues;
         std::vector<LevelEffectCue> level_effect_cues;

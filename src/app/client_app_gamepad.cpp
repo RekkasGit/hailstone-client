@@ -4,6 +4,7 @@
 // game/gamepad_bindings.h; its mode and settings app/gamepad.h.
 
 #include "app/client_app_internal.h"
+#include "app/gamepad_alerts.h"
 
 namespace hailstone::app::client_internal {
 
@@ -26,6 +27,17 @@ int toggle_chat_slot() {
 }
 
 } // namespace
+
+void ClientApp::update_gamepad_alerts() {
+    if (!gamepad_) return;
+    const bool focused = window_.input().focused && window_.focused();
+    const bool ready = screen_ == Screen::InGame && player_ready_ && !zone_settling();
+    const auto* settings = focused && gamepad_->alerts_enabled() ? &gamepad_->settings().alerts : nullptr;
+    const bool tell = std::exchange(pad_tell_, false);
+    const auto frame = conn_ ? read_pad_alerts(*conn_, ready, tell, settings) : game::PadAlertSnapshot{};
+    const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch());
+    gamepad_->update_alerts(frame, focused, static_cast<std::uint64_t>(now.count()));
+}
 
 void ClientApp::update_gamepad(float dt) {
     pad_events_.clear();

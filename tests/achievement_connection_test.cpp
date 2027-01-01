@@ -550,6 +550,7 @@ TEST_CASE("achievement connection: earned chat filters do not invent completion 
         CHECK(rig.conn.take_sound_cues().empty());
         CHECK_FALSE(const_cast<game::Achievements&>(rig.conn.achievements()).take_earned());
         rig.conn.receive_zone_packet_for_test(fixture::earned(77, "Peer"));
+        CHECK_FALSE(rig.conn.take_player_events().achievement);
         const auto other = rig.chat();
         CHECK(other.size() == (setting == 0 ? 1u : 0u));
         if (!other.empty()) CHECK(other.front().color == 349);
@@ -560,6 +561,7 @@ TEST_CASE("achievement connection: earned chat filters do not invent completion 
         CHECK(sounds.front().target == 77); CHECK(sounds.front().spell == 17);
         REQUIRE(const_cast<game::Achievements&>(rig.conn.achievements()).take_earned());
         rig.conn.receive_zone_packet_for_test(fixture::earned(rig.conn.world().player_id, rig.conn.character_name()));
+        CHECK(rig.conn.take_player_events().achievement);
         const auto own = rig.chat();
         CHECK(own.size() == (setting != 2 ? 1u : 0u));
         if (!own.empty()) CHECK(own.front().color == 348);
