@@ -34,9 +34,9 @@
 1 src/mq/lua_hailstone.cpp
 12 src/mq/lua_mq.cpp
 3 src/nav/zone_nav.cpp
-1 src/net/game_connection_bank.cpp
-1 src/net/game_connection_social.cpp
-5 src/net/server_files.cpp
+1 src/connection/game_connection_bank.cpp
+1 src/connection/game_connection_social.cpp
+5 src/connection/server_files.cpp
 2 src/platform/crash_log.cpp
 9 src/platform/mapped_file.cpp
 2 src/platform/open_folder.cpp

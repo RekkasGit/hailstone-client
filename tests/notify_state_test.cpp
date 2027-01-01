@@ -1,4 +1,4 @@
-// The selections /notify and the stock windows share (net/game_connection.h): the task select window's offer, the
+// The selections /notify and the stock windows share (connection/game_connection.h): the task select window's offer, the
 // respawn window's option, the merchant list's item and Show All, the Alt. Currency page's currency and Display
 // Missing. A script's click with no UI acts on what the window would show.
 #include <doctest/doctest.h>

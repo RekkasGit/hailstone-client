@@ -14,7 +14,7 @@
 #include "app/chat_tabs_command.h"
 #include "app/lua_ui.h"
 #include "core/game_dir.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "scratch_dir.h"
 #include "ui/dev_screens.h"
 

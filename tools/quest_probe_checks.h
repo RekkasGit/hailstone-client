@@ -19,7 +19,7 @@
 #include "core/byte_io.h"
 #include "game/fellowship_categories.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "net/content_feed.h"
 #include "net/handshake_packets.h"
 #include "net/packet.h"

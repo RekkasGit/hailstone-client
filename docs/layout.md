@@ -112,7 +112,7 @@ hailstone/
     plugin-config/<plugin>/  a plugin's own files for this server (server_config_dir; the NMS plugin's nms.ini)
     plugin_approvals.txt     the player's answers to the server's compiled plugins, by SHA-256 (plugin/consent.h;
                              docs/plugins.md "The server's compiled plugins ask first"); never the server's to write
-    server_files.txt         the files downloaded from the server: SHA-256, size, path (net/server_files.h)
+    server_files.txt         the files downloaded from the server: SHA-256, size, path (connection/server_files.h)
     boxsets.ini              the server's box sets, their options and characters (core/box_sets.h; "Box sets" below)
     copy-backups/<stamp>/    what each copy of a character's settings replaced, for its Undo (core/character_copy.h)
     .download/               a download that has not finished; moved into place when every file has come
@@ -845,7 +845,7 @@ needed.
 #### The download
 
 At a login's first zone-in the client asks the zone for the list (path, size, SHA-256) and, before asking for spawns
-(`OP_ReqClientSpawn`), downloads what `servers/<profile>/` lacks (`net/server_files.h`). The loading screen shows
+(`OP_ReqClientSpawn`), downloads what `servers/<profile>/` lacks (`connection/server_files.h`). The loading screen shows
 **Downloading server files** with progress and speed.
 
 A file of `assets/` that the asset folder already has, the same size and SHA-256, is not downloaded:

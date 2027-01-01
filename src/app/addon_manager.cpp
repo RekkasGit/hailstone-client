@@ -19,7 +19,7 @@
 #include "core/log.h"
 #include "core/path_utf8.h"
 #include "core/version.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "plugin/native_plugins.h"
 #include "plugin/policy.h"
 #include "platform/crash_log.h"

@@ -2,7 +2,7 @@
 #include <cmath>
 #include <limits>
 #include "app/nameplate_input.h"
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 
 TEST_CASE("nameplate clicks: a held gesture cannot target a replacement actor or owner") {
     hailstone::app::NameplateGesture gesture;

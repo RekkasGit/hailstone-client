@@ -7,7 +7,7 @@
 // (tests/merc_vectors_test.cpp).
 //
 // Nothing here does networking or UI: the handlers and senders report what they do through MercHooks (chat lines,
-// the manager's events, packets, window lookups), net/game_connection_merc.cpp connects them to the game.
+// the manager's events, packets, window lookups), connection/game_connection_merc.cpp connects them to the game.
 
 #include <cstddef>
 #include <cstdint>

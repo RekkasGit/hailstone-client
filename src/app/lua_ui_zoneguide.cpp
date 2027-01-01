@@ -5,9 +5,9 @@
 #include <string>
 
 #include "app/lua_ui_windows.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/zone_routes.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

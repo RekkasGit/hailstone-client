@@ -43,7 +43,7 @@
 #include "core/step_clock.h"
 #include "game/collision.h"
 #include "core/server_profile.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/login.h"
 #include "ui/dev_screens.h"
 #include "ui/imgui_layer.h"

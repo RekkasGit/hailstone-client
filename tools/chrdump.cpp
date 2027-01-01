@@ -34,7 +34,7 @@
 #include "core/path_utf8.h"
 #include "core/png_write.h"
 #include "game/appearance.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "render/material_state.h"
 
 using namespace hailstone;

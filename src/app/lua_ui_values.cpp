@@ -16,7 +16,7 @@
 #include "game/qol_options.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/paint_tracking.h"
 
 // Each case names the original's switch case (the label function's byte-table index, or the gauge type) and what

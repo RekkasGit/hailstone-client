@@ -5,7 +5,7 @@
 #include <cctype>
 
 #include "game/eq_names.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/social.h"
 #include "game/world_state.h"
 

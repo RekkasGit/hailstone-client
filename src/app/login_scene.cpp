@@ -12,7 +12,7 @@
 #include "assets/actor_model_hooks.h"
 #include "core/log.h"
 #include "core/path_utf8.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
 #include "render/actor_model.h"

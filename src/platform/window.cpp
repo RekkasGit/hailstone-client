@@ -14,7 +14,7 @@
 #include "core/build_info.h"
 #include "core/log.h"
 #include "core/profile.h"
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 #include "platform/paths.h"
 #include "platform/pumped_work.h"
 #include "platform/stream_window.h"

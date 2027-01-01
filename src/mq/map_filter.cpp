@@ -18,7 +18,7 @@
 #include "game/world_state.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::mq {
 

@@ -34,7 +34,7 @@
 #include "game/hot_button_press.h"
 #include "game/hotbuttons.h"
 #include "game/slash_commands.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 
 namespace hailstone::app {

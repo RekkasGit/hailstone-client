@@ -19,7 +19,7 @@
 #include <optional>
 
 #include "game/mechanics/floor_height.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics {
 

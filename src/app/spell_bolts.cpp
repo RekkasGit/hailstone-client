@@ -6,7 +6,7 @@
 
 #include "core/log.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "render/spell_fx_renderer.h"
 
 namespace hailstone::app {

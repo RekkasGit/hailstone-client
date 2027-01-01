@@ -1,4 +1,4 @@
-// Hailstone's Combine N / Combine All in the tradeskill window (game/tradeskill.h CombineBatch, net/game_connection_progress.cpp):
+// Hailstone's Combine N / Combine All in the tradeskill window (game/tradeskill.h CombineBatch, connection/game_connection_progress.cpp):
 // the components against what the character carries, the room a result needs, where a result is put away, and a
 // batch against the mock EQEmu (the server's side played by the test as HandleAutoCombine does it: the components
 // taken, the answer, then the result on the cursor).

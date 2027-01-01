@@ -10,7 +10,7 @@
 #include "app/lua_ui.h"
 #include "app/nameplate_manager_observation.h"
 #include "core/ui_revision.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 namespace {

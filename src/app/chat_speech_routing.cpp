@@ -7,7 +7,7 @@
 #include "core/ascii_case.h"
 #include "game/chat_speech.h"
 #include "game/item_links.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/chat_speech.h"
 
 namespace hailstone::app {

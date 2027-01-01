@@ -10,7 +10,7 @@
 #include "core/env.h"
 #include "game/bazaar.h"
 #include "game/mail.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/local_time.h"
 #include "ui/lua/lua_host.h"
 

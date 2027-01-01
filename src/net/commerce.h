@@ -1,8 +1,8 @@
 #pragma once
 
 // What the client keeps about an open merchant, an open trade and an open
-// bank (GameConnection, net/game_connection_commerce.cpp and
-// net/game_connection_bank.cpp). The original keeps the same in
+// bank (GameConnection, connection/game_connection_commerce.cpp and
+// connection/game_connection_bank.cpp). The original keeps the same in
 // CMerchantWnd (pinstActiveMerchant, MerchantGreed, the item list),
 // CTradeWnd (pinstTradeTarget, TradeItems, the coin fields and the two
 // ready flags) and CBankWnd (pinstActiveBanker, BankSize); the quantity

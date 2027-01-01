@@ -1,6 +1,6 @@
 // The original's vectors (recorded from eqgame.exe over a fake model whose virtual calls are
 // logged): NPC tints, faces, beards, Luclin hair / beard parts and colours, classic body materials, new-model and
-// old-model armour with hero's forge pieces and helms (game/actor_look.h). Each record's model calls and table
+// old-model armour with hero's forge pieces and helms (assets/actor_look.h). Each record's model calls and table
 // lookups are compared in order, field by field.
 
 #include <doctest/doctest.h>
@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "game/actor_look.h"
+#include "assets/actor_look.h"
 #include "vector_files.h"
 
 using hailstone::test::each_vector;

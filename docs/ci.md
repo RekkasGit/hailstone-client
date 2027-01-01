@@ -18,11 +18,8 @@ into `tools/checks.sh`, not into the workflow alone.
     and that file decides every RoF2 opcode (a headless box's forwarding table, docs/research/headless-boxes.md).
 - `layers`: four debt checks, each with its list, and their Python tests (`tests/test_debt_checks.py`,
   `tests/test_check_comment_paths.py`, `tests/test_check_unused_functions.py`).
-  - `tools/check_layers.py`: no source under `src/` includes a header from a higher row of the layers
-    (docs/plan.md "Architecture"). Comments do not count. The upward includes made before the check are listed in
-    `tools/data/layer_exceptions.txt`, `<file> <header>` per line. An include not listed fails, and so does a listed
-    one that is gone: a fix removes its line (`tools/check_layers.py --update` removes every such line and never adds
-    one). A new folder under `src/` fails until it is given a row.
+  - `tools/check_layers.py` checks every source folder against the [layer order](plan.md#2-architecture).
+    Upward includes and unclassified folders fail. The regression tests require the exception list to stay empty.
   - `tests/test_local_time.py` checks that local calendar conversions outside `src/platform/` use
     `platform::local_time`, which gives each caller a separate result and reports out-of-range times.
   - `tools/check_path_strings.py`: `path::string()` and `generic_string()` throw on Windows for a character the ANSI

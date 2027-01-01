@@ -1,5 +1,5 @@
 // Real estate against the mock server: the server's records, catalog and areas reach the manager, occupancy follows
-// the player, and the client's requests go out as the windows send them (net/game_connection_real_estate.cpp).
+// the player, and the client's requests go out as the windows send them (connection/game_connection_real_estate.cpp).
 
 #include <doctest/doctest.h>
 

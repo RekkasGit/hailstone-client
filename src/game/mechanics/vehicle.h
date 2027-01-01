@@ -14,7 +14,7 @@
 
 #include <array>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics {
 

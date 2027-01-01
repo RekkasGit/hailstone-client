@@ -18,7 +18,7 @@
 #include "game/object_collision.h"
 #include "game/world_state.h"
 #include "game_files.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 using hailstone::game::CollisionMesh;
 

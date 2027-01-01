@@ -126,7 +126,7 @@
 #include "game/boats.h"
 #include "game/npc_collision.h"
 #include "game/clicks.h"
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 #include "game/collision.h"
 #include "game/zone_ladders.h"
 #include "game/combat.h"
@@ -145,7 +145,7 @@
 #include "game/coords.h"
 #include "game/distance.h"
 #include "game/follow.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/char_create_look.h"
 #include "game/cameras.h"
 #include "game/iso_camera.h"
@@ -164,9 +164,9 @@
 #include "game/scene_light.h"
 #include "game/view_distance.h"
 #include "game/zone_lines.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/mechanics/touching_switch.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/login.h"
 #include "platform/child_processes.h"
 #include "platform/credentials.h"
@@ -1879,7 +1879,7 @@ private:
     // Logs in with this saved server: its assets folder becomes the GameDir's overlay, and what was read from the
     // game files before login is read again when the layers change (reload_server_files).
     void apply_server_profile(const ServerProfile& profile);
-    // at_login false: the server's files came during the zone-in (net/server_files.h); the login music stays off.
+    // at_login false: the server's files came during the zone-in (connection/server_files.h); the login music stays off.
     // `characters`: they may change the character models, which are then read again too.
     void reload_server_files(bool at_login = true, bool characters = true);
     void forget_characters(); // the character archives, the models built from them and their GPU copies
@@ -2049,7 +2049,7 @@ private:
     std::vector<std::variant<MissileParticleEffect, std::uint32_t>> missile_particle_cues_;
     void enter_zone();
     void update_player(float dt);
-    // The world's mouse presses and releases (__ProcessMouseEvents): the mouse look (game/mouse_look.h), the left
+    // The world's mouse presses and releases (__ProcessMouseEvents): the mouse look (core/mouse_look.h), the left
     // click to act on (left_click_) and whether the right release clicks (right_click_).
     void update_mouse_look();
     void tilt_view(float delta);
@@ -3087,7 +3087,7 @@ private:
     SocialUi social_ui_;                // guild, raid and friends windows (app/social_ui.h)
     Clock::time_point items_since_{};   // --show-items timer
     glm::vec2 right_down_pos_{0.0f};    // where the right button went down (the right click's place)
-    // The mouse look (game/mouse_look.h) and the buttons as update_mouse_look last saw them; the left click to act
+    // The mouse look (core/mouse_look.h) and the buttons as update_mouse_look last saw them; the left click to act
     // on this frame (at the press, or at the release after MouseTurnZoom's look) and its place; the right release
     // that clicks (RMouseUp); the wheel-follow camera's heading apart from the player's (EQCamera_WheelFollow +0x38
     // less the heading, radians), which a left-button look turns.

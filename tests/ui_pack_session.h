@@ -39,7 +39,7 @@
 #include "core/config.h"
 #include "core/game_dir.h"
 #include "net/aa_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/evolving_packets.h"
 #include "net/group_packets.h"
 #include "net/merchant_packets.h"

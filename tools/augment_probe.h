@@ -15,7 +15,7 @@
 #include <string>
 
 #include "game/augments.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 
 namespace hailstone::probe {

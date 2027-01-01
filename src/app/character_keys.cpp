@@ -3,7 +3,7 @@
 #include "app/actions_ui.h"
 #include "game/keymap.h"
 #include "game/option_commands.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

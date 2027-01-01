@@ -27,7 +27,7 @@
 #include "game/spells.h"
 #include "game/missiles.h"
 #include "game/targeting.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "render/actor_renderer.h"
 #include "render/particle_renderer.h"
 #include "render/portable_actors.h"

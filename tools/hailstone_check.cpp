@@ -1,6 +1,6 @@
 // hailstone_check: checks a server's client_files/ folder as Hailstone will take it (docs/plugins.md): its
 // hailstone.cfg (what it says, and what Hailstone does not understand in it), and where each file goes in a player's
-// servers/<profile>/ folder (net/server_files.h server_file_destination), naming the files a client refuses.
+// servers/<profile>/ folder (connection/server_files.h server_file_destination), naming the files a client refuses.
 //
 //   hailstone_check CLIENT_FILES_DIR [--commands]
 //   hailstone_check --list-commands
@@ -17,7 +17,7 @@
 #include <utility>
 #include <vector>
 
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "plugin/policy.h"
 
 namespace fs = std::filesystem;

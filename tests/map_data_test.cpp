@@ -452,7 +452,7 @@ TEST_CASE("Map files of the game: every layer parses, and the maps match the zon
     }
 }
 
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 
 TEST_CASE("EQWorldData::IsNewbieZone: zone flag 0x2 of the zone table (the map toolbar's AboutToShow)") {
     CHECK(is_newbie_zone(1));            // qeynos

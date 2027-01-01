@@ -47,7 +47,7 @@
 #include "game/mq_colors.h"
 #include "game/spells.h"
 #include "mq/chat_text_filter.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 #include "platform/local_time.h"
 #include "ui/dev_screens.h"

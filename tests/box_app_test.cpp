@@ -69,7 +69,7 @@
 #include "app/vehicle_hulls.h"
 #include "core/byte_io.h"
 #include "assets/character.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "fuzz_support.h"
 #include "game_files.h"
 #include "mock_server/harness.h"

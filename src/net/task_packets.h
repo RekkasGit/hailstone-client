@@ -14,7 +14,7 @@
 #include <string_view>
 #include <vector>
 
-#include "game/tasks.h"
+#include "net/task_records.h"
 #include "net/opcodes.h"
 #include "net/packet.h"
 

@@ -6,7 +6,7 @@
 
 #include "core/msvc_atoi.h"
 #include "game/mechanics/collision_movement.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 
 namespace hailstone::game {
 

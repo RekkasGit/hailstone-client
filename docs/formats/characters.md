@@ -8,8 +8,10 @@ Implementation:
 | `src/assets/character_dress.cpp` | appearance: armour, faces, helms, robes, tints, held items, Luclin layers and parts |
 | `src/assets/native_character.{h,cpp}` | self-contained GLB models |
 | `src/assets/eqg_character.{h,cpp}` | EQG models |
-| `src/game/appearance.{h,cpp}` | which value drives which part, OP_WearChange |
-| `src/game/race_models.{h,cpp}` | with the generated `race_models.inc` (`tools/gen_race_models.py`) |
+| `src/assets/model_appearance.{h,cpp}` | visible equipment, material and helm rules |
+| `src/assets/animation_sequences.{h,cpp}` | the sequence table, animation tags and clip codes |
+| `src/game/appearance.{h,cpp}` | spawn state, OP_WearChange and preview actors |
+| `src/assets/race_models.{h,cpp}` | with the generated `race_models.inc` (`tools/gen_race_models.py`) |
 | `src/render/actor_renderer.{h,cpp}` | with `shaders/actor.{vert,frag}` (GPU skinning, tints) |
 
 Tools: `chrdump` (`--luclin`, `--names TEXT`), `hailstone --model` (appearance per model, `--dress`, `--new-models`).
@@ -303,13 +305,13 @@ Heads: the material is `<code>HE<selector><piece>_MDF`, as OpenEQ names them.
 
 - The selector is 0 (Erudites: the hair style, scalp glyphs; Barbarians: face / 10).
 - The face is the piece's tens digit (`HUMHE0011`).
-- The face is swapped in as the original's SwapFace does (`game::swap_face`, `game/actor_look.h`).
+- The face is swapped in as the original's SwapFace does (`game::swap_face`, `assets/actor_look.h`).
 
 Only the Luclin model WLDs, `globalpcfroglok_chr` and `*_amr*` WLDs are searched.
 
 #### Dressing a Luclin model
 
-Dressing (`game/actor_look.h`) runs over `assets::DressEnv` (`character_parts.cpp`), which stands for the model:
+Dressing (`assets/actor_look.h`) runs over `assets::DressEnv` (`character_parts.cpp`), which stands for the model:
 
 1. The body materials for slots 1–6 from material 0: replace `<code><part><mm>01_MDF`, with more passes for the piece
    digit. Vah Shir and Froglok use `<code><part><mm><v>1_MDF`.
@@ -593,7 +595,7 @@ illusion (docs/unknowns.md).
   `SwapBodyMaterial` recorded, which `HandleMaterialEx` chose: on a Luclin or new-style model a chest with a hero's
   forge id and the filter clear is drawn in the record's +0x10 new armour type (EQEmu sends 0), so a robe-material
   chest under a forge chest is no robe and the forge arms and legs show; a +0x10 of 10–16 is one (`robe_worn` in
-  src/game/actor_look.cpp). Filtered, or on a classic model, the id is dropped and the chest's own material decides.
+  src/assets/actor_look.cpp). Filtered, or on a classic model, the id is dropped and the chest's own material decides.
 
 #### Classic (WLD) dressing
 

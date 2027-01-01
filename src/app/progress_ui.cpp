@@ -8,8 +8,8 @@
 #include "core/env.h"
 #include "core/log.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
-#include "net/game_connection.h"
+#include "assets/zone_names.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {

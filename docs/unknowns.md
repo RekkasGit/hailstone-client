@@ -356,7 +356,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     that is not a temporary pet; F2..F6 (case PARTY1..5 @0x4d80c0) take the member's PetID (+0x2b4). How RoF2 fills
     PetID, and whether a mercenary, an untargetable spawn or a corpse can be either one, is not traced.
   - Now: both keys and the Modern pet bar take the live, targetable spawn of pet type whose owner id is the member's,
-    skipping temporary pets, mercenaries and corpses (`group_member_pet`, net/game_connection_group.cpp).
+    skipping temporary pets, mercenaries and corpses (`group_member_pet`, connection/game_connection_group.cpp).
   - Settle: the writers of PetID in the spawn and charm handlers, or a live RoF2 session with a mercenary and a charm.
 - **Login: already online and kick.** `server`
   - Mock tests cover both replies to a confirmed session removal. Live coverage is pending.
@@ -1136,7 +1136,7 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
     small (the batch then stops with the result on the cursor);
   - a non-stackable component counts as one (EQEmu's HasItem counts its charges but deletes the whole item per unit);
   - the 400 ms wait for the result after the server's answer is a guess (a later result is put away before the next combine).
-- **Marketplace** `server` (net/game_connection_marketplace.cpp; live on Project Triune):
+- **Marketplace** `server` (connection/game_connection_marketplace.cpp; live on Project Triune):
   - **Catalog at zone-in.** Project Triune sends the catalog and its states at zone-in. The client drops them while the
     window is hidden, as the original does (0x1e9f to a hidden window sets +0x318, which 0x77a7 tests); the window's
     Ready brings both again.
@@ -2242,7 +2242,7 @@ Real estate is built to the original (docs/protocol/rof2-packets.md "Real estate
     (docs/m2-models.md "Grips"), which a pack chooses by eye; none given, not turned.
   - Settle: grips for common races in the docs' examples, once seen in game; a rule (a model's hand bone's axes, say)
     if one turns up that fits most models.
-- **A new race on a server.** `player` (`game/race_models.h` rules_race, docs/m2-models.md "New races")
+- **A new race on a server.** `player` (`assets/race_models.h` rules_race, docs/m2-models.md "New races")
   - Unknown: whether every EQEmu path takes a race RoF2 has no row for (pets, `#race`, illusion spells; the spawn's
     `model` column and `#feature race` are checked), and what a stock RoF2 client names one (Hailstone: the pack's
     `name`, else "Race <n>").

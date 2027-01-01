@@ -19,11 +19,11 @@
 #include "game/mechanics/attack_rules.h"
 #include "game/mechanics/character.h"
 #include "game/mechanics/tables.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/tracking.h"
 #include "app/skill_race.h"
 #include "net/ability_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/notice_packets.h"
 #include "net/packet_io.h"
 #include "net/zone_packets.h"
@@ -846,7 +846,7 @@ void ActionsUi::update(net::GameConnection& conn, const mech::Character* ch, con
             changed();
         }
     }
-    // A cast's MakeMeVisible ended hiding or sneaking (net/game_connection_spells.cpp).
+    // A cast's MakeMeVisible ended hiding or sneaking (connection/game_connection_spells.cpp).
     auto cleared = conn.take_visibility_cleared();
     if (cleared.hide) state_.hidden = false;
     if (cleared.sneak) state_.sneaking = false;

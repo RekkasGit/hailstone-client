@@ -1,4 +1,4 @@
-// net/server_files.h and net/server_files_packets.h: the server's client files, brought into a profile's folder.
+// connection/server_files.h and net/server_files_packets.h: the server's client files, brought into a profile's folder.
 #include <doctest/doctest.h>
 
 #include <algorithm>
@@ -18,7 +18,7 @@
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "net/player_packets.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "net/server_files_packets.h"
 #include "net/settings_packets.h"
 #include "net/tribute_packets.h"

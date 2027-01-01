@@ -399,7 +399,7 @@ Consent rules:
 - A changed reserved destination or newer offer invalidates consent.
 - New death, completion, zoning and disconnect discard stale questions unanswered.
 
-### Items, inventory and loot (`net/item_packets.h`, `GameConnection` in `net/game_connection_items.cpp`, rules in `game/inventory.{h,cpp}`)
+### Items, inventory and loot (`net/item_packets.h`, `GameConnection` in `connection/game_connection_items.cpp`, rules in `game/inventory.{h,cpp}`)
 
 | Packet | Dir | Opcode | Layout |
 |---|---|---|---|
@@ -455,7 +455,7 @@ EQEmu server, `playprobe --move-test 1 --link-test 1 --loot 1 --destroy-test 1`:
 - **Links:** a said link (`make_item_link`, 8-digit body) comes back in the echoed OP_ChannelMessage; clicking it (OP_ItemLinkClick, hash 0) answers OP_ItemLinkResponse.
 - **Looting** an NPC corpse: OP_MoneyOnCorpse response 1 (no coin), the OP_LootRequest echo, OP_MoneyOnCorpse response 6, then OP_EndLootRequest → OP_LootComplete.
 
-### Merchants, NPC dialogue and trade (`net/merchant_packets.h`, `net/trade_packets.h`, `GameConnection` in `net/game_connection_commerce.cpp`, prices in `game/merchant.{h,cpp}`)
+### Merchants, NPC dialogue and trade (`net/merchant_packets.h`, `net/trade_packets.h`, `GameConnection` in `connection/game_connection_commerce.cpp`, prices in `game/merchant.{h,cpp}`)
 
 Only OP_ShopPlayerBuy/Sell (field copies) and OP_CancelTrade have a RoF2 translator; the rest use rof2_structs.h's layouts.
 
@@ -526,7 +526,7 @@ EQEmu server, `playprobe --shop/--hail/--handin/--trade-with/--trade-accept`, So
 | Personal trophies | `7697`, `08BF`, `4B65`, `51AE`, `756A` | Update personal trophy slots, active state and timer. Send slot and toggle actions when the server advertises support. |
 | Guild trophies | `7DB5`, `7DD2`, `7A41`, `039D`, `7C1D`, `378D` | Read the catalog and active benefits, coordinate the edit lock and save, send toggle requests, and report closure of the master window. |
 
-### Evolving items (`net/evolving_packets.h`, `net/game_connection_evolving.cpp`)
+### Evolving items (`net/evolving_packets.h`, `connection/game_connection_evolving.cpp`)
 
 `OP_EvolveItem` is `0x7cfb`. Actions 0 (progress) and 4 (Final Result) are in the item table above. Checked: EQEmu's RoF2 serializer; native handlers `0x6af8e0` (details), `0x6b0230` (selection/confirmation), `0x6b00b0` (confirmed transfer).
 
@@ -543,7 +543,7 @@ The details reply's header carries the original IDs; its serialized items are th
 
 There is no request nonce, so two replies for the same pair cannot be told apart (see `docs/unknowns.md`). The server rechecks on action 3 and reports through ordinary inventory updates and messages; nothing is applied to inventory in advance.
 
-### Bank, coin moves and stack splits (`GameConnection` in `net/game_connection_bank.cpp` and `net/game_connection_items.cpp`, rules in `game/bank.{h,cpp}`)
+### Bank, coin moves and stack splits (`GameConnection` in `connection/game_connection_bank.cpp` and `connection/game_connection_items.cpp`, rules in `game/bank.{h,cpp}`)
 
 The bank window opens locally. Its denomination exchange uses the banker change request and reply.
 
@@ -571,7 +571,7 @@ EQEmu server, `playprobe --bank any [--bank-keep 1]`, South Qeynos. 24 bank slot
 - Item moves between general, bank and shared bank, splits and merges: the server sends nothing back; a relog shows coin and items where the client put them.
 - Walking 40 units away closes the window with "Come back soon!".
 
-### Spells (`net/spell_packets.h`, `GameConnection` in `net/game_connection_spells.cpp`, rules and spell data in `game/spells.{h,cpp}`)
+### Spells (`net/spell_packets.h`, `GameConnection` in `connection/game_connection_spells.cpp`, rules and spell data in `game/spells.{h,cpp}`)
 
 Spell data: the client reads `spells_us.txt` (237 '^'-separated columns, `game::SpellTable`). The server's table decides; the client uses its copy only to gate casts and to label (names and messages).
 
@@ -617,7 +617,7 @@ The online client never finishes a cast itself: it gates the cast, starts its ca
    For [directional shadow step](../mechanics.md#directional-shadow-step) the successful Action also sends a ClientUpdate when the player moves.
 2. Buff. SpellBuff (88 B): u8 effect type, u8 level, u8, u8, f32 bard modifier, u32 spell, u32 duration tics, u32 caster, u32 num hits, f32 y, x, z, u32, i32 slot data[12]. Z→C fade 1 removes the slot (sent twice, the second with spell 0xffffffff); 2 refreshes it. RoF2 copies the whole `slot_data`; Hailstone keeps its local counters only on fade 2 + same spell + all `slot_data` zero (EQEmu always sends zeros), else overwrites.
 3. BuffCreate is the own buff window: slots 0..41 long, 42..61 short (song window), 62 discipline. EQEmu sends full lists at zone-in and on buff changes. The list has no `slot_data`, so counters are kept for spells still in the same slots, including single-type totals from the profile. Omitted slots are cleared on full lists. A change of spell discards the old caster. Each packet replaces the field it supplies, including a zero (unknown) id in `OP_Buff`. For a same-spell refresh Hailstone keeps the other packet’s caster field unless the new id or name contradicts it, including a switch between the player and another caster. Fades between an opening Action and its matching success suppress that cure's local prediction across updates (see [Cure counters](../mechanics.md#cure-counters)).
-4. LoadSpellSet is sent when a spell set is memorized (the spell book's sets, the gem menu, `/memspellset`; `net/game_connection_spell_sets.cpp`), forgetting the gems the set replaces.
+4. LoadSpellSet is sent when a spell set is memorized (the spell book's sets, the gem menu, `/memspellset`; `connection/game_connection_spell_sets.cpp`), forgetting the gems the set replaces.
 5. SpellEffect. Add: the effect's cast stage at once, stage 1 and stage 2 as their starts pass (`SpellEffectTimers`). Remove: the timers dropped and the emitters stopped. EQEmu sends a spell's nimbus (spells_new column 193) as {500, 0, 3000, 1, 1} when it is cast.
 
 #### Spells: observed sequences
@@ -634,7 +634,7 @@ EQEmu server, `playprobe --spells 1` with a level 1 human cleric:
 - **Forgetting** (right-click a gem): C→Z `OP_MemorizeSpell` {gem, spell, 2}; the echo empties the gem ("You forget %1.", 12496).
 - **Zone-in:** `OP_BuffCreate` {all 1}, then each buff that lands again as `OP_Action` ×2 + `OP_BuffCreate` + `OP_Damage`. Every 6 s, `OP_Buff` (fade 2) + `OP_BuffCreate` (all 0) refresh tics; EQEmu's `OP_Buff` carries all `slot_data` as zero (`rof2.cpp` `ENCODE(OP_Buff)` TODO; see note 2).
 
-### Groups (`net/group_packets.h`, `GameConnection` in `net/game_connection_group.cpp`, state in `game/group.{h,cpp}`)
+### Groups (`net/group_packets.h`, `GameConnection` in `connection/game_connection_group.cpp`, state in `game/group.{h,cpp}`)
 
 Server side: zone `Handle_OP_Group*` (client_packet.cpp), `Group::*` (groups.cpp), `Client::GroupFollow`, `SendGroupCreatePacket`, `SendGroupLeaderChangePacket`, `SendGroupJoinAcknowledge` (client.cpp), `ZoneDatabase::RefreshGroupFromDB`.
 
@@ -736,7 +736,7 @@ The client decides locally whether a skill may be used and sends one request; th
 | IncreaseStats | Z→C | 0x70a3 | 12 B: u32 spawn, u32 attribute (STR, DEX, AGI, STA, INT, WIS, CHA), i32 value. Positive local values replace the base attribute. Other IDs only report an outcome |
 | Track | both | 0x17e5 | C→Z empty (the tracking window asks for the list); Z→C the list (note 1) |
 
-1. Track Z→C: the list is decoded, sorted and filtered for the tracking window (`net/game_connection_tracking.cpp`). A first u32 of 0xff8b344f (`decode_track_reply_header`) is the tracking timer, not a list.
+1. Track Z→C: the list is decoded, sorted and filtered for the tracking window (`connection/game_connection_tracking.cpp`). A first u32 of 0xff8b344f (`decode_track_reply_header`) is the tracking timer, not a list.
 2. CancelSneakHide: the original (HandleWorldMessage @0x4c7623, @0x5319e0) answers only for the flags it holds:
    Send_OP_Hide @0x52b9e0 while hidden (OP_Hide {0}, type 3 when the visibility level changed, eqstr 12337), then
    @0x52bae0 while sneaking (eqstr 12338, type 15). Hailstone sends all three whatever its flags (a fixed RoF2
@@ -753,7 +753,7 @@ The client decides locally whether a skill may be used and sends one request; th
 | 0x2b10 | Z→C | Same layout. Prints the named character's expansions under the same visibility rule |
 | 0x7c23 | Z→C | u8 enable, 3 B padding, i32 feature mask. An enabled mask below 0x800 blocks fast regeneration |
 
-### Doors and ground objects (`net/door_packets.h`, `GameConnection` in `net/game_connection_doors.cpp`, rules in `game/doors.{h,cpp}`, drawing and collision in `app/world_objects.{h,cpp}`)
+### Doors and ground objects (`net/door_packets.h`, `GameConnection` in `connection/game_connection_doors.cpp`, rules in `game/doors.{h,cpp}`, drawing and collision in `app/world_objects.{h,cpp}`)
 
 | Packet | Dir | Opcode | Layout |
 |---|---|---|---|
@@ -815,7 +815,7 @@ For classic door actors whose visible triangles are passable, an authored WLD me
 in the same moving transform. Mouse clicks still hit the displayed mesh. Door-type movement filters still apply.
 A replacement spawn record refreshes the scene actor for that door ID, including its model and movement filter.
 
-### Alternate advancement, training, tradeskills and tasks (`net/aa_packets.h`, `net/training_packets.h`, `net/task_packets.h`, `GameConnection` in `net/game_connection_progress.cpp`, rules in `game/alt_adv.h`, `game/training.h`, `game/tasks.h`)
+### Alternate advancement, training, tradeskills and tasks (`net/aa_packets.h`, `net/training_packets.h`, `net/task_packets.h`, `GameConnection` in `connection/game_connection_progress.cpp`, rules in `game/alt_adv.h`, `game/training.h`, `game/tasks.h`)
 
 All tried live against an EQEmu server (playprobe `--aa`, `--aa-use`, `--train`, `--task`, `--task-cancel`, `--object`), except a successful combine and the bag (inventory container) path, which have unit tests only.
 
@@ -1061,7 +1061,7 @@ Earned notifications require a matching received PC spawn/name.
 
 Neither path changes own completion state.
 
-### Chat and slash commands (`game/slash_commands.{h,cpp}`, `net/game_connection_social.cpp`)
+### Chat and slash commands (`game/slash_commands.{h,cpp}`, `connection/game_connection_social.cpp`)
 
 #### Chat: matching a typed line
 
@@ -1340,7 +1340,7 @@ account fields. The reply has a 64-byte header and twelve 456-byte slots. `0x50f
 type to zero. Changes wait for a server list before showing the new history. The server resolves authorization
 and current record revisions. [Server petition and Soulmark protocol](https://github.com/EQEmu/EQEmu/pull/5151)
 
-### Duels, inspect and player commands (`net/player_packets.h`, `GameConnection` in `net/game_connection_player.cpp`, rules in `game/interact.{h,cpp}`)
+### Duels, inspect and player commands (`net/player_packets.h`, `GameConnection` in `connection/game_connection_player.cpp`, rules in `game/interact.{h,cpp}`)
 
 Tried live against EQEmu with two clients (playprobe `--duel`, `--duel-wait`, `--duel-decline`, `--inspect`, `--cmd`): challenge, accept and decline (the challenger can challenge again at once), inspect both ways, `/keys`, `/rewind`, `/corpse`, `/toggleinspect`, `/autosplit`, `/language`, `/bandolier`. A duel's end (death or despawn), `/surname` (needs level 20), `/corpsedrag`, `/shield` and books have unit tests only.
 
@@ -1536,7 +1536,7 @@ The local EQEmu draft supplies the form snapshot and a shared-task catalog throu
 - Its inbound decoders must use the native payload sizes above.
 - A withdrawal acknowledgement with the matching key removes the row; a refusal uses the all-ones key.
 
-### Bazaar and barter (`net/market_packets.h`, `GameConnection` in `net/game_connection_market.cpp`, rules in `game/bazaar.{h,cpp}`)
+### Bazaar and barter (`net/market_packets.h`, `GameConnection` in `connection/game_connection_market.cpp`, rules in `game/bazaar.{h,cpp}`)
 
 Tried live with two clients (a trader on a rug stall, type 155, and a shopper): Begin Trader, slot selection and price load, the search, Find Trader (the button's 15 s wait), a row's Buy, /offlinemode's refusal 771. Also with playprobe (`--shop-trader`, `--bazaar`, `--bazaar-buy`): the trader list, search, a shop, and a purchase without coin (sub action 7).
 
@@ -1637,7 +1637,7 @@ Closing it turns buyer mode off and saves them.
 - Sales and buys give or take the coin locally with sound 0x8a, as EQEmu sends no coin update.
 - Quantities: a sale or compensation item at most 20, a count 0..999, a price 1..1,000,000 per coin button (capped at 1,000,000,000 copper).
 
-### Mail (UCS; `net/chat_server.h`, `GameConnection` in `net/game_connection_mail.cpp`, rules in `game/mail.{h,cpp}`)
+### Mail (UCS; `net/chat_server.h`, `GameConnection` in `connection/game_connection_mail.cpp`, rules in `game/mail.{h,cpp}`)
 
 Tried live between two clients: send, new-mail notice, mailbox switch, headers, a body, delete.
 
@@ -1662,7 +1662,7 @@ Mail commands go on the chat session as OP_Mail with the mail command text, the 
 - The composition window's From is the current mailbox's address as MailLogin listed it.
 - The composition window opens and sends only with the membership feature 6.
 
-### Marketplace (`net/marketplace_packets.h`, `GameConnection` in `net/game_connection_marketplace.cpp`, rules in `game/marketplace.{h,cpp}`)
+### Marketplace (`net/marketplace_packets.h`, `GameConnection` in `connection/game_connection_marketplace.cpp`, rules in `game/marketplace.{h,cpp}`)
 
 The in-game store (CMarketplaceWnd). Unit-tested and mock-server tested; not tried live.
 
@@ -1729,7 +1729,7 @@ Opcodes the original sends that this client does not. They belong to the welcome
 
 Opcodes it accepts that this client ignores: 0x1eba (a funding preview's debug line), 0x3036, and the eight the original also ignores (0x1b5d, 0x1f6e, 0x20d9, 0x3042, 0x4ffc, 0x6e2a, 0x740d, 0x7aa9).
 
-### Personal tribute (`net/tribute_packets.h`, `GameConnection` in `net/game_connection_tribute.cpp`, windows in `app/lua_ui_progress.cpp`)
+### Personal tribute (`net/tribute_packets.h`, `GameConnection` in `connection/game_connection_tribute.cpp`, windows in `app/lua_ui_progress.cpp`)
 
 From EQEmu (zone/tribute.cpp and the RoF2 translator). Not tried live.
 
@@ -1781,7 +1781,7 @@ Two deliberate changes for safety:
 
 Session reset or a later guild-master open reply retires an unanswered request; there is no local timeout. Tests: decoder fuzz and mock tests.
 
-### Mercenaries (`game/mercenary.{h,cpp}`, `GameConnection` in `net/game_connection_merc.cpp`, windows in `app/lua_ui_merc.cpp`)
+### Mercenaries (`game/mercenary.{h,cpp}`, `GameConnection` in `connection/game_connection_merc.cpp`, windows in `app/lua_ui_merc.cpp`)
 
 Checked against 25 recorded vector files (`tests/merc_vectors_test.cpp`). Not tried live (the test server has `Mercs:AllowMercs` off).
 
@@ -1840,7 +1840,7 @@ The record holds 10 pairs; this client skips any further ones (stance count kept
 
 Ownership transfer: the server's offer (0x5df8, 28 B: sender, recipient, cost, alternate currency, 8 B, result) asks the recipient, whose answer goes back as 0x4333 with the result at +0x18 (0 accepted, 1 declined). The server's 0x4333 is the outcome: `Merc_HandleTransferResult` @0x565560 prints result 0..8 in colour 15, naming the recipient (+4): transferred, denied, not in your group, already at the maximum, transfer pending, requirements not met, membership level, both must be in fast regeneration mode, cannot transfer. The upgrade prompt is 0x69ca, answered with 0x6e9f.
 
-### Real estate: housing, guild halls, placed objects (`net/real_estate_packets.h`, `GameConnection` in `net/game_connection_real_estate.cpp`, state in `game/real_estate.{h,cpp}`)
+### Real estate: housing, guild halls, placed objects (`net/real_estate_packets.h`, `GameConnection` in `connection/game_connection_real_estate.cpp`, state in `game/real_estate.{h,cpp}`)
 
 None of these opcodes are in EQEmu's RoF2 table; a server with housing (such as Project Triune) sends them with the original's numbers.
 

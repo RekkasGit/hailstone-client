@@ -1,6 +1,6 @@
 # The content feed (client side)
 
-An extension past RoF2, for servers built for Hailstone. The server sends the game data its admin edits (database strings, spells, base data, skill caps, zone names) over the files of the player's game folder, at login and while playing. The contract between the two sides is the server's `docs/hailstorm/content-feed.md`; this page says what the client does with it. Code: `src/net/content_feed_packets.h` (the packets), `src/net/content_feed.h` (the transfer and the cache), `src/net/game_connection_content.cpp` (the connection's side).
+An extension past RoF2, for servers built for Hailstone. The server sends the game data its admin edits (database strings, spells, base data, skill caps, zone names) over the files of the player's game folder, at login and while playing. The contract between the two sides is the server's `docs/hailstorm/content-feed.md`; this page says what the client does with it. Code: `src/net/content_feed_packets.h` (the packets), `src/net/content_feed.h` (the transfer and the cache), `src/connection/game_connection_content.cpp` (the connection's side).
 
 ## When it is on
 
@@ -82,7 +82,7 @@ On the main thread, inside packet handling. The files stay the base; fed rows li
 | 2 spells | `<id>` | a copy of the spell table (`SpellTable::set_feed_line`), swapped in once per transfer. The line is read as `spells_us.txt`'s are, so the CRC OP_CastSpell carries is the file's for that line | the file's record, or the Unknown Spell |
 | 3 base data | `<level>:<class>` | the connection's `GameTables`, in place | `BaseData.txt`'s row, or none |
 | 4 skill caps | `<class>:<skill>` | the same, in place; levels past the row's count get cap 0 | `SkillCaps.txt`'s row |
-| 5 zones | `<zone id>` | `game::set_zone_name_override`: short name, long name and expansion, answered before the compiled zone table by every lookup in `game/zone_names.h`. The flags stay the table's | the table's names, or unknown |
+| 5 zones | `<zone id>` | `game::set_zone_name_override`: short name, long name and expansion, answered before the compiled zone table by every lookup in `assets/zone_names.h`. The flags stay the table's | the table's names, or unknown |
 | 6 policy | `1` | nothing at once: the store holds it, and with capability bit 1 it is the server's policy (below) | the server sets no policy |
 | 7 kit categories | `<category id>`, 1 to 31 | `GameConnection::kit_categories()`: the Fellowship window's campsite categories, in place of `Resources/campsitecategories.txt` while there is at least one. The payload is the label, 1 to 64 bytes with no NUL or line end (the server's own rule, so a label it applied is never dropped); another is skipped, and any other control character (a tab) is shown as a space. `kit_categories_serial()` moves with every change, and the window reads them again then, open or not | the category is gone; with none left, the file's categories |
 
@@ -119,7 +119,7 @@ Without bit 2 (a stock EQEmu server, or a Hailstorm server that does not offer i
 
 - OP_ZoneEntry still sends the checksums of the game folder's `spells_us.txt`, and the world login the checksums of `SkillCaps.txt` and `BaseData.txt`. The server ignores them for a feed client.
 - Fed spell ids are not limited to 45000 by the client; the server limits them.
-- Not checked: whether any window keeps text made from a zone's name (the map's zone finder, a cached HUD window) past a change. Lookups go through `game/zone_names.h` and see the new name; nothing was rekeyed on `zone_names_revision()` by this change.
+- Not checked: whether any window keeps text made from a zone's name (the map's zone finder, a cached HUD window) past a change. Lookups go through `assets/zone_names.h` and see the new name; nothing was rekeyed on `zone_names_revision()` by this change.
 
 ## Testing
 

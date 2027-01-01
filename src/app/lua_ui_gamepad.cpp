@@ -16,7 +16,7 @@
 #include "app/gamepad.h"
 #include "app/lua_ui.h"
 #include "core/lua_keep.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {

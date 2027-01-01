@@ -36,14 +36,14 @@
 #include "game/spell_effect_text.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/xtarget.h"
 #include "mq/buff_search.h"
 #include "mq/calc.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
 #include "nav/nav_control.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/local_time.h"
 
 namespace hailstone::mq {

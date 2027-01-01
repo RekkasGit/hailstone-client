@@ -24,7 +24,7 @@
 #include "ui/lua/window_replay.h"
 #include "core/log.h"
 #include "core/shared_file_cache.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/process.h"
 #include "render/actor_renderer.h"
 #include "render/flora_selection.h"

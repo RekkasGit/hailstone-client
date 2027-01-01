@@ -41,7 +41,7 @@
 #include "plugin/addon_bus.h"
 #include "plugin/lua_keep.h"
 #include "plugin/ui_bridge.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 #include "web/page_rules.h"
 

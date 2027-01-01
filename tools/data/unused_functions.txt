@@ -15,17 +15,17 @@ track_toggle_value src/game/option_commands.h
 refresh_if_moved src/game/player_path.h
 gem_timers_done src/game/spells.h
 trade_setting src/game/trade_rules.h
-seconds_log src/net/game_connection.h
+seconds_log src/connection/game_connection.h
 
 # Finished, not wired up yet
 # (docs/unknowns.md "Fog")
 set_area_fog src/game/sky_colours.h
 set_area_fog_colour src/game/sky_colours.h
 set_area_fog_density src/game/sky_colours.h
-dz_swap_player src/net/game_connection.h
-dz_player_list src/net/game_connection.h
-potion_belt_clear src/net/game_connection.h
-marketplace_select_row src/net/game_connection.h
+dz_swap_player src/connection/game_connection.h
+dz_player_list src/connection/game_connection.h
+potion_belt_clear src/connection/game_connection.h
+marketplace_select_row src/connection/game_connection.h
 encode_re_id_list src/net/real_estate_packets.h
 
 # Called by repositories that build on this code

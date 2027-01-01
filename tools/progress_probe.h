@@ -31,7 +31,7 @@
 
 #include "game/coords.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 
 namespace hailstone::probe {

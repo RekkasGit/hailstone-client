@@ -34,7 +34,7 @@
 #include "mq/tlo.h"
 #include "net/actor_bus.h"
 #include "net/actor_mesh.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/process.h"
 #include "plugin/native_plugins.h"
 #include "plugin/policy.h"

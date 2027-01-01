@@ -323,7 +323,7 @@ void ClientApp::update_box_display() {
             box_display_failed_ = true;
             return;
         }
-        // The copies read the window's own connection's game files rather than load their own (GameFiles, net/game_connection.h).
+        // The copies read the window's own connection's game files rather than load their own (GameFiles, connection/game_connection.h).
         net::ConnectionOptions copy_options;
         if (conn_) copy_options.files = conn_->game_files();
         box_copies_ = BoxCopies::open(game_, std::move(copy_options), error);

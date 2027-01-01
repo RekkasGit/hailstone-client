@@ -355,7 +355,7 @@ void ContentFeed::update(Clock::time_point now) {
     // packet, but the server drops a request its meter has no room to queue). A piece that is only late is not
     // timed by itself: it is queued behind the others, and asking again would queue a second copy behind it. Asked
     // for again in runs of neighbours; a piece asked kPieceRetries times is left to kStall, which ends a silent
-    // server's fetch (the way net/server_files.cpp asks its chunks again).
+    // server's fetch (the way connection/server_files.cpp asks its chunks again).
     if (now - last_asked_ < retry_wait()) return;
     last_asked_ = now;
     for (std::uint32_t i = 0; i < next_;) {

@@ -2,10 +2,10 @@
 
 #include <unordered_map>
 
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 
 namespace hailstone::game {
 

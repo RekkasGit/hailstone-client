@@ -17,8 +17,8 @@
 #include "assets/native_character.h"
 #include "core/byte_io.h"
 #include "core/log.h"
-#include "game/mechanics/anim_select.h"
-#include "game/race_models.h"
+#include "assets/animation_sequences.h"
+#include "assets/race_models.h"
 
 namespace hailstone::assets {
 

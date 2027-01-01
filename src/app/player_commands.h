@@ -12,7 +12,7 @@
 #include <string_view>
 #include <utility>
 
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::plugin { class Hooks; }
 

@@ -1,7 +1,8 @@
 #pragma once
 
+#include "assets/race_models.h"
 #include "game/eq_names.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/dev_screens.h"
 
 namespace hailstone::app {

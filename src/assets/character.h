@@ -896,7 +896,7 @@ private:
 void append_wld_mesh(const wld::WldFile& wld, const wld::Fragment& mesh, std::size_t bone_count,
                      std::int64_t owner, CharacterMesh& out);
 
-// The ActorClient fields the appearance functions read (game/actor_look.h) for `model` in appearance `a`; `data`
+// The ActorClient fields the appearance functions read (assets/actor_look.h) for `model` in appearance `a`; `data`
 // gives the new-armor filter (null: hero's forge hidden).
 game::ActorLook look_of(const CharacterModel& model, const game::Appearance& a, const game::AppearanceData* data);
 } // namespace detail
@@ -1044,7 +1044,7 @@ public:
     // armour and face textures, helm and robe meshes, tints, held items.
     // Cached per model and appearance.
     std::shared_ptr<const CharacterMesh> dress(const CharacterModel& model, const game::Appearance& appearance) const;
-    // PlayerClient_SetFHEB / SetFHEBColor (game/actor_look.h set_fheb, set_fheb_color) on `model` in appearance `a`:
+    // PlayerClient_SetFHEB / SetFHEBColor (assets/actor_look.h set_fheb, set_fheb_color) on `model` in appearance `a`:
     // whether the model took the feature (an IT part it has), with the features the call left written back into
     // `a` (src/assets/character_parts.cpp; the player customization window steps through them).
     std::uint32_t try_fheb(const CharacterModel& model, game::Appearance& a, std::uint32_t value, std::uint32_t type,
@@ -1181,7 +1181,7 @@ private:
     CharacterMesh dress_wld(const CharacterModel& model, const game::Appearance& a) const;
     CharacterMesh dress_eqg(const CharacterModel& model, const game::Appearance& a) const;
     // src/assets/character_parts.cpp: the original's ActorClient functions
-    // (game/actor_look.h) on Luclin-style models and on new (EQG) models of
+    // (assets/actor_look.h) on Luclin-style models and on new (EQG) models of
     // the classic races (Drakkin).
     friend class DressEnv;
     void dress_luclin(const CharacterModel& model, const game::Appearance& a, CharacterMesh& mesh) const;

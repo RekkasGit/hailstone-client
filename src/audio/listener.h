@@ -18,7 +18,7 @@
 //  - EqSoundManager::SetListenerEnvironmentLow / High / Outside give the SoundManager the zone's room type for that
 //    environment (+0xfe4 / +0xfe0 / +0xfe8: 12 / 2 / 19 unless SetCurrentZone's table at 0xac7b80 names the zone).
 //
-// Floats follow the x87 (game/mechanics/fpu.h): 24-bit precision in game.
+// Floats follow the x87 (core/fpu.h): 24-bit precision in game.
 
 #include <cstdint>
 #include <optional>
@@ -26,7 +26,7 @@
 #include <string_view>
 
 #include "audio/environment_presets.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::audio {
 

@@ -17,7 +17,7 @@
 #include "mq/parse.h"
 #include "mq/spawn_search.h"
 #include "mq/typed_escapes.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/policy.h"
 
 namespace hailstone::mq {

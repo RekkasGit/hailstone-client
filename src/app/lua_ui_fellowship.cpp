@@ -13,8 +13,8 @@
 #include "core/game_dir.h"
 #include "game/eq_names.h"
 #include "game/fellowship_categories.h"
-#include "game/zone_names.h"
-#include "net/game_connection.h"
+#include "assets/zone_names.h"
+#include "connection/game_connection.h"
 #include "platform/local_time.h"
 
 namespace hailstone::app {

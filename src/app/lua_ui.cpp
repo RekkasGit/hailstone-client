@@ -67,7 +67,7 @@
 #include "game/spell_gem.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/paths.h"
 #include "ui/layout_profile.h"
 #include "ui/settings_revision.h"

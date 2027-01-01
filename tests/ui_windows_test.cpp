@@ -45,7 +45,7 @@
 #include "mock_server/harness.h"
 #include "mq_test_world.h"
 #include "net/adventure_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/group_packets.h"
 #include "net/market_packets.h"
 #include "net/notice_packets.h"

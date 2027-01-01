@@ -35,7 +35,7 @@
 #include "mq/chat_text_filter.h"
 #include "ui/ui_ini.h"
 #include "core/game_dir.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/spell_packets.h"
 #include "net/zone_packets.h"
 #include "platform/local_time.h"

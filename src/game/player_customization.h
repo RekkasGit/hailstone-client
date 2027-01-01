@@ -20,7 +20,7 @@
 #include <utility>
 #include <vector>
 
-#include "game/actor_look.h"
+#include "assets/actor_look.h"
 #include "game/char_select_camera.h"
 
 namespace hailstone::game {

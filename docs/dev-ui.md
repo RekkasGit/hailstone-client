@@ -1636,7 +1636,7 @@ Gamepad's `lib/window.lua` bounds each panel's size and position to the viewport
 
 #### Spell sets
 
-Spell sets (`game/spell_sets.h`, `net/game_connection_spell_sets.cpp`) are the character ini's `[SpellLoadouts]` (`hotbuttons.ini`, via `ActionsUi`), memorized as `CSpellBookWnd::MemorizeSet` does; `/memspellset`.
+Spell sets (`game/spell_sets.h`, `connection/game_connection_spell_sets.cpp`) are the character ini's `[SpellLoadouts]` (`hotbuttons.ini`, via `ActionsUi`), memorized as `CSpellBookWnd::MemorizeSet` does; `/memspellset`.
 
 - Scripts: `hs.SpellSets`, `SaveSpellSet`, `MemorizeSpellSet`, `DeleteSpellSet`.
 - The books' set editors (Hailstone's own): `hs.SaveSpellSet(name, spells)` and `hs.EditSpellSet(n, name, spells)` save without memorizing. The ini is the same, so the stock client reads the sets.
@@ -2119,7 +2119,7 @@ LoadskinWnd (/loadskin) and LayoutCopyWindow (/copylayout).
 
 #### `lua_ui_names.cpp`
 
-NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `net/game_connection_names.cpp` (CNameChangeWnd and its copies).
+NameChangeWnd, NameChangePetWnd and NameChangeMercWnd over `connection/game_connection_names.cpp` (CNameChangeWnd and its copies).
 
 - The server's invitations (OP_InvokeNameChangeImmediate / Lazy, OP_InvokeChangePetName(Immediate), 0x63d7 / 0x4cd9 for the mercenary) open them with the reminder prompt unless `[Preferences] Disable*NameChangeReminder` is set; the immediate ones clear it.
 - `/changename`, `/changepetname`, `/changemercname` with no name open the manual prompt.

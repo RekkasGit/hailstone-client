@@ -15,10 +15,10 @@
 #include "app/customization_actor.h"
 #include "app/lua_ui_windows.h"
 #include "assets/character.h"
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 #include "game/char_create_look.h"
 #include "game/player_customization.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

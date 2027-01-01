@@ -14,7 +14,7 @@
 #include "core/game_dir.h"
 #include "game/collision.h"
 #include "game/mechanics/collision_movement.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "game_files.h"
 #include "scratch_dir.h"
 

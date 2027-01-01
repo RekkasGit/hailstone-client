@@ -24,7 +24,7 @@
 #include <string>
 #include <vector>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/precipitation.h"
 #include "net/precipitation_request.h"
 

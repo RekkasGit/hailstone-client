@@ -29,7 +29,7 @@
 #include "core/game_dir.h"
 #include "game/collision.h"
 #include "game/spells.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "mock_server/mock_eqemu.h"
 
 using namespace hailstone;

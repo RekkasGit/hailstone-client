@@ -40,8 +40,8 @@
 #include "core/log.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
-#include "game/appearance_data.h"
-#include "game/race_models.h"
+#include "assets/appearance_data.h"
+#include "assets/race_models.h"
 
 namespace hailstone::assets {
 

@@ -11,7 +11,7 @@
 #include "game/mq_colors.h"
 #include "mq/typed_escapes.h"
 #include "net/actor_mesh.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/policy.h"
 
 namespace hailstone::app {

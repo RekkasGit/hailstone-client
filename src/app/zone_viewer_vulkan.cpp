@@ -85,7 +85,7 @@
 #include "app/plate_test.h"
 #include "app/play_stage.h"
 #include "game/collision.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/sky_colours.h"
 #include "game/particles.h"
 #include "assets/spell_effects.h"

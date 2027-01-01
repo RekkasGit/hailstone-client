@@ -26,7 +26,7 @@
 #include "game/appearance.h"
 #include "game/sound_rules.h"
 #include "game/eq_names.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 
 using namespace hailstone;
 using namespace hailstone::assets;

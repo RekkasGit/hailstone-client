@@ -13,7 +13,7 @@
 #include "game/chat_windows.h"
 #include "game/mq_colors.h"
 #include "mq/chat_text_filter.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "render/device_recovery.h"
 #include "ui/ui_ini.h"
 #include "platform/open_folder.h"
@@ -1052,14 +1052,14 @@ void ClientApp::start_game(const net::WorldTicket& ticket) {
                          : server_profile_.id;
     copts.profile_id = files_profile_;
     copts.bank_snapshot_file = true; // the bank as last seen, in the character's bank.dat
-    // A saved server's client files come at the first zone-in, into its assets/ (net/server_files.h).
+    // A saved server's client files come at the first zone-in, into its assets/ (connection/server_files.h).
     if (!server_profile_.id.empty()) {
         copts.server_files_dir = profile_dir(server_profile_.id, login_view_.servers_dir);
         // A server file the asset folder already has, byte for byte, is read from there instead of downloaded.
         copts.server_files_asset_folder = [this](std::string_view name) { return game_.find_below_overlay(name); };
         // The asset folder's hashes, shared by every server (one that differs from a server's is not hashed again).
         copts.server_files_hash_cache = platform::cache_dir() / "asset_folder_hashes.txt";
-        // Bounds on what the server may make this write (net/server_files.h), in MB; 0 or less keeps the default.
+        // Bounds on what the server may make this write (connection/server_files.h), in MB; 0 or less keeps the default.
         auto mb = [&](std::string_view key, std::uint64_t fallback) {
             const int v = config_.get_int(key, 0);
             return v > 0 ? static_cast<std::uint64_t>(v) << 20 : fallback;

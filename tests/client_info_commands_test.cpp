@@ -1,4 +1,4 @@
-// The original's client, help and report commands (net/game_connection_client.cpp, app/client_app_info.cpp,
+// The original's client, help and report commands (connection/game_connection_client.cpp, app/client_app_info.cpp,
 // game/output_file.h): the packets, /outputfile's files, and against the mock EQEmu /report, /guidehelp, /uptime,
 // /veteranReward, /acompare, /help and /autojoin.
 

@@ -23,7 +23,7 @@
 #include "game/hotbuttons.h"
 #include "game/lua_social.h"
 #include "mq/lua_mq.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;

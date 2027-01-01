@@ -5,7 +5,7 @@
 
 #include "game/mechanics/controls.h"
 
-// Works at the x87's precision (game/mechanics/fpu.h). A value loaded for
+// Works at the x87's precision (core/fpu.h). A value loaded for
 // arithmetic is a quiet double; a float used as a memory operand is X87(float).
 
 namespace hailstone::game::mechanics {

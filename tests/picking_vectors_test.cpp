@@ -11,7 +11,7 @@
 
 #include "game/clicks.h"
 #include "game/picking.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "vector_files.h"
 
 using namespace hailstone::game;

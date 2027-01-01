@@ -14,6 +14,7 @@
 
 #include "core/server_profile.h"
 #include "core/config.h"
+#include "assets/race_models.h"
 #include "game/eq_names.h"
 #include "platform/open_folder.h"
 #include "scratch_dir.h"

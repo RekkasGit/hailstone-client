@@ -2,7 +2,7 @@
 #include <doctest/doctest.h>
 
 #include "game/mounts.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/targeting.h"
 #include "game/world_state.h"
 
