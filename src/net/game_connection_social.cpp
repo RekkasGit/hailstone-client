@@ -48,6 +48,10 @@ namespace {
 constexpr std::string_view kAutosplitSection = "Hailstone";
 constexpr std::string_view kAutosplitKey = "Autosplit";
 
+bool soulmark_handler(std::string_view handler) {
+    return handler == "Cmd_inquire" || handler == "Cmd_praise" || handler == "Cmd_warn";
+}
+
 void copy_layout_chat_colors(const IniFile& source, IniFile& destination) {
     constexpr std::string_view section = "TextColors";
     for (int number = 1; number <= game::kChatUserColorCount; ++number) {
@@ -379,6 +383,13 @@ bool GameConnection::soulmark_command(std::string_view handler, std::string_view
     return true;
 }
 
+bool GameConnection::reads_staff_command(std::string_view line) const {
+    if (player_is_gm()) return true;
+    if (!can_use_petitions()) return false;
+    const auto staff = game::find_slash_command(game::next_cmd_arg(line), true, files_ ? &files_->strings : nullptr);
+    return staff && soulmark_handler(game::slash_commands()[*staff].handler);
+}
+
 void GameConnection::send_command(const std::string& typed, CommandSource source) {
     if (iequals(typed, "/chatcopy off")) {
         chat_copy_recipient_.clear();
@@ -387,6 +398,9 @@ void GameConnection::send_command(const std::string& typed, CommandSource source
         return;
     }
     std::string line = typed;
+    // A shortened added command is written whole before anything reads the line.
+    if (options_.hooks)
+        line = options_.hooks->with_whole_command(line, reads_staff_command(line), files_ ? &files_->strings : nullptr);
     // Plugin commands and line filters first (plugin/hooks.h): they can take any line, the client's commands too.
     if (options_.hooks && options_.hooks->command(line, [this](std::string_view name) { return allow_server_command(name); }))
         return;
@@ -426,8 +440,7 @@ void GameConnection::send_command(const std::string& typed, CommandSource source
         if (can_use_petitions()) {
             if (const auto staff = game::find_slash_command(cl.word, true, &files_->strings)) {
                 const auto& command = game::slash_commands()[*staff];
-                if (command.handler == std::string_view("Cmd_inquire") || command.handler == std::string_view("Cmd_praise") ||
-                    command.handler == std::string_view("Cmd_warn")) {
+                if (soulmark_handler(command.handler)) {
                     if (allow_server_command(command.name) && !pstatus_.dead) soulmark_command(command.handler, rest);
                     return;
                 }
@@ -2595,7 +2608,12 @@ void GameConnection::send_chat_server_message(const std::string& text, bool via_
             m.message += game::encode_chat_percents(std::string_view(text).substr(body), kChannelMessageMaxText - body);
         }
         if (!send_zone(encode(m))) return;
-        if (chat_body && separator != std::string::npos) addon_ucs_sends_.note_send(session_now_ms());
+        if (chat_body && separator != std::string::npos) {
+            addon_ucs_sends_.note_send(session_now_ms());
+            // A successful zone relay says nothing about delivery by UCS. Keep the RoF2 send, never replay it.
+            if (!chat_server_connected() && separator + 1 < text.size())
+                show_chat_unfiltered("Channel chat is offline. Your message may not be delivered.", 15);
+        }
         // A player joining by name (possibly with a password) takes precedence over
         // an outstanding automatic request. UCS lists do not identify the requester.
         if (!addon_ucs_.rooms.empty() && iequals(std::string_view(text).substr(0, 6), "[join ")) {
@@ -2940,7 +2958,19 @@ void GameConnection::update_chat_server() {
     if (!chat_server_) return;
     chat_server_->update();
     while (auto e = chat_server_->poll()) handle_chat_server_event(*e);
-    if (chat_server_->connected()) chat_server_refresh_requested_ = false;
+    // Hailstone: report one outage across login retries and key refreshes. The original drops a lost proxy
+    // silently. Only an authenticated login restores chat, and it restores only the saved autojoin list.
+    if (chat_server_->connected()) {
+        chat_server_refresh_requested_ = false;
+        if (std::exchange(channel_chat_, ChannelChat::Online) == ChannelChat::Unavailable)
+            show_chat_unfiltered("Channel chat is back. Check /list and use /join for any missing channels.");
+    } else if (state_ != ConnectionState::Disconnected && channel_chat_ != ChannelChat::Unavailable &&
+               (channel_chat_ == ChannelChat::Online || chat_server_->needs_connection_info())) {
+        const bool lost = channel_chat_ == ChannelChat::Online;
+        channel_chat_ = ChannelChat::Unavailable;
+        show_chat_unfiltered(lost ? "Channel chat disconnected. You may miss messages."
+                                  : "Channel chat is unavailable. You may miss messages.", 15);
+    }
     if (chat_server_->needs_connection_info() && in_zone_before_exit() && !chat_server_refresh_requested_) {
         // Let ordinary transport retries finish first. A successful login or a new zone allows another query.
         chat_server_refresh_requested_ = send_zone(make_empty(Op::QueryUCSServerStatus));

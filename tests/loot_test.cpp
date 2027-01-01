@@ -281,6 +281,31 @@ TEST_CASE("loot: a dropped close remains retryable and guards against reentry fr
     CHECK(end_loot_requests(rig) == std::vector<std::uint32_t>{corpse});
 }
 
+TEST_CASE("loot: /hidecorpses looted mirrors DeleteSpawn to zone_packet_tap when items remain") {
+    std::vector<std::uint32_t> tapped_deletes;
+    ConnectionOptions options = quick_options();
+    options.zone_packet_tap = [&](const AppPacket& p) {
+        if (from_wire(p.opcode) == Op::DeleteSpawn) {
+            if (auto id = decode_delete_spawn(p)) tapped_deletes.push_back(*id);
+        }
+    };
+    Rig rig(MockConfig::standard(), options);
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    conn.set_client_option_for_session(game::ClientOption::HideCorpses,
+                                       static_cast<int>(game::HideCorpseMode::Looted));
+    const std::uint32_t corpse = add_corpse(conn, 5.0f);
+    conn.loot(corpse);
+    conn.receive_zone_packet_for_test(money(1));
+    conn.receive_zone_packet_for_test(loot_item_packet(23, "Cloth Cap"));
+    conn.receive_zone_packet_for_test(money(6));
+    REQUIRE(conn.world().spawns.contains(corpse));
+
+    conn.end_loot();
+    CHECK_FALSE(conn.world().spawns.contains(corpse));
+    CHECK(tapped_deletes == std::vector<std::uint32_t>{corpse});
+}
+
 TEST_CASE("loot: Loot All waits for every item, then closes the window after the last answer") {
     Rig rig(MockConfig::standard());
     auto& conn = rig.conn;

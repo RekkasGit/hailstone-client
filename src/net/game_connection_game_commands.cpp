@@ -347,6 +347,9 @@ void GameConnection::hide_looted_corpse() {
     spawn_leaving(corpse);
     world_.spawns.erase(corpse);
     ++world_.spawn_set_serial;
+    // Mirror the local hide to any attached box display and its catch-up stream so the corpse leaves there too
+    // even when the server ignores OP_HideCorpse for a corpse with items left on it.
+    if (!observing_ && options_.zone_packet_tap) options_.zone_packet_tap(encode_delete_spawn(corpse));
 }
 
 void GameConnection::decaycorpse_command() {

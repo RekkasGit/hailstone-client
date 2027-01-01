@@ -1785,7 +1785,9 @@ int h_command_exists(void* h, const char* name) {
     if (n.size() < 2 || n.find_first_of(" \t") != std::string::npos) return HAILSTONE_COMMAND_NONE;
     if (l.host->env.hooks->has_command(n)) return HAILSTONE_COMMAND_ADDED;
     const net::GameConnection* c = connection_of(l);
-    if (game::find_slash_command(n, c && c->player_is_gm(), c ? &c->strings() : nullptr)) return HAILSTONE_COMMAND_GAME;
+    if (game::find_slash_command(n, c && c->reads_staff_command(n), c ? &c->strings() : nullptr))
+        return HAILSTONE_COMMAND_GAME;
+    if (added_command_for(n, l.host->env.hooks->commands())) return HAILSTONE_COMMAND_ADDED;
     return HAILSTONE_COMMAND_NONE;
 }
 

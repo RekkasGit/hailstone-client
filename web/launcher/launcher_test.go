@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -663,5 +664,57 @@ func TestPlaces(t *testing.T) {
 	put(t, root+"/ui/modern/ui.ini", "")
 	if got := findPlaces(root+"/Hailstone.app/Contents/MacOS/Hailstone", "/config"); got != (places{inside, root}) {
 		t.Errorf("an app in its folder: %v", got)
+	}
+}
+
+func TestOwnAddress(t *testing.T) {
+	for host, want := range map[string]bool{
+		"127.0.0.1:8768":            true,
+		"127.0.0.1:0":               false,
+		"127.0.0.1":                 false,
+		"127.0.0.1:8768@other.test": false,
+		"127.0.0.1:1@other.test:80": false,
+		"127.0.0.1:%zz":             false,
+		"127.0.0.10:8768":           false,
+		"[::1]:8768":                false,
+		"other.test:8768":           false,
+		"":                          false,
+	} {
+		if got := ownAddress(host); got != want {
+			t.Errorf("%q: %v", host, got)
+		}
+	}
+}
+
+func TestKeptPortsAreCapped(t *testing.T) {
+	r := newRig(t)
+	r.s.links.limit = 2
+	_, at := gameServer(t)
+	for i := range 5 {
+		p := r.page("/udp", "hailstone-"+strings.Repeat(fmt.Sprintf("%02x", i), 16))
+		p.send(0x80|opBinary, datagram(at, "hi"))
+		time.Sleep(20 * time.Millisecond)
+		p.conn.Close()
+		time.Sleep(50 * time.Millisecond)
+	}
+	r.s.links.mutex.Lock()
+	defer r.s.links.mutex.Unlock()
+	if n := len(r.s.links.byName); n > 2 {
+		t.Errorf("%d kept, the limit is 2", n)
+	}
+}
+
+func TestMayChangeTrailingDotsAndMoreProgram(t *testing.T) {
+	d, err := openDataFolder(t.TempDir(), []string{"launcher.run"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"launcher.run.", "launcher.run ", "x.hta", "x.wsf.", "x.cpl", "x.msc"} {
+		if d.mayChange(name) == nil {
+			t.Errorf("%q may be changed", name)
+		}
+	}
+	if err := d.mayChange("notes.txt"); err != nil {
+		t.Errorf("notes.txt: %v", err)
 	}
 }

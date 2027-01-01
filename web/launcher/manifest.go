@@ -86,7 +86,8 @@ func parseManifest(text, key, platform string) (*manifest, error) {
 			}
 			p := &updatePackage{file: f[5]}
 			hash, err := hex.DecodeString(f[4])
-			if p.size, _ = strconv.ParseInt(f[3], 10, 64); err != nil || len(hash) != len(p.sha256) || p.size <= 0 {
+			size, sizeErr := strconv.ParseInt(f[3], 10, 64)
+			if p.size = size; err != nil || sizeErr != nil || len(hash) != len(p.sha256) || p.size <= 0 {
 				return nil, bad
 			}
 			copy(p.sha256[:], hash)

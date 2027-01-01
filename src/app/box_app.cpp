@@ -819,6 +819,8 @@ void BoxLogin::start_automation() {
     aenv.server_name = [this] { return world_name_; };
     aenv.wake = &wake_;
     aenv.actors_network = setup_.actors_network.value_or(config.get("actors.network").value_or("local") != "off");
+    aenv.broadcast_network =
+        setup_.broadcast_network.value_or(config.get("broadcast.network").value_or("local") != "off");
     aenv.account_name = [this] { return setup_.username; };
     aenv.server_profile = [this] { return setup_.profile_id; };
     aenv.profile_name = [this] { return setup_.profile_name; };
@@ -858,6 +860,13 @@ void BoxLogin::start_automation() {
         else if (const auto path = ui::ui_image_path(game_relative)) t = textures_->game_file(*path);
         if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
         return mq::ScriptTexture{t->id, t->width, t->height};
+    };
+    aenv.script_texture_animation = [this](std::string_view name, int cell) -> std::optional<mq::ScriptAnimationCell> {
+        if (!textures_) return std::nullopt;
+        const auto img = textures_->animation_cell(name, cell);
+        if (!img || !ui::texture_id_live(img->cell.id)) return std::nullopt;
+        return mq::ScriptAnimationCell{img->cell.id, img->cell.u0, img->cell.v0, img->cell.u1, img->cell.v1,
+                                       img->width,   img->height};
     };
     // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
     aenv.look = [this](float angle) {
@@ -1730,9 +1739,13 @@ void BoxLogin::run_display_command(const net::box::Header& h, const net::box::Co
         // /debug_ and /perf hooks: app/box_view_input.h box_line_home) goes back to it; the rest runs as the window
         // runs a typed line (its submit_chat): the plugins' and scripts' commands first (the hooks), then the game's.
         // What it says comes back as the box's chat lines (3c).
-        if (box_line_home(c.text, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Display) {
-            if (!send_display_request({net::box::DisplayRequestKind::RunLine, 0, c.text}))
-                log::info("box: a line of the display's not sent back to it: {}", c.text);
+        // A shortened command is written whole first, so the display gets its own ("/screens") by their names.
+        if (const std::string line = automation_ ? automation_->hooks().with_whole_command(
+                                                       c.text, conn_->reads_staff_command(c.text), &conn_->strings())
+                                                 : c.text;
+            box_line_home(line, conn_->player_is_gm(), &conn_->strings()) == BoxLineHome::Display) {
+            if (!send_display_request({net::box::DisplayRequestKind::RunLine, 0, line}))
+                log::info("box: a line of the display's not sent back to it: {}", line);
             break;
         }
         conn_->send_command(c.text);

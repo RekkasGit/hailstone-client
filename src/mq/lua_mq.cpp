@@ -502,8 +502,23 @@ int l_cmd(lua_State* L) {
     if (s.dry) {
         plugin::cxx_guard(L, [&] {
             std::string line(given, len);
-            if ((s.caps & plugin::kCapRead) && !lower(line).starts_with("/noparse")) line = parse_macro_data(ctx_of(L), line);
-            std::uint32_t needs = plugin::command_caps(line);
+            const auto& ctx = ctx_of(L);
+            const net::GameConnection* conn = ctx.conn;
+            // (A shortened command is read, and needs, as the whole one; the list shows it as given.)
+            const auto whole = [&] {
+                return s.host->env.hooks
+                           ? s.host->env.hooks->with_whole_command(line, conn && conn->reads_staff_command(line),
+                                                                   conn ? &conn->strings() : nullptr)
+                           : line;
+            };
+            if ((s.caps & plugin::kCapRead) && !lower(whole()).starts_with("/noparse")) line = parse_macro_data(ctx, line);
+            const std::string resolved = whole();
+            std::string_view word = resolved;
+            while (!word.empty() && word.front() == ' ') word.remove_prefix(1);
+            word = word.substr(0, word.find(' '));
+            const std::uint32_t needs = s.host->env.hooks && s.host->env.hooks->has_command(word)
+                                            ? s.host->env.hooks->command_required(word)
+                                            : plugin::command_caps(resolved, conn ? &conn->strings() : nullptr);
             if ((s.caps & needs) != needs) line += "    (blocked: needs '" + plugin::caps_text(needs & ~s.caps) + "')";
             s.dry->push_back(std::move(line));
         });
@@ -1335,6 +1350,138 @@ int l_create_texture(lua_State* L) {
     return 1;
 }
 
+// anim:_resolve() of an mq.FindTextureAnimation handle: asks the client each draw so device resets and cache
+// evictions never leave a stale texture ID. Returns (texId, u0, v0, u1, v1, width, height) or nil.
+int l_animation_resolve(lua_State* L) {
+    const Script& s = Script::of(L);
+    if (!lua_istable(L, 1)) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_getfield(L, 1, "_name");
+    const char* name = lua_tostring(L, -1);
+    lua_getfield(L, 1, "_cell");
+    const int cell = static_cast<int>(lua_tointeger(L, -1));
+    lua_pop(L, 2);
+    std::optional<ScriptAnimationCell> c;
+    plugin::cxx_guard(L, [&] {
+        if (!s.host->env.texture_animation || !name) return;
+        c = s.host->env.texture_animation(name, cell);
+    });
+    if (!c || !c->id) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlightuserdata(L, c->id);
+    lua_pushnumber(L, c->u0);
+    lua_pushnumber(L, c->v0);
+    lua_pushnumber(L, c->u1);
+    lua_pushnumber(L, c->v1);
+    lua_pushinteger(L, c->width);
+    lua_pushinteger(L, c->height);
+    return 7;
+}
+
+int l_animation_set_cell(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    const lua_Integer cell = luaL_optinteger(L, 2, 0);
+    lua_pushinteger(L, cell);
+    lua_setfield(L, 1, "_cell");
+    return 0;
+}
+
+int l_animation_get_cell(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_getfield(L, 1, "_cell");
+    return 1;
+}
+
+int l_animation_get_name(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_getfield(L, 1, "_name");
+    return 1;
+}
+
+int l_animation_get_size_x(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_getfield(L, 1, "_w");
+    return 1;
+}
+
+int l_animation_get_size_y(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_getfield(L, 1, "_h");
+    return 1;
+}
+
+int l_animation_get_size(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TTABLE);
+    lua_getfield(L, 1, "_w");
+    const lua_Integer w = lua_tointeger(L, -1);
+    lua_getfield(L, 1, "_h");
+    const lua_Integer h = lua_tointeger(L, -1);
+    lua_pop(L, 2);
+    lua_createtable(L, 0, 4);
+    lua_pushinteger(L, w);
+    lua_setfield(L, -2, "x");
+    lua_pushinteger(L, h);
+    lua_setfield(L, -2, "y");
+    lua_pushinteger(L, w);
+    lua_setfield(L, -2, "cx");
+    lua_pushinteger(L, h);
+    lua_setfield(L, -2, "cy");
+    return 1;
+}
+
+int l_animation_get_texture_id(lua_State* L) {
+    if (l_animation_resolve(L) == 1) return 1;
+    lua_pop(L, 6);
+    return 1;
+}
+
+// mq.FindTextureAnimation(name): MQ's CTextureAnimation handle for a stock UI animation (A_DragItem, A_SpellIcons,
+// A_SpellGems, A_RecessedBox, or any <Ui2DAnimation> in uifiles/default/EQUI_*.xml), for ImGui.DrawTextureAnimation.
+// Returns nil when the animation is not found.
+int l_find_texture_animation(lua_State* L) {
+    const char* name = luaL_checkstring(L, 1);
+    const Script& s = Script::of(L);
+    std::optional<ScriptAnimationCell> c;
+    plugin::cxx_guard(L, [&] {
+        if (!s.host->env.texture_animation) return;
+        c = s.host->env.texture_animation(name, 0);
+    });
+    if (!c) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_createtable(L, 0, 11);
+    lua_pushstring(L, name);
+    lua_setfield(L, -2, "_name");
+    lua_pushinteger(L, 0);
+    lua_setfield(L, -2, "_cell");
+    lua_pushinteger(L, c->width);
+    lua_setfield(L, -2, "_w");
+    lua_pushinteger(L, c->height);
+    lua_setfield(L, -2, "_h");
+    lua_pushcfunction(L, l_animation_set_cell);
+    lua_setfield(L, -2, "SetTextureCell");
+    lua_pushcfunction(L, l_animation_get_cell);
+    lua_setfield(L, -2, "GetCurCell");
+    lua_pushcfunction(L, l_animation_get_name);
+    lua_setfield(L, -2, "GetName");
+    lua_pushcfunction(L, l_animation_get_size_x);
+    lua_setfield(L, -2, "GetSizeX");
+    lua_pushcfunction(L, l_animation_get_size_y);
+    lua_setfield(L, -2, "GetSizeY");
+    lua_pushcfunction(L, l_animation_get_size);
+    lua_setfield(L, -2, "GetSize");
+    lua_pushcfunction(L, l_animation_get_texture_id);
+    lua_setfield(L, -2, "GetTextureID");
+    lua_pushcfunction(L, l_animation_resolve);
+    lua_setfield(L, -2, "_resolve");
+    return 1;
+}
+
 // Whether "A.lua" and a new "a.lua" are one file (the usual volumes of Windows and macOS).
 #if defined(_WIN32) || defined(__APPLE__)
 inline constexpr bool kNamesIgnoreCase = true;
@@ -2094,6 +2241,28 @@ function ImGui.ImageButton(id, tex, size, uv0, uv1)
     local u1, v1 = vec2(uv1, 1, 1)
     return ui.ImageButton(id, tex, w, h, u0, v0, u1, v1)
 end
+-- MQ's ImGui.DrawTextureAnimation(anim [, w [, h]]) (lua_ImGuiCustom.cpp): draws the current cell of an
+-- mq.FindTextureAnimation handle. Accepts (anim), (anim, size), (anim, w, h) or (anim, ImVec2).
+function ImGui.DrawTextureAnimation(anim, w, h)
+    local tex, u0, v0, u1, v1, aw, ah
+    if type(anim) == 'table' and type(anim._resolve) == 'function' then
+        tex, u0, v0, u1, v1, aw, ah = anim:_resolve()
+    end
+    local dw, dh
+    if type(w) == 'table' then
+        dw, dh = vec2(w, aw or 0, ah or 0)
+    elseif type(w) == 'number' then
+        dw = w
+        dh = type(h) == 'number' and h or w
+    else
+        dw, dh = aw or 0, ah or 0
+    end
+    if not tex then
+        if dw > 0 and dh > 0 then ui.Dummy(dw, dh) end
+        return
+    end
+    ui.Image(tex, dw, dh, u0, v0, u1, v1)
+end
 -- MQ's TreeNode(label) and TreeNode(str_id, fmt, ...), TreeNodeEx(label [, flags]) and TreeNodeEx(str_id, flags, fmt,
 -- ...) (lua_ImGuiWidgets.cpp): with a format, the node's id is str_id's alone (after '###') and the text it shows is
 -- the format's. An id that is not a string (MQ's pointer form) is the value's tostring.
@@ -2416,7 +2585,8 @@ bool ScriptHost::Impl::open_state(Script& sc, std::string& why) {
              {"exit", l_exit}, {"event", l_event}, {"unevent", l_unevent}, {"flushevents", l_flushevents},
              {"_next_event", l_next_event}, {"bind", l_bind}, {"unbind", l_unbind},
              {"getAllSpawns", l_get_all_spawns}, {"_write_config", l_write_config}, {"_dry", l_dry},
-             {"addon", l_addon}, {"_in_actor", l_in_actor}, {"CreateTexture", l_create_texture}}) {
+             {"addon", l_addon}, {"_in_actor", l_in_actor}, {"CreateTexture", l_create_texture},
+             {"FindTextureAnimation", l_find_texture_animation}}) {
         lua_pushcfunction(L, fn);
         lua_setfield(L, -2, n);
     }

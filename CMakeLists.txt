@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 # The oldest macOS a build runs on (set before project()). 13.3 is the first whose libc++ formats floating-point
 # numbers (std::format of a float, std::to_chars), which the client uses; the bundled MoltenVK needs 12.0.
 set(CMAKE_OSX_DEPLOYMENT_TARGET "13.3" CACHE STRING "The oldest macOS the build runs on")
-project(hailstone VERSION 0.7.8 LANGUAGES C CXX)
+project(hailstone VERSION 0.8.0 LANGUAGES C CXX)
 # The release's pre-release label (SemVer: "0.1.0-alpha"); empty for a final release. With the version it is what the
 # updater compares against a release's manifest (core/version.h, docs/updater.md), so change both with each release.
 set(HAILSTONE_VERSION_LABEL "beta")
@@ -576,8 +576,10 @@ add_library(hailstone_engine STATIC
   src/net/chat_server.cpp
   src/net/actor_bus.cpp
   src/net/actor_mesh.cpp
+  src/net/broadcast_message.cpp
   src/game/social.cpp
   src/game/pings.cpp
+  src/game/broadcast_filter.cpp
   src/game/server_ext.cpp
   src/game/server_ext_chain.cpp
   src/game/chat_text.cpp
@@ -911,6 +913,7 @@ add_library(hailstone_engine STATIC
   src/ui/layout_profile.cpp
   src/app/lua_ui.cpp
   src/app/automation.cpp
+  src/app/broadcast_commands.cpp
   src/app/autoexec.cpp
   src/app/navigator.cpp
   src/app/guide_path.cpp
@@ -1082,7 +1085,7 @@ add_custom_target(hailstone_build_info
   BYPRODUCTS ${PROJECT_BINARY_DIR}/generated/build_info.inc
   COMMENT "Build version")
 add_dependencies(hailstone_runtime hailstone_build_info)
-set_source_files_properties(src/core/build_info.cpp PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/generated/build_info.inc)
+set_source_files_properties(src/core/build_info.cpp src/app/updater.cpp PROPERTIES OBJECT_DEPENDS ${PROJECT_BINARY_DIR}/generated/build_info.inc)
 target_include_directories(hailstone_engine PRIVATE ${PROJECT_BINARY_DIR}/generated)
 # Lua 5.5.1 (third_party/lua, MIT), for the Lua UI (src/ui/lua): compiled as C.
 file(GLOB HAILSTONE_LUA_SOURCES CONFIGURE_DEPENDS third_party/lua/*.c)
@@ -1993,6 +1996,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/box_catchup_test.cpp
     tests/mq_lua_test.cpp
     tests/actors_test.cpp
+    tests/broadcast_test.cpp
     tests/mq_script_path_test.cpp
     tests/mq_event_pattern_test.cpp
     tests/lua_social_test.cpp

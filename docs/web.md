@@ -216,7 +216,8 @@ Who may use it, and for what:
   (`--host-name` adds one). Another site the player visits cannot use it.
 - Only an address the page has sent to may answer.
 - A page on another computer needs HTTPS (the browser starts the client only in a secure context), so put a proxy that
-  has a certificate in front of it. The login packet's encryption is the protocol's own and is weak.
+  has a certificate in front of it, and start `serve.py` with `--https`: the `Origin`'s scheme must match too, so an
+  `http://` page of the same name (one an attacker on the network serves) cannot use the gateway. The login packet's encryption is the protocol's own and is weak.
 
 **A lost connection.** The game server knows a player by the address the gateway sends from. So the page gives each
 WebSocket a random name (the subprotocol `hailstone-<32 hex digits>`), and the gateway keeps that name's UDP sockets

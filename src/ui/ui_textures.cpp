@@ -673,10 +673,13 @@ std::optional<int> UiTextures::grid_cells(std::string_view name) {
     if (!animations_loaded_) load_skin();
     auto it = grids_.find(std::string(name));
     if (it == grids_.end()) return std::nullopt;
-    const Grid& g = it->second;
-    const Frame& f = g.frames.front();
-    if (g.cell_w <= 0 || g.cell_h <= 0) return 0;
-    const std::int64_t cells = std::int64_t{f.w / g.cell_w} * (f.h / g.cell_h) * static_cast<std::int64_t>(g.frames.size());
+    return it->second.cell_count();
+}
+
+int UiTextures::Grid::cell_count() const {
+    const Frame& f = frames.front();
+    if (cell_w <= 0 || cell_h <= 0) return 0;
+    const std::int64_t cells = std::int64_t{f.w / cell_w} * (f.h / cell_h) * static_cast<std::int64_t>(frames.size());
     return static_cast<int>(std::clamp<std::int64_t>(cells, 0, std::numeric_limits<int>::max()));
 }
 
@@ -699,6 +702,44 @@ std::optional<UiTextures::Cell> UiTextures::grid_cell(std::string_view name, int
     out.u1 = static_cast<float>((static_cast<double>(f.x) + c->x + g.cell_w) / t->width);
     out.v1 = static_cast<float>((static_cast<double>(f.y) + c->y + g.cell_h) / t->height);
     return out;
+}
+
+std::optional<UiTextures::AnimationImage> UiTextures::animation_cell(std::string_view name, int cell) {
+    if (!animations_loaded_) load_skin();
+    // Like spell_icon and gem_icon, fall back to the stock sheets when the skin has no countable cells.
+    if (auto it = grids_.find(std::string(name)); it != grids_.end() && it->second.cell_count() > 0) {
+        const Grid& g = it->second;
+        const Frame& first = g.frames.front();
+        const auto c = grid_index_cell(cell, static_cast<int>(g.frames.size()), first.w, first.h, g.cell_w, g.cell_h,
+                                       g.vertical);
+        if (!c) return std::nullopt;
+        const Frame& f = g.frames[static_cast<std::size_t>(c->sheet - 1)];
+        if (!valid_animation_reference(f)) return std::nullopt;
+        const Texture* t = game_file("uifiles/default/" + f.file);
+        if (!t || t->width <= 0 || t->height <= 0) return std::nullopt;
+        Cell out;
+        out.id = t->id;
+        out.u0 = static_cast<float>((static_cast<double>(f.x) + c->x) / t->width);
+        out.v0 = static_cast<float>((static_cast<double>(f.y) + c->y) / t->height);
+        out.u1 = static_cast<float>((static_cast<double>(f.x) + c->x + g.cell_w) / t->width);
+        out.v1 = static_cast<float>((static_cast<double>(f.y) + c->y + g.cell_h) / t->height);
+        return AnimationImage{out, g.cell_w, g.cell_h};
+    }
+    if (cell >= 0) {
+        if (name == "A_DragItem") {
+            if (auto c = item_icon(static_cast<std::uint32_t>(cell) + 500u)) return AnimationImage{*c, 40, 40};
+            return std::nullopt;
+        }
+        if (name == "A_SpellIcons") {
+            if (auto c = spell_icon(cell)) return AnimationImage{*c, 40, 40};
+            return std::nullopt;
+        }
+        if (name == "A_SpellGems") {
+            if (auto c = gem_icon(cell)) return AnimationImage{*c, 24, 24};
+            return std::nullopt;
+        }
+    }
+    return animation_image(name);
 }
 
 } // namespace hailstone::ui

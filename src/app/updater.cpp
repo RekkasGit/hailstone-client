@@ -7,6 +7,7 @@
 #include <utility>
 #include <vector>
 
+#include "build_info.inc"
 #include "app/addon_install.h"
 #include "app/update_install.h"
 #include "core/atomic_file.h"
@@ -35,6 +36,24 @@ constexpr std::uint64_t kMaxManifestBytes = 64 * 1024;
 std::string beside(const std::string& feed, const std::string& file) {
     const auto slash = feed.rfind('/');
     return (slash == std::string::npos ? std::string() : feed.substr(0, slash + 1)) + file;
+}
+
+std::vector<UpdatePackage> wanted_packages(const UpdaterEnv& env, const UpdateManifest& manifest) {
+    const InstalledUpdate installed = read_installed_update(env.install_dir);
+    std::vector<UpdatePackage> wanted;
+    for (const auto& p : packages_for(manifest, env.platform)) {
+        std::error_code ec;
+        if (!p.needs.empty() && !fs::is_directory(env.install_dir / fs::path(p.needs), ec)) continue;
+        // A folder an add-on installed (docs/addons.md) is the add-on manager's: an optional package of the same
+        // name would write into another plugin.
+        if (!p.needs.empty() && addon_owns_folder(env.install_dir, p.needs)) continue;
+        // A component this folder already has at this package's hash needs nothing.
+        if (auto it = installed.components.find(p.component);
+            it != installed.components.end() && it->second == p.sha256)
+            continue;
+        wanted.push_back(p);
+    }
+    return wanted;
 }
 
 bool newer(const std::string& release, const std::string& running) {
@@ -84,6 +103,9 @@ UpdateSettings update_settings(const Config& config) {
 bool update_installs_at_quit(const UpdateSettings& s, bool asked) { return s.install_on_quit && (asked || s.download); }
 
 std::string default_update_feed() { return HAILSTONE_UPDATE_FEED; }
+
+// make_update.py also checks this exact string in the installed desktop binary.
+const char* update_user_agent() { return "Hailstone/" HAILSTONE_RELEASE_VERSION; }
 
 std::optional<Ed25519PublicKey> update_release_key() { return hex_decode<32>(HAILSTONE_UPDATE_KEY); }
 
@@ -159,16 +181,18 @@ void Updater::download() {
     {
         std::lock_guard lock(mutex_);
         if ((status_.state != UpdateState::Available && status_.state != UpdateState::Failed) ||
-            !status_.has_package || !manifest_)
+            status_.skipped || !status_.has_package || !manifest_)
             return;
     }
     start(&Updater::run_download);
 }
 
-void Updater::skip() {
+bool Updater::skip() {
     std::lock_guard lock(mutex_);
     // (env_ is the worker's: the setting, update.skip, is the client's to write.)
-    if (status_.state == UpdateState::Available) status_.skipped = true;
+    if (status_.state != UpdateState::Available) return false;
+    status_.skipped = true;
+    return true;
 }
 
 void Updater::run_check() {
@@ -233,49 +257,40 @@ void Updater::run_check() {
     }
     log::info("Update check: {} is out (this is {}){}", s.version, env_.version,
               s.has_package ? "" : ", with no package for " + env_.platform);
-    if (s.has_package && staged_update_version(env_.install_dir) == s.version &&
-        staged_update_ok(env_.install_dir)) {
-        s.state = UpdateState::Ready;
-        set(s);
-        return;
+    if (!s.skipped && s.has_package && staged_update_version(env_.install_dir) == s.version) {
+        StagedUpdate expected{s.version, wanted_packages(env_, *m)};
+        if (staged_update_ok(env_.install_dir, &expected)) {
+            s.ready = std::make_shared<StagedUpdate>(std::move(expected));
+            s.state = UpdateState::Ready;
+            set(s);
+            return;
+        }
     }
     s.state = UpdateState::Available;
     set(s);
     if (!s.has_package || s.skipped || !env_.auto_download) return;
     if (env_.on_available) env_.on_available();
-    {
-        // The player may have pressed Skip since Available showed: their word wins. Past this point skip() finds the
-        // download under way and changes nothing.
-        std::lock_guard lock(mutex_);
-        if (status_.skipped) return;
-        status_.state = UpdateState::Downloading;
-    }
     run_download();
 }
 
 void Updater::run_download() {
-    UpdateStatus s = status();
+    UpdateStatus s;
     std::optional<UpdateManifest> m;
     {
+        // Skip wins until the worker claims the download, manual or automatic.
         std::lock_guard lock(mutex_);
+        if (status_.skipped || !manifest_) return;
+        status_.state = UpdateState::Downloading;
+        s = status_;
         m = manifest_;
     }
-    if (!m) return;
-    const InstalledUpdate installed = read_installed_update(env_.install_dir);
-    std::vector<UpdatePackage> wanted;
-    for (const auto& p : packages_for(*m, env_.platform)) {
-        std::error_code ec;
-        if (!p.needs.empty() && !fs::is_directory(env_.install_dir / fs::path(p.needs), ec)) continue;
-        // A folder an add-on installed (docs/addons.md) is the add-on manager's: an optional package of the same
-        // name would write into another plugin.
-        if (!p.needs.empty() && addon_owns_folder(env_.install_dir, p.needs)) continue;
-        // A component this folder already has at this package's hash needs nothing.
-        if (auto it = installed.components.find(p.component);
-            it != installed.components.end() && it->second == p.sha256)
-            continue;
-        wanted.push_back(p);
+    if (m->version_text == failed_update_version(env_.install_dir)) {
+        s.skipped = true;
+        s.state = UpdateState::Available;
+        set(s);
+        return;
     }
-    s.state = UpdateState::Downloading;
+    auto wanted = wanted_packages(env_, *m);
     s.done = 0;
     s.total = 0;
     for (const auto& p : wanted) s.total += p.size;
@@ -352,6 +367,7 @@ void Updater::run_download() {
     }
     log::info("Update: {} is downloaded; it is installed when Hailstone quits", m->version_text);
     s.state = UpdateState::Ready;
+    s.ready = std::make_shared<StagedUpdate>(StagedUpdate{s.version, std::move(wanted)});
     s.done = s.total;
     set(s);
 }

@@ -2964,6 +2964,9 @@ public:
         return me && me->gm;
     }
     bool can_use_petitions() const;
+    // Whether the game's staff commands count when the first word of `line` is looked up: all of them for a GM, and
+    // the soulmark ones (/inquire, /praise, /warn) for a guide whose GM flag is off, as send_command runs them.
+    bool reads_staff_command(std::string_view line) const;
     const PetitionDesk& petitions() const { return petitions_; }
     bool refresh_petitions();
     bool checkout_petition(std::uint32_t number);
@@ -5087,6 +5090,8 @@ private:
     std::unique_ptr<ChatServer> chat_server_;
     std::optional<ChatServerInfo> chat_server_info_; // OP_SetChatServer2, until the zone is up
     bool chat_server_refresh_requested_ = false;
+    enum class ChannelChat { Initial, Online, Unavailable };
+    ChannelChat channel_chat_ = ChannelChat::Initial;
     struct AddonUcs {
         struct Room {
             enum class State { Joining, Managed, Leaving, Unavailable };

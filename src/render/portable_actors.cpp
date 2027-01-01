@@ -1607,7 +1607,7 @@ void PortableActors::set_head_look(const HeadLookTargets& targets) {
     // Where each spawn's head was drawn (HeadLookTargets::head_at), as ActorRenderer::set_head_look.
     state_->head_look.head_at = [state = state_.get()](std::uint32_t id) -> std::optional<glm::vec3> {
         const auto it = state->actors.find(id);
-        return it == state->actors.end() ? std::nullopt : it->second.animation.look.drawn_at;
+        return it == state->actors.end() || !it->second.geometry ? std::nullopt : it->second.animation.look.drawn_at;
     };
 }
 

@@ -8,6 +8,10 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
 - **Any start of a command name works.** `/wh` runs `/who` and `/g` runs `/gsay`. When two commands start the same
   way, the one listed first in the original client's table wins, so a short form may not be the command you expect.
   Upper and lower case do not matter.
+- **Added commands** (Hailstone's own, MacroQuest's, a plugin's or a script's) take a short form too: `/makemevis`
+  runs `/makemevisible`. An added command's whole name comes first, then the game's commands and their short forms,
+  then the first added command by the alphabet that starts with what you typed, as in MacroQuest. So `/mak` is still
+  the game's `/makeleader`. `/destroy`, `/destroycursor` and the `/debug_` commands need their whole name.
 - **A line without a slash** goes to the chat window's channel (say, unless the window has another one).
 - **`'` and `:`** at the start of a line are `/say` and `/emote`.
 - **`;` and `[`** send the line to the chat server (`;` sends the text after it, `[` the whole line), as the
@@ -19,7 +23,7 @@ follow the RoF2 client; the ones Hailstone adds are marked as Hailstone's. For t
   work. Anything else answers
   "You may not use that command while dead."
 - **Locked interface.** With the interface locked (`/safelock`), only `/safelock` gets through.
-- **Plugins and scripts** can add commands of their own; they take a line before the game's commands do (see
+- **Plugins and scripts** can add commands of their own; their whole names come before the game's commands (see
   [Add-on and script commands](#add-on-and-script-commands)).
 - A command the original has but Hailstone does not run answers "/name is not supported by this client yet." A word
   that is no command at all answers "That is not a valid command. Please use /help."
@@ -310,6 +314,105 @@ script. The names are the ones UI packs use (`hs.Option`); case and underscores 
 Only these can be set: a script's line can run the command too, so options the player alone may change stay out. A new
 one is a row of `kHsSettings` (`src/app/hs_settings.cpp`).
 
+## Broadcast commands
+
+Hailstone's own: run a command on your other clients on this computer, whether they have a window or run as headless
+boxes. They are E3's `/e3bc` commands under another name, and need neither E3 nor any script. They reach Hailstone
+clients on this computer only, playing on the same server; E3 on MacroQuest does not hear them.
+
+| Your other clients | This one too | Which characters |
+|---|---|---|
+| `/hsbc <line>`, `/hsbca <line>` | `/hsbcaa <line>` | All |
+| `/hsbcz <line>` | `/hsbcza <line>` | Those in your zone |
+| `/hsbcg <line>` | `/hsbcga <line>` | Your group |
+| `/hsbcgz <line>` | `/hsbcgza <line>` | Your group, in your zone |
+| `/hsbcr <line>` | `/hsbcra <line>` | Your raid, including extended rosters of up to 1,024 members |
+| `/hsbcrz <line>` | `/hsbcraz <line>` | Your raid, in your zone |
+
+| Command | What it does |
+|---|---|
+| `/hsbct <character> <line>` | Run the line on the client that plays that character. It says so when none does. |
+| `/hsbcchannel <channel> <line>` | Run the line on the characters that joined the channel, yours too if it did. |
+| `/hsbcjoin <channel>`, `/hsbcjoin`, `/hsbcleave <channel>` | Join a channel, list those joined, leave one. Kept for each character. |
+
+**The line.** A line that starts with `/` is a command; anything else is shown as a chat line on those clients and
+yours. Quotes are kept: `/hsbcaa /cast "Complete Heal"`.
+
+**Filters** pick characters out of those a command reaches. Put them anywhere in the line, in quotes when they hold
+more than one word: `/hsbcga /stand "/only|toon01 war clr"`.
+
+| Filter | Who runs the line |
+|---|---|
+| `/only\|<who>` | Nobody but these. |
+| `/not\|<who>` | Everybody but these. |
+| `/include\|<who>` | These too, though `/only` or `/not` leaves them out. |
+| `/exclude\|<who>` | Not these, though the others let them in. |
+
+`<who>` is names, class short names (`WAR`, `CLR`), `me` (the sender) and the groups `Healers`, `Tanks`, `Melee`,
+`Casters`, `Ranged`, `Plate`, `Chain`, `Leather` and `Silk`, in any case. A filter that gives the character's name counts
+over one that gives its class or group.
+
+**`${...}`** is read by the client that sends the line, so everyone runs it with the sender's values. To have each client
+that runs it read its own, put `/noparse` in front, as with E3: `/noparse /hsbcaa /gsay ${Me.AltCurrency[2]}`. Or mix
+the two in one line, writing `$\{...}` for what each reads itself: `/hsbca /tell ${Me.Name} I have $\{Me.PctMana} mana`.
+
+**When it runs.** On the next frame, casting or not; a command of E3's then waits for E3, as `/e3bc` does. There is no
+age limit: what comes while a character zones runs once it is in, and the zone commands then ask whether it is in the
+sender's zone. Commands still waiting when a character camps out or loses its connection are dropped.
+
+**Rules.** The server's command rules hold on both ends: for the broadcast command where it is sent (the
+`broadcast_commands` group, docs/plugins.md "Command policy") and for the line where it runs. A line a script or
+plugin sends runs with that add-on's permissions.
+
+**Differences from E3:** quotes survive; `/include` and `/exclude` work beside a class name, and `/exclude` on its own; a
+group or raid is the sender's as it stands when the line is sent; text without a `/` is a chat line in every command.
+`/e3GlobalBroadcast` has no counterpart: use `/hsbcaa`.
+
+`hailstone.ini` `broadcast.network = off` turns them off for a client, at its next start.
+
+### From a Lua script
+
+A script sends them as it runs any other command, with `mq.cmd` (docs/plugins.md "MacroQuest Lua scripts"):
+
+```lua
+local mq = require('mq')
+
+mq.cmd('/hsbcga /stand "/only|toon01 war clr"')
+mq.cmd.hsbcga('/stand') -- the same as mq.cmd('/hsbcga /stand')
+
+local target = mq.TLO.Target.ID()
+if target then mq.cmdf('/hsbct %s /target id %d', 'toon01', target) end
+```
+
+`${...}` works as in a typed line. In a quoted Lua string the backslash of `$\{...}` is doubled:
+
+```lua
+mq.cmd('/hsbcaa /gsay ${Me.PctMana}')                          -- everyone says the sender's
+mq.cmd('/noparse /hsbcaa /gsay ${Me.AltCurrency[2]}')          -- each says its own
+mq.cmd('/hsbca /tell ${Me.Name} I have $\\{Me.PctMana} mana')  -- both in one line
+```
+
+To run a function of yours on the other clients, make it a command with `mq.bind` in a script that runs on each of them,
+and send that command:
+
+```lua
+local mq = require('mq')
+
+mq.bind('/mybuffs', function(who)
+    print('buffing ' .. (who or 'nobody'))
+end)
+
+while true do mq.delay(100) end
+```
+
+`/hsbcga /mybuffs toon01`, typed or sent with `mq.cmd`, then runs it on the whole group.
+
+- The script needs the `commands` permission. The line runs on the other clients with the script's permissions, so a
+  command the script may not use itself does not run there either.
+- The function gets the command's words without the filters, which have done their work by then.
+- `mq.cmd` does not wait for the other clients, and nothing comes back. For an answer, or to send data, use the actors
+  (docs/plugins.md "Actors").
+
 ## Add-on and script commands
 
 The client's MacroQuest-style layer adds these (docs/plugins.md, docs/navigation.md). When a script or plugin runs
@@ -325,7 +428,7 @@ one, the server's add-on rules decide whether it may.
 | `/moveto loc <y> <x> [z] \| id [#] \| dist <n> \| off` | Walk in a straight line, without the mesh; it stops within 10 unless `dist` (or `mdist`, also inline after `loc` or `id`) set another distance. |
 | `/stick [<distance>] [behind] [id <#>]`, `/stick off`, `/stick pause`, `/stick unpause` | Stay with the target or a spawn. MQ2MoveUtils' `hold`, `snaproll`, `uw`, `delaystrafe`, `moveback` and `imsafe` are taken too (docs/navigation.md). |
 | `/target ...`, `/face ...` | Target or face by MacroQuest's spawn search (`/target` is above). |
-| `/mapfilter [help \| option [show\|hide\|on\|off] \| color R G B \| radius]` | MacroQuest's map filters: spawn types, colours, target lines, paths and circles, markers, vectors and custom spawn searches. `vanilla` shows only the map background, without labels, marks, routes or overlays; navigation keeps working. Settings are shared by every character; a custom search lasts until cleared or the client exits. `on`/`off` are aliases for `show`/`hide`. `targetpath` is Hailstone's own: it keeps a silent server path on the target (MQ2Map's only lets a right-click on a map label through), asked once the target has stayed selected for half a second and at most once a second. NPC marks follow the server's map policy (docs/plugins.md "Map policy"), and a server whose `[commands]` rules deny `/mapfilter` switches the saved options off while you play there. The NPCs in Consider Colours and Line to Your Target controls set the same saved options. Find them in Modern's Options > Interface > Nameplate, spell and map conveniences or Gamepad's Options > QoL. |
+| `/mapfilter [help \| option [show\|hide\|on\|off] \| color R G B \| radius]` | MacroQuest's map filters: spawn types, colours, target lines, paths and circles, markers, vectors and custom spawn searches. Repeat `/mapfilter custom pc guild` after changing guilds to refresh the search. `vanilla` shows only the map background, without labels, marks, routes or overlays; navigation keeps working. Settings are shared by every character; a custom search lasts until cleared or the client exits. `on`/`off` are aliases for `show`/`hide`. `targetpath` is Hailstone's own: it keeps a silent server path on the target (MQ2Map's only lets a right-click on a map label through), asked once the target has stayed selected for half a second and at most once a second. NPC marks follow the server's map policy (docs/plugins.md "Map policy"), and a server whose `[commands]` rules deny `/mapfilter` switches the saved options off while you play there. The NPCs in Consider Colours and Line to Your Target controls set the same saved options. Find them in Modern's Options > Interface > Nameplate, spell and map conveniences or Gamepad's Options > QoL. |
 | `/look <angle>` | Look up or down (MacroQuest's): 128 straight up, -128 straight down, 0 or nothing level. The look keys and Look Spring take it from there. |
 | `/keypress <command> [hold\|release]` | Press a key command by name. |
 | `/echo <text>` | Print a line to chat. As in MacroQuest, `\a` then a colour letter colours what follows (`\ayYellow \agGreen\ax`), `\n` breaks the line and `\\` is a backslash. A colour that comes from a `${...}` in a typed line (a server's text) does not colour. |

@@ -431,6 +431,13 @@ bool Commands::too_deep() const {
     return true;
 }
 
+void Commands::run_expanded(const std::string& line) {
+    if (!env_.run) return;
+    nested_parsed_ = true;
+    env_.run(line);
+    nested_parsed_ = false; // a run that did not reach the filters
+}
+
 void Commands::run_nested(std::string_view args) {
     if (!env_.run || too_deep()) return;
     // The outer line was parsed (or left as written) before its command got it: its rest is not parsed again, or a
@@ -561,7 +568,10 @@ bool Commands::allow_macro_prefix(const net::GameConnection& connection, std::st
         if (start == std::string_view::npos) return true;
         prefix.remove_prefix(start);
         const auto end = prefix.find_first_of(" \t");
-        const auto word = prefix.substr(0, end);
+        const std::string_view typed = prefix.substr(0, end);
+        const std::string whole = env_.hooks->with_whole_command(typed, connection.reads_staff_command(typed),
+                                                                 &connection.strings());
+        const std::string_view word = whole;
         if (word.starts_with('/') && (env_.hooks->has_command(word) || plugin::known_extended_command(word))) {
             if (!env_.allow_server_command(word)) return false;
             if (end == std::string_view::npos) return true;
@@ -626,6 +636,10 @@ void Commands::filter(std::string& line, plugin::Flow& flow) {
         } else {
             line = parse_macro_data(ctx, line);
         }
+        // The values may have made the command a short form ("${If[1,/ech,/echo]} hi"): written whole here too, before
+        // the permission check below, the later filters and the server's rules (Hooks::command's `allow`) read it.
+        line = env_.hooks->with_whole_command(line, ctx.conn && ctx.conn->reads_staff_command(line),
+                                              ctx.conn ? &ctx.conn->strings() : nullptr);
     }
     if (plugin::caller_caps() == plugin::kCapAll) return; // the player
     if (!check(line)) {

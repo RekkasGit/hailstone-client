@@ -671,6 +671,10 @@ client):
   slots can be clicked with the window closed, which is what a script opens it for).
 - `bank1`..`bank24` (the window of the bag in that bank slot, `BankPack<n>`) and `enviro` (the open world container's,
   `WorldContainer`), as MacroQuest's. `/notify` takes these names too.
+- `inventory` is Hailstone's short name for `InventoryWindow`, in `/notify` too. MacroQuest does not know it: a script
+  that also runs there should use `InventoryWindow`.
+
+Names match in any letter case, as in MacroQuest.
 
 Any other name asks the client's stock windows (their own open state, kept whether or not anything is drawn), and
 is FALSE for a window the client does not have.
@@ -826,6 +830,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.pickle(path, table)` | | saves under `mq.configDir`, or raises when it can tell at once that it cannot. The disk is written behind it; a failure there is a chat line ([Settings files](plugins.md#settings-files)). Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
 | `mq.addon(name)` | | version of the running add-on, `""` for one installed by hand, or nil |
 | `mq.CreateTexture(file)` | | `{fileName, size = {x, y}, GetTextureID}` or nil. Call `tex:GetTextureID()` again when drawing because the cached ID can change |
+| `mq.FindTextureAnimation(name)` | | Stock UI animation handle (`SetTextureCell`, `GetCurCell`, `GetName`, `GetSize`, `GetSizeX`, `GetSizeY`, `GetTextureID`) for `ImGui.DrawTextureAnimation(anim [, w [, h]])`, or nil |
 | `mq.ExtractLinks(text)` | | up to 11 links in order as `{type, link, text}` records |
 | `mq.StripTextLinks(text)` | | the visible line without link markup |
 | `mq.ParseItemLink(link)` | | item fields for an item link or its body, or nil. See [Chat links](plugins.md#chat-links) |
@@ -1014,7 +1019,7 @@ there are no entries. Missing the required permission still raises an error.
 | `spawn(id)` | `{id, incarnation, name, level, class, race, owner, guild, npc, corpse, x, y, z, heading, hp_percent, rider, mercenary, gm, body_type}`, or nil. Compare both `id` and `incarnation` to detect ID reuse. x, y, z are the zone's coordinates and `heading` is 0..512 |
 | `spawns()` | every spawn in the zone as such tables, in an array sorted by id |
 | `spell(id)` | `{id, name, class_level (16 entries, 255 cannot use), timer_id, cast_time, recovery_time, recast_time (ms), mana, target_type, skill, is_skill, gem_icon, range, ae_range, push_back, duration_formula, duration_cap (ticks), spell_type, resist, resist_adj, spell_icon, category, subcategory, cast_on_you, cast_on_other, wear_off, effects}`. `effects` has 12 1-based `{effect, base, base2, max, formula}` entries; all raw record values |
-| `item(slot [, sub])` or `item{type, slot, sub, aug}` | `{id, name, type, item_class, classes, races, icon, stack, charges, req_level, bag_slots, click_spell, scroll_spell}`. An item with a click effect adds `click_type, click_level, click_cast_time (ms), click_recast (s), click_recast_type, click_max_charges (-1 unlimited), click_ready_in (s, 0 ready)`. `sub` is the place in a bag, from 0 |
+| `item(slot [, sub])` or `item{type, slot, sub, aug}` | `{id, name, type, item_class, classes, races, icon, stack, max_stack, charges, weight, magic, size, no_drop, no_rent, lore, attuneable, tradeskills, value, tribute, equip_slots, aug_type, aug_slots (6 {type, type_name, visible}), ac, hp, mana, endurance, str..cha, sv_*, heroic_*, attack, damage, delay, range, haste, avoidance, accuracy, stun_resist, strike_through, dot_shield, damage_shield, ds_mitigation, spell_shield, shielding, combat_effects, clairvoyance, heal_amt, spell_dmg, regen, mana_regen, end_regen, purity, req_level, rec_level, bag_slots, click_spell, click_spell_name, scroll_spell, proc_spell, proc_spell_name, focus_spell, focus_spell_name, worn_spell, worn_spell_name}`. An item with a click effect adds `click_type, click_level, click_cast_time (ms), click_recast (s), click_recast_type, click_max_charges (-1 unlimited), click_ready_in (s, 0 ready)`. `sub` is the place in a bag, from 0; `aug >= 0` returns the augment inserted in that socket (0-based) or nil when empty |
 | `buff(i)` | `{spell_id, tics, level, caster_id}` for buff slot i (1-based), or nil when the slot is empty; `tics` is as the server last sent it, negative for a permanent buff; `caster_id` 0 means the caster is not known |
 | `xtarget(i)` | `{type, status, spawn_id, name}` for extended target slot i (1-based) |
 | `raid()` | the raid roster as columnar tables: `active, locked, loot_type, count, leader, target, spawn_id[], name[], group[], flags[], level[], class[], pct_hp[], pct_mana[], pct_endurance[], pet_spawn_id[], pet_pct_hp[], x[], y[], z[], distance[]` (1-based; `leader`/`target` 0 for none; `-1` an unknown percentage). `flags` are the `HS_BULK_RAID_*` bits, also `hailstone.RAID_LEADER`, `RAID_GROUP_LEADER`, `RAID_MAIN_ASSIST`, `RAID_MARKER`, `RAID_WAYPOINTER`, `RAID_LOOTER`, `RAID_PRESENT` and `RAID_ME` |
@@ -1549,7 +1554,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 |---|---|---|---|
 | GemTint | (name, child) → r, g, b, a | Spell gem tint by category | — |
 | GemOverlay | (name, child, y0, y1) → top, r, g, b, a \| nil | Gem cool-down rectangle | — |
-| GemInfo | (name, child [, into [, y0, y1]]) → t | All gem looks in one call: {shown, tooltip, tex,u0,v0,u1,v1, tintR..tintA, overlay, coolR..coolA, top, left}. `left` gives the recast overlay's remaining milliseconds, or 0 while idle. `into` is filled only when it has no metatable (else a new table) | — |
+| GemInfo | (name, child [, into [, y0, y1]]) → t | All gem looks in one call: {shown, tooltip, tex,u0,v0,u1,v1, tintR..tintA, overlay, coolR..coolA, top, left}. `left` gives the recast overlay's remaining milliseconds, or 0 while idle. `reagentsReady` and `reagentText` give [reagent availability](mechanics.md#reagents-on-gems) and carried/required counts, both nil without a check. `into` is filled only when it has no metatable (else a new table) | — |
 | ButtonCoolDown | (name, child, y0, y1) → top, r, g, b, a, remainingMs, reuseMs | A button's cool-down rectangle (nil when idle); combat ability buttons add remaining and focus-adjusted reuse ms (0 when idle or unknown). A shared timer's remaining time can exceed this ability's reuse | — |
 | BuffSlot | (name, child [, overlays [, removalDetails]]) → spellId, msLeft, name, beneficial, fade [, counter,cr,cg,cb, limit,lr,lg,lb] [, petId, slot] \| nil | Buff on a buff button. msLeft < 0 = permanent. `removalDetails` appends the entity ID and server slot of a removable pet buff, or two nils. | — |
 | BuffOverlay | (name, child, "timer"\|"counter"\|"limit") → text, r, g, b \| nil | Overlay text on a buff button | — |
@@ -2039,7 +2044,7 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `write_chat_color(text, color)` | | a chat line in one of the game's chat colours |
 | `do_command(line)` | per command | |
 | `add_command`, `remove_command` | `commands` | |
-| `command_exists(name)` | | whether a typed `/name` would run a command, in the order the line would: `HAILSTONE_COMMAND_ADDED` (1) when a plugin, a script or the client added it, else `HAILSTONE_COMMAND_GAME` (2) for the game's own (any prefix of its names; GM commands only for a GM), else 0. The `/` is optional; a name with a space is 0. Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` |
+| `command_exists(name)` | | whether a typed `/name` would run a command, in the order the line would: `HAILSTONE_COMMAND_ADDED` (1) when a plugin, a script or the client added it, else `HAILSTONE_COMMAND_GAME` (2) for the game's own (any prefix of its names; GM commands only for a GM), else 1 for the start of an added command's name, else 0. The `/` is optional; a name with a space is 0. Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` |
 | `parse(text, out, size)` | `read` | |
 | `add_tlo`, `remove_tlo` | | |
 | `send_packet(stream, opcode, data, size)` | `packets` | to the server, through the other plugins' outgoing hooks |
@@ -2144,7 +2149,7 @@ the original client's functions that a hook stands in for.
 | `const char* list_level(const HailstoneItem*)` | the merchant and bazaar lists' Lvl column |
 | `int reuse_focus_dropped(uint32_t spell)` | [CharacterZoneClient::GetFocusReuseMod]: nonzero = no reuse focus |
 | `int before_use_skill(uint32_t skill, int* allowed)` | before [CharacterZoneClient::UseSkill] |
-| `const char* command_line(const char* line)` | a typed or scripted line after `${...}` parsing: a replacement line, or NULL to keep it |
+| `const char* command_line(const char* line)` | a typed or scripted line after `${...}` parsing, an added command's short form written whole: a replacement line (an added command by its whole name), or NULL to keep it |
 | `int map_spawn(const HailstoneSpawn*, HailstoneMapSpawn* out)` | the game's maps show only the group by themselves: nonzero shows this spawn as `*out` says |
 
 Hooks added later in ABI 3 are described in docs/plugins.md: `map_policy`, `map_visible`, `merchant_right_click`,

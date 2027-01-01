@@ -753,6 +753,60 @@ print('[bag] ' .. bag.bag_slots .. ' ' .. tostring(bag.click_spell) .. ' ' .. to
     CHECK(has("[bag] 4 0 nil")); // no click effect: no click fields
 }
 
+TEST_CASE("Automation: hailstone.item gives augment sockets, aug_type, equip_slots and inserted augments") {
+    AutomationHost h;
+    using A = net::GameConnectionTestAccess;
+    net::Item host;
+    host.name = "Sword of Testing";
+    host.id = 5001;
+    host.lore_group = -1; // Lore via lore_group without a leading '*' in lore text
+    host.equip_slots = (1u << net::kSlotPrimary) | (1u << net::kSlotSecondary);
+    host.aug_sockets[0] = {7, 1, 0};
+    host.aug_sockets[1] = {4, 1, 0};
+    net::Item aug;
+    aug.name = "Gem of Testing";
+    aug.id = 5002;
+    aug.item_type = 54;
+    aug.aug_type = 1u << 6; // socket type 7
+    aug.equip_slots = 1u << net::kSlotPrimary;
+    aug.ac = 12;
+    aug.hp = 50;
+    host.contents.push_back({0, aug});
+    A::inventory(*h.world.conn).put(net::ItemSlot::possessions(net::kSlotPrimary), host);
+    // A bag holding an augmented item at sub-slot 0: querying aug on the bag itself is nil, not the bagged item.
+    net::Item pack;
+    pack.name = "Pack of Testing";
+    pack.id = 5003;
+    pack.item_class = 1;
+    pack.bag_slots = 8;
+    A::inventory(*h.world.conn).put(net::ItemSlot::possessions(23), pack);
+    A::inventory(*h.world.conn).put(net::ItemSlot::possessions(23, 0), host);
+    h.automation->frame();
+    h.write("augs.lua", R"lua(
+local hs = require('hailstone')
+local it = hs.item(13)
+print(string.format('[host] %s %s %d %d %d %s %d %s', it.name, tostring(it.lore), it.equip_slots,
+  it.aug_slots[1].type, it.aug_slots[1].visible and 1 or 0, type(it.aug_slots[1].type_name),
+  it.aug_slots[2].type, tostring(it.aug_slots[2].visible)))
+local a = hs.item({ type = 0, slot = 13, sub = -1, aug = 0 })
+local e = hs.item({ type = 0, slot = 13, sub = -1, aug = 1 })
+local out = hs.item({ type = 0, slot = 13, sub = -1, aug = 6 })
+local nested = hs.item({ type = 0, slot = 13, sub = 0, aug = 0 })
+print(string.format('[aug] %s %d %d %d %d %s %s %s', a.name, a.aug_type, a.equip_slots, a.ac, a.hp,
+  tostring(e), tostring(out), tostring(nested)))
+local bag_aug = hs.item({ type = 0, slot = 23, sub = -1, aug = 0 })
+local bagged_aug = hs.item({ type = 0, slot = 23, sub = 0, aug = 0 })
+print(string.format('[bag_aug] %s %s', tostring(bag_aug), bagged_aug and bagged_aug.name or 'nil'))
+)lua");
+    REQUIRE(h.automation->scripts().run("augs", {}));
+    h.automation->frame();
+    const auto lines = h.chat();
+    auto has = [&](const std::string& t) { return std::find(lines.begin(), lines.end(), t) != lines.end(); };
+    CHECK(has("[host] Sword of Testing true 24576 7 1 string 4 true"));
+    CHECK(has("[aug] Gem of Testing 64 8192 12 50 nil nil nil"));
+    CHECK(has("[bag_aug] nil Gem of Testing"));
+}
+
 TEST_CASE("Automation: an add-on waits for the one it requires, starts with it and stops without it") {
     AutomationHost h;
     const auto data = h.world.dir / "data";

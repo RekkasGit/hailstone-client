@@ -406,12 +406,12 @@ int try_update(const std::string& key_arg, const std::string& feed, const fs::pa
         updater.wait();
     }
     const app::UpdateStatus s = updater.status();
-    if (s.state != app::UpdateState::Ready) {
+    if (s.state != app::UpdateState::Ready || !s.ready) {
         std::fprintf(stderr, "not ready (state %d): %s\n", static_cast<int>(s.state), s.error.c_str());
         return 1;
     }
     std::printf("downloaded %s (%llu bytes)\n", s.version.c_str(), static_cast<unsigned long long>(s.total));
-    const app::InstallResult r = app::install_staged_update(folder, version);
+    const app::InstallResult r = app::install_staged_update(folder, version, {}, s.ready.get());
     if (!r.ok) {
         std::fprintf(stderr, "not installed: %s\n", r.error.c_str());
         return 1;

@@ -178,7 +178,7 @@ class PackageContentTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             dist = Path(tmp) / "dist"
             dist.mkdir()
-            (dist / "hailstone").write_text("binary " + KEY)
+            (dist / "hailstone").write_text("binary Hailstone/1.0.0\0" + KEY)
             (dist / ".DS_Store").write_text("junk")
             (dist / ".git").mkdir()
             (dist / ".git" / "config").write_text("junk")

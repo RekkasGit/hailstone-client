@@ -69,6 +69,8 @@ struct Host {
     std::function<std::optional<std::string>(std::string_view)> addon_version;
     // mq.CreateTexture's pictures (mq::ScriptEnv::texture).
     std::function<std::optional<mq::ScriptTexture>(const fs::path&, std::string_view)> texture;
+    // mq.FindTextureAnimation's stock UI animation cells (mq::ScriptEnv::texture_animation).
+    std::function<std::optional<mq::ScriptAnimationCell>(std::string_view, int)> texture_animation;
     std::vector<std::string> links; // os.execute's links (mq::ScriptEnv::open_link)
 
     // old_scripts: the world's folder is scripts/ from before scripts/lua/ (lua_dir is its lua/), for the run's fallback.
@@ -121,6 +123,9 @@ struct Host {
         };
         se.texture = [this](const fs::path& file, std::string_view game) {
             return texture ? texture(file, game) : std::optional<mq::ScriptTexture>();
+        };
+        se.texture_animation = [this](std::string_view name, int cell) {
+            return texture_animation ? texture_animation(name, cell) : std::optional<mq::ScriptAnimationCell>();
         };
         se.open_link = [this](const std::string& url) { links.push_back(url); };
         se.send = [this](plugin::Stream stream, const net::AppPacket& p) { packets.emplace_back(stream, p); };
@@ -186,7 +191,7 @@ local function expect(module, kind, names)
     end
 end
 expect(mq, "function", [[gettime parse exit event unevent flushevents bind unbind getAllSpawns addon
-    CreateTexture ExtractLinks ParseItemLink StripTextLinks delay doevents cmdf getFilteredSpawns pickle]])
+    CreateTexture FindTextureAnimation ExtractLinks ParseItemLink StripTextLinks delay doevents cmdf getFilteredSpawns pickle]])
 expect(mq, "table", "TLO imgui web LinkTypes cmd")
 expect(mq, "string", "luaDir configDir")
 expect(mq.imgui, "function", "init destroy exists")
@@ -2636,6 +2641,22 @@ TEST_CASE("Lua socials: a dry run lists the commands and waits without sending a
     CHECK(d.ok);
     REQUIRE(d.lines.size() == 1);
     CHECK(d.lines[0] == "/cast 1    (blocked: needs 'actions')");
+    d = h.scripts->dry_run_button(press("mq.cmd('/stowc 5')"));
+    REQUIRE(d.lines.size() == 1);
+    CHECK(d.lines[0] == "/stowc 5    (blocked: needs 'actions')");
+    // Hook-registered commands report their own required capability, by short form too.
+    const auto hook_owner = h.hooks.new_owner("test");
+    h.hooks.add_command(hook_owner, "/zzdrymove", [](std::string_view) {}, plugin::kCapMove);
+    d = h.scripts->dry_run_button(press("mq.cmd('/zzdrym')"));
+    REQUIRE(d.lines.size() == 1);
+    CHECK(d.lines[0] == "/zzdrym    (blocked: needs 'move')");
+    h.hooks.remove(hook_owner);
+    // A shortened /noparse keeps its ${...}, as when it runs.
+    allow_buttons(h, plugin::ButtonMode::Press, plugin::kCapAll, 0);
+    d = h.scripts->dry_run_button(press("mq.cmd('/nopar /echo ${Me.Level}') mq.cmd('/ech ${Me.Level}')"));
+    REQUIRE(d.lines.size() == 2);
+    CHECK(d.lines[0] == "/nopar /echo ${Me.Level}");
+    CHECK(d.lines[1] == "/ech 50");
     d = h.scripts->dry_run_button(press("error('boom')"));
     CHECK_FALSE(d.ok);
     CHECK(d.error.find("boom") != std::string::npos);
@@ -4715,6 +4736,58 @@ db:close()
     CHECK(std::find(asked.begin(), asked.end(), "picture.png") != asked.end());
     CHECK(std::find(asked.begin(), asked.end(), "game:uifiles/default/window_pieces01.tga") != asked.end());
     CHECK(fs::exists(h.config_dir / "pic" / "windows.db"));
+}
+
+TEST_CASE("MQ Lua: mq.FindTextureAnimation and ImGui.DrawTextureAnimation") {
+    ImGuiFrame frame;
+    Host h;
+    int fake_tex = 0;
+    std::vector<std::pair<std::string, int>> asked;
+    h.texture_animation = [&](std::string_view name, int cell) -> std::optional<mq::ScriptAnimationCell> {
+        asked.emplace_back(std::string(name), cell);
+        if (name == "A_DragItem") {
+            if (cell < 0) return std::nullopt;
+            return mq::ScriptAnimationCell{&fake_tex, 0.0f, 0.0f, 0.25f, 0.25f, 40, 40};
+        }
+        if (name == "A_RecessedBox") {
+            return mq::ScriptAnimationCell{&fake_tex, 0.5f, 0.5f, 1.0f, 1.0f, 44, 44};
+        }
+        return std::nullopt;
+    };
+    h.write("anim.lua", R"(
+local mq = require('mq')
+local ImGui = require('ImGui')
+local done = false
+mq.imgui.init('AnimTest', function()
+    if done then return end
+    done = true
+    ImGui.Begin('AnimTest')
+    local items = mq.FindTextureAnimation('A_DragItem')
+    local box = mq.FindTextureAnimation('A_RecessedBox')
+    local missing = mq.FindTextureAnimation('A_DoesNotExist')
+    local sz = items:GetSize()
+    print('found', items:GetName(), items:GetSizeX(), items:GetSizeY(), sz.x, sz.y, sz.cx, sz.cy, items:GetCurCell())
+    print('missing', missing == nil, box:GetSizeX(), box:GetSizeY())
+    items:SetTextureCell(542 - 500)
+    print('cell', items:GetCurCell(), type(items:GetTextureID()))
+    ImGui.DrawTextureAnimation(items)
+    ImGui.DrawTextureAnimation(items, 32)
+    ImGui.DrawTextureAnimation(items, 24, 28)
+    ImGui.DrawTextureAnimation(box, {x = 45, y = 45})
+    ImGui.DrawTextureAnimation(nil, 20, 20)
+    ImGui.End()
+end)
+mq.delay(100000)
+)");
+    REQUIRE(h.scripts->run("anim", {}));
+    h.pulses(1);
+    h.scripts->imgui();
+    CHECK(h.printed_line("found A_DragItem 40 40 40 40 40 40 0"));
+    CHECK(h.printed_line("missing true 44 44"));
+    CHECK(h.printed_line("cell 42 userdata"));
+    CHECK(std::find(asked.begin(), asked.end(), std::pair<std::string, int>{"A_DragItem", 42}) != asked.end());
+    CHECK(std::find(asked.begin(), asked.end(), std::pair<std::string, int>{"A_RecessedBox", 0}) != asked.end());
+    CHECK(std::find(asked.begin(), asked.end(), std::pair<std::string, int>{"A_DoesNotExist", 0}) != asked.end());
 }
 
 TEST_CASE("MQ Lua: MQ's ImGui tree, modal, item width, style colour and sort-spec calls") {

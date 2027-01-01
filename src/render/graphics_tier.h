@@ -27,11 +27,14 @@ enum class GraphicsTier : std::uint8_t { Low, Medium, High };
 
 // The Options window's Ultra preset (ui/modern/options.lua PRESETS), as display_option reads each setting back. While
 // all of them match, the classic zone improvements default to on (docs/graphics.md "Classic zone improvements").
-inline constexpr std::array<std::pair<std::string_view, int>, 5> kUltraPreset{{{"shadows", 3},
+inline constexpr std::array<std::pair<std::string_view, int>, 8> kUltraPreset{{{"shadows", 3},
                                                                                {"light_shadows", 8},
                                                                                {"msaa", 2},
                                                                                {"ao", 1},
-                                                                               {"view_distance", 12}}};
+                                                                               {"view_distance", 12},
+                                                                               {"indirect_light", 2},
+                                                                               {"planar_water", 2},
+                                                                               {"world_fx", 2}}};
 
 // What the tier is chosen from.
 struct GpuProfile {
