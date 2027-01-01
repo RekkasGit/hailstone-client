@@ -3959,6 +3959,8 @@ void save_chat_history(bool ending) {
     if (ending) s.detach_history();
 }
 
+void forget_chat_history() { state().detach_history(); }
+
 // The chat state keeps the host it was last given: forget one that goes away (a test's, a closed session's), so the
 // user colours do not read through it later (a label's colour without an UiApi).
 void forget_chat_requests() {
@@ -4200,7 +4202,9 @@ void take_chat_layout(UiHost& host, const std::vector<std::pair<std::string, std
         std::vector<ui::ChatLine> held(host.chat->lines.begin(), host.chat->lines.end());
         host.chat->lines.clear();
         for (auto& line : held) {
-            line.window = 0;
+            // A line of the saved history goes where its colour goes, as when it was read (restore_chat_history: a tell
+            // makes no tell window), and the mark after them stays in the main window.
+            line.window = !line.restored ? 0 : wnd(line.text == kHistoryMark ? 0 : routed_window(line)).serial;
             host.chat->lines.append(std::move(line), host.chat->max_lines);
         }
         sync_lines(*host.chat);

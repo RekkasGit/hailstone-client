@@ -2699,7 +2699,7 @@ private:
     void run_display_line(const std::string& line); // one of the display's own, the box sent back
     void run_display_request(const net::box::DisplayRequest& request); // the box's windows ask this display
     bool send_box_call(const UiCall& call);
-    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts)
+    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts); 0: take it (again)
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen

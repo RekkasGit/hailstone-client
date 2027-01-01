@@ -745,6 +745,9 @@ std::chrono::milliseconds buff_redraw_in(std::int64_t ms_left, std::chrono::stea
 // camping, quitting, going back to the login and every few minutes). `ending`: the session's lines go now, so the next entry into the world puts them
 // back (chat_layout_loaded) instead of keeping them.
 void save_chat_history(bool ending);
+// The chat was emptied with nothing of it to save (a shown box let go of: its character's files are the box's): the
+// next layout reads its chat_history.txt again, the same character's too, and no later save writes to that file.
+void forget_chat_history();
 // The loot window's Link All (CLootWnd_LinkItemToChat): these item tags into the active chat window's input, which
 // sends each line that fills up (hs.ChatTakeFocus).
 void request_chat_link_all(std::vector<std::string> tags);

@@ -879,15 +879,19 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   each takes, their formatting, the hit modes; `[ChatManager]` of its UI ini) is kept and saved by the box, which
   sends it whole to the attached display (`ChatLayout`, when it changes and to a display that holds none). The
   display's chat windows take it in place of their own (`UiApi::take_chat_layout`, kept apart and never saved) and
-  route the box's lines by it; they stay dumb views. The Chat Window Manager is a box window; a chat tab's
+  route the box's lines by it; they stay dumb views. The zone-in loads the character's UI.ini and chat history into
+  the display's chat windows, which can come after the box's layout (a slow zone load): the layout is taken again
+  then, or the box's backlog stayed in the main window or in no tab (reported 2027-01-01). The Chat Window Manager is a box window; a chat tab's
   right-click menu opens in the box (`CommandKind::ChatMenu`, drawn by its Game Menus window, which both sides
   draw), and a chat link that asks the server (an item's, an achievement's: `ChatLink`) goes through the box, whose
   item display shows the answer. A name link (a tell's start in the chat input) and a chat group's fold stay the
   display's. Open: a change the display's chat windows make themselves (a tab dragged, a tab's own close button)
   is not sent to the box and is undone by its next layout; the chat windows' places are the display's.
-  The box's UI host has a chat view that holds no lines (`max_lines` 0: the lines are the display's), so the chat
-  code counts the box's chat windows as live and the Chat Window Manager lists them; without it the manager drew
-  nothing. The box saves no chat history, so the empty view writes nothing.
+  The box's UI host has a chat view of its own, so the chat code counts the box's chat windows as live and the Chat
+  Window Manager lists them (without it the manager drew nothing); it keeps the last 1000 lines, for /report.
+  Nobody saves a box's chat history: the box does not, and the display writes nothing of its character's. A display
+  shows the history from before the character was last played in a window, then the box's ring (the last 100 lines of
+  each kind). Open (docs/todo.md): the box saves it.
 - The box's menus, popups and tooltips are drawn over the display's own windows (2026-12-20: a chat tab's menu,
   opened in the box over the display's chat window, was drawn under it). The frame marks them
   (`UiWindow::top`: ImGui's popup, menu and tooltip windows, and the modern pack's `##gamemenu<n>` context menus,
