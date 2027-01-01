@@ -50,6 +50,7 @@ AudioDevice::~AudioDevice() {
 }
 
 void AudioDevice::callback(void* self, SDL_AudioStream* stream, int additional, int /*total*/) {
+    if (additional <= 0) return;
     auto* dev = static_cast<AudioDevice*>(self);
     auto frames = static_cast<std::size_t>(additional) / (sizeof(float) * 2);
     while (frames > 0) {

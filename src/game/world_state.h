@@ -1376,6 +1376,7 @@ namespace hailstone::game {
 		{
 			if (pSpawn == nullptr)
 				return hailstone::game::eSpawnType::NONE;
+			if (pSpawn->is_corpse) return hailstone::game::eSpawnType::CORPSE;
 			const char* tName = pSpawn->name.c_str();
 			int Type;
 			if (pSpawn->is_npc) {

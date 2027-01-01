@@ -60,6 +60,12 @@ TEST_CASE("tradeskill batch: carried components, what a recipe makes, and partia
     inv.put(ItemSlot::possessions(25), make_item(13068, "Bat Wing", 25)); // not stackable: one
     inv.put(ItemSlot::possessions(1), stack_of(13006, "Water Flask", 9, 1));    // worn: HandleAutoCombine skips
     inv.put(ItemSlot::possessions(kSlotCursor), stack_of(13006, "Water Flask", 9, kSlotCursor)); // and the cursor
+    auto gear = make_item(101, "Sword", 26);
+    BagItem socket;
+    socket.item = make_item(102, "Augment", 26);
+    gear.contents.push_back(socket);
+    REQUIRE(inv.put(ItemSlot::possessions(26), gear));
+    CHECK(game::carried_count(inv, 102) == 0);
     CHECK(game::carried_count(inv, 13006) == 7);
     CHECK(game::carried_count(inv, 13068) == 1);
     CHECK(game::carried_count(inv, 1) == 0);

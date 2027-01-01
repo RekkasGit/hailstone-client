@@ -1,5 +1,8 @@
 # Character mechanics (src/game/mechanics)
 
+Spawn type reports corpses separately even when the NPC flag survives death. Tradeskill ingredient counts
+include bag contents and exclude socketed augments. Coin transfers require a positive amount.
+
 The rules the client computes itself for the local player: effect totals (TotalEffect), stats, resists and caps,
 maximum and current HP / mana / endurance, AC, haste, weight, regeneration, skills and caps, buff durations and cast
 time. They run on plain data (`CharacterSheet`) and are covered by recorded test vectors (`tests/*_vectors_test.cpp`).

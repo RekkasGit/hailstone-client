@@ -33,7 +33,10 @@ vec4 bounce(vec3 p, vec3 dir, out float distanceHit) {
     distanceHit = rayQueryGetIntersectionTEXT(ray, true);
     uint index = 3u * rayQueryGetIntersectionPrimitiveIndexEXT(ray, true);
     vec4 a = vertices[index];
-    vec3 n = normalize(cross(vertices[index+1].xyz - a.xyz, vertices[index+2].xyz - a.xyz));
+    vec3 n = cross(vertices[index+1].xyz - a.xyz, vertices[index+2].xyz - a.xyz);
+    float area2 = dot(n, n);
+    if (!(area2 > 0.0) || isinf(area2)) return vec4(0, 0, 0, 1);
+    n *= inversesqrt(area2);
     if (dot(n, dir) > 0.0) n = -n;
     vec3 hit = p + dir * distanceHit + n * 0.05;
     vec3 albedo = unpackUnorm4x8(uint(a.w)).rgb;

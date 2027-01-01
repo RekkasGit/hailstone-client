@@ -79,6 +79,8 @@ private:
     };
     Image make_image(VkFormat format, VkImageUsageFlags usage);
     void free_image(Image& image);
+    // Delegation lets the destructor release handles if pipeline setup throws.
+    FrameGen(VkDevice device, VmaAllocator allocator) : device_(device), allocator_(allocator) {}
 
     VkDevice device_;
     VmaAllocator allocator_;

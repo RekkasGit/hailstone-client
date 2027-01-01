@@ -98,6 +98,15 @@ TEST_CASE("Animation packs: a written clip reads back as it was") {
                    AnimationTrack{pose({1, 0, 0}, 0, {0, 1, 0}), pose({1, 0, 0}, 40, {0, 1, 0}),
                                   pose({1, 0, 0}, 80, {0, 1, 0})},
                    AnimationTrack{pose({0, 0, 2}, 0, {0, 0, 1})}};
+    { // An oversized resampling grid must be rejected before building tracks.
+        auto sparse = walk;
+        sparse.frame_times_ms = {0, 1, 5000};
+        m.clips["L01"] = sparse;
+        const auto glb = write_character_glb(m, mesh(), {});
+        const auto read = read_pack_clips(bytes(glb), m);
+        CHECK_FALSE(read.clips.contains("L01"));
+        REQUIRE_FALSE(read.log.empty());
+    }
     m.clips["L01"] = walk;
     const std::vector<std::byte> glb = write_character_glb(m, mesh(), {});
 

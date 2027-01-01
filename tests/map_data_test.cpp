@@ -1,5 +1,8 @@
 #include <doctest/doctest.h>
 
+#include <algorithm>
+#include <climits>
+#include <cmath>
 #include <string>
 
 #include "assets/zone.h"
@@ -19,6 +22,22 @@ MapMeasure fixed_measure(int per_char, int height) {
 }
 
 } // namespace
+
+TEST_CASE("Map projection stays finite for an empty map, a single point and wide extents") {
+    MapView m;
+    for (int width : {0, 1, INT_MAX}) {
+        m.set_zone_extents(width == INT_MAX ? INT_MIN : 0, width, 0, 0);
+        m.precalc(std::nullopt, std::nullopt);
+        const auto p = m.transform(0, 0, 472, 360);
+        const auto w = m.world_coordinates(p.x, p.y, 472, 360);
+        CHECK(std::isfinite(p.x));
+        CHECK(std::isfinite(p.y));
+        CHECK(std::isfinite(w.x));
+        CHECK(std::isfinite(w.y));
+        m.set_zoom(1.0f);
+        CHECK(m.range == std::max(1, width));
+    }
+}
 
 TEST_CASE("Map files: L and P records as MapViewMap::Load scans them") {
     std::string buffer;
