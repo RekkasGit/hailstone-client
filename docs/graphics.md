@@ -7,6 +7,9 @@ This client keeps the game's assets and world data (zones, models, the day clock
 hints) and draws them with a modern renderer. The procedural sky's colour maps, the EQG material classes and the
 multi-pass light details are not planned unless a feature needs them. The classic path stays as the `classic` look.
 
+On Vulkan devices that support `maintenance4`, the client enables it so shared vertex shaders can supply outputs
+that only some fragment shaders read.
+
 ## Windows overlays and capture tools
 
 Before the first frame, Hailstone checks its own process for known 64-bit DLLs from AMD Radeon, Discord,

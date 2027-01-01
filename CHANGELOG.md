@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Vulkan enables `maintenance4` where available for shaders that share vertex outputs.
 - Scripts: added `mq.FindTextureAnimation(name)` and `ImGui.DrawTextureAnimation(anim [, w [, h]])` so MacroQuest Lua scripts can draw stock UI animations and item/spell icons (`A_DragItem`, `A_SpellIcons`, `A_SpellGems`, `A_RecessedBox`, and other `EQUI_*.xml` animations).
 - **Broadcast commands** run a line on your other Hailstone clients on this computer, headless boxes included: `/hsbc` for the others, `/hsbcaa` for all, `/hsbcga` for your group, `/hsbcza` for your zone, `/hsbcra` for your raid, `/hsbct <character>` for one, and more. They work as E3's `/e3bc` commands do, without E3, and take the same filters: `/hsbcga /stand "/only|toon01 war clr"`. Lines sent while a character zones run once it is in. See [Broadcast commands](docs/commands.md#broadcast-commands). Set `broadcast.network = off` in `hailstone.ini` to turn them off.
 - Server owners: the command rules have a new group, `broadcast_commands`, for the `/hsbc` commands. To pick it in the in-game editor, update the server script.
