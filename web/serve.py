@@ -12,7 +12,7 @@ import http.client
 import http.server
 import ipaddress
 import re
-import select
+import selectors
 import socket
 import struct
 import sys
@@ -175,6 +175,7 @@ class Ports:
     by the address they send from."""
 
     def __init__(self):
+        self.lock = threading.Lock()  # for sockets and peers: a page's old and new connections overlap briefly
         self.sockets = {}  # by address family
         self.peers = set()  # who may answer: whoever was sent to
         self.relay = None  # the one that has them now
@@ -246,6 +247,10 @@ class Relay:
         self.sockets = self.ports.sockets
         self.peers = self.ports.peers
         self.refused = set()
+        # A selector, not select.select: that fails on a descriptor numbered 1024 or more.
+        self.selector = selectors.DefaultSelector()
+        self.selector.register(connection, selectors.EVENT_READ)
+        self.watched = set()
 
     def run(self):
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
@@ -256,10 +261,19 @@ class Relay:
         except ProtocolError as error:
             lost = False
             self._close(error.code)
-        except OSError:
+        except (OSError, ValueError):
             pass  # the page is gone, or takes nothing
         finally:
+            self.selector.close()
             self.links.leave(self.name, self.ports, self, lost)
+
+    def _watch(self):
+        with self.ports.lock:
+            current = list(self.sockets.values())
+        for udp in current:
+            if udp not in self.watched:
+                self.selector.register(udp, selectors.EVENT_READ)
+                self.watched.add(udp)
 
     def _loop(self):
         """True when the connection was lost, False when the page closed it."""
@@ -271,7 +285,8 @@ class Relay:
             if now - pinged >= PING_SECONDS:
                 self._send(PING, b'')
                 pinged = now
-            readable, _, _ = select.select([self.connection, *self.sockets.values()], [], [], PING_SECONDS / 4)
+            self._watch()
+            readable = [key.fileobj for key, _ in self.selector.select(PING_SECONDS / 4)]
             for udp in readable:
                 if udp is not self.connection:
                     self._from_game(udp)
@@ -322,22 +337,26 @@ class Relay:
             return
         try:
             self._socket(address.version).sendto(message[4 + size:], (str(address), port))
-            self.peers.add((address, port))
+            with self.ports.lock:
+                self.peers.add((address, port))
         except OSError:
             pass  # unreachable or a full buffer: UDP may lose it
 
     def _socket(self, version):
-        if version not in self.sockets:
-            udp = socket.socket(socket.AF_INET if version == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
-            udp.setblocking(False)
-            if version == 6:
-                udp.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-            udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 0x200000)  # platform/udp_socket.cpp says why
-            udp.bind(('', 0))
-            self.sockets[version] = udp
-        return self.sockets[version]
+        with self.ports.lock:
+            if version not in self.sockets:
+                udp = socket.socket(socket.AF_INET if version == 4 else socket.AF_INET6, socket.SOCK_DGRAM)
+                udp.setblocking(False)
+                if version == 6:
+                    udp.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 0x200000)  # platform/udp_socket.cpp says why
+                udp.bind(('', 0))
+                self.sockets[version] = udp
+            return self.sockets[version]
 
     def _from_game(self, udp):
+        if self.ports.relay is not self:
+            return  # the page's new connection has the sockets now; a datagram read here would be lost
         for _ in range(DATAGRAMS_PER_PASS):
             try:
                 data, sender = udp.recvfrom(65535)
@@ -346,7 +365,9 @@ class Relay:
             except OSError:
                 continue  # an earlier datagram found no one there
             address, port = ipaddress.ip_address(sender[0].partition('%')[0]), sender[1]
-            if (address, port) in self.peers:
+            with self.ports.lock:
+                known = (address, port) in self.peers
+            if known:
                 self._send(BINARY, bytes([DATAGRAM]) + packed(address) + struct.pack('!H', port) + data)
 
     def _look_up(self, name):
@@ -403,6 +424,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cross-Origin-Resource-Policy', 'same-origin')
         self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('X-Frame-Options', 'DENY')
+        self.send_header('Referrer-Policy', 'no-referrer')
         super().end_headers()
 
     def log_message(self, fmt, *args):
@@ -495,7 +519,10 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             self.send_header('Sec-WebSocket-Version', '13')
             return self.end_headers()
         # Any site's page may open a WebSocket to this computer; only the page served here may use this one.
-        if self.headers.get('Origin', '').partition('://')[2].lower() != self.headers['Host'].lower():
+        # The scheme counts too: behind a TLS proxy an http:// page of the same name (an attacker's, on the network)
+        # is another site.
+        scheme, _, origin_host = self.headers.get('Origin', '').partition('://')
+        if scheme.lower() != self.server.scheme or origin_host.lower() != self.headers['Host'].lower():
             return self.send_error(403, 'Another site')
         offered = self.headers.get('Sec-WebSocket-Protocol', '')
         name = offered if re.fullmatch(r'hailstone-[0-9a-f]{32}', offered) else ''
@@ -520,7 +547,7 @@ class Server(http.server.ThreadingHTTPServer):
         self.server_name, self.server_port = self.server_address[:2]
 
 
-def make_server(directory, bind, port, *, allow, host_names, max_connections, verbose):
+def make_server(directory, bind, port, *, allow, host_names, max_connections, verbose, https=False):
     address = ipaddress.ip_address(bind)
     if not allow and not address.is_loopback:
         raise ValueError('With --bind other than this computer alone, --allow must name the game servers: '
@@ -536,6 +563,7 @@ def make_server(directory, bind, port, *, allow, host_names, max_connections, ve
     server.upstream = Upstream()
     server.fetches = threading.BoundedSemaphore(FETCHES)
     server.verbose = verbose
+    server.scheme = 'https' if https else 'http'  # what the page's address starts with, as the browser sees it
     return server
 
 
@@ -548,11 +576,14 @@ def main():
     parser.add_argument('--allow', action='append', default=[], metavar='HOST|NETWORK[:PORT[-PORT]]',
                         help='game servers UDP may go to (repeatable; default: any, only with a loopback --bind)')
     parser.add_argument('--max-connections', type=int, default=64, help='WebSockets at once (default 64)')
+    parser.add_argument('--https', action='store_true',
+                        help='the page is reached over https (a TLS proxy in front of this): the WebSocket then takes '
+                             'only pages from https')
     parser.add_argument('--verbose', action='store_true', help='print the request log')
     args = parser.parse_args()
     try:
         server = make_server(args.dir, args.bind, args.port, allow=args.allow, host_names=args.host_name,
-                             max_connections=args.max_connections, verbose=args.verbose)
+                             max_connections=args.max_connections, verbose=args.verbose, https=args.https)
     except (OSError, ValueError) as error:
         sys.exit(str(error))
     host = f'[{args.bind}]' if ':' in args.bind else args.bind

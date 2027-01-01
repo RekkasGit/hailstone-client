@@ -13,6 +13,7 @@ const again = launcher ? 'Close this window. To play again, start Hailstone agai
                        : 'Reload the page to start it again.';
 
 let started = false;
+let starting = false; // a start is reading the folder: a second click meanwhile does nothing
 const lines = [];
 
 function print(text) {
@@ -157,10 +158,15 @@ const launcherFile = ({ path, size }) => ({ path, file: { size, slice: (from, to
 } }) } });
 
 async function playWithLauncher() {
-    if (started || updating) return;
-    enterFullscreen();
-    statusEl.textContent = 'Reading the folder...';
-    await play((await (await ask('/launcher/files')).json()).map(launcherFile));
+    if (started || starting || updating) return;
+    starting = true;
+    try {
+        enterFullscreen();
+        statusEl.textContent = 'Reading the folder...';
+        await play((await (await ask('/launcher/files')).json()).map(launcherFile));
+    } finally {
+        starting = false;
+    }
 }
 
 // The launcher's own updates (docs/web.md "Updates"). It starts anew for one, under the same address.
@@ -212,12 +218,16 @@ async function watchUpdate() {
         }
     };
     updateBtn.onclick = async () => {
+        if (updateBtn.disabled) return;
+        updateBtn.disabled = true; // not again while the request is out
         statusEl.textContent = '';
         try {
             show(await (await ask('/launcher/update', { method: 'POST' })).json());
             await follow();
         } catch (error) {
             statusEl.textContent = error.message;
+        } finally {
+            updateBtn.disabled = false;
         }
     };
     await follow();
@@ -279,7 +289,16 @@ chooseBtn.addEventListener('click', async () => {
 
 // A folder's handle, new or remembered. The browser may ask the player again whether the page may read it.
 async function playFolder(folder) {
-    if (started) return;
+    if (started || starting) return;
+    starting = true;
+    try {
+        await readAndPlay(folder);
+    } finally {
+        starting = false;
+    }
+}
+
+async function readAndPlay(folder) {
     statusEl.textContent = 'The browser asks whether this page may read the folder.';
     if (await folder.requestPermission({ mode: 'read' }) !== 'granted') {
         statusEl.textContent = 'The browser did not let this page read the folder.';

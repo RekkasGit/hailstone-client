@@ -55,7 +55,7 @@ func randomName() string {
 
 func newServer(host, program string, s *settings, data *dataFolder) *server {
 	return &server{host: host, program: program, settings: s, data: data,
-		links: &links{keep: linkKeep, byName: map[string]*ports{}}, fetch: newFetcher(fromGitHub),
+		links: &links{keep: linkKeep, limit: maxWebSockets, byName: map[string]*ports{}}, fetch: newFetcher(fromGitHub),
 		pages: newPageWatch(), pick: pickFolder, again: randomName(), session: randomName(),
 		keys: map[string]time.Time{}, sockets: make(chan struct{}, maxWebSockets)}
 }
@@ -184,18 +184,19 @@ func (s *server) webSocket(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) answer(w http.ResponseWriter, r *http.Request) {
 	post := r.Method == http.MethodPost
+	get := r.Method == http.MethodGet || r.Method == http.MethodHead
 	switch p := r.URL.Path; {
 	case p == "/data" && post:
 		s.data.ServeHTTP(w, r)
-	case p == "/game" && !post:
+	case p == "/game" && get:
 		serveGame(w, r, s.gameDir())
-	case p == "/fetch" && !post:
+	case p == "/fetch" && get:
 		s.fetch.ServeHTTP(w, r)
-	case p == "/launcher" && !post:
+	case p == "/launcher" && get:
 		s.tellState(w)
-	case p == "/launcher/files" && !post:
+	case p == "/launcher/files" && get:
 		tell(w, listGame(s.gameDir()))
-	case p == "/launcher/update" && !post:
+	case p == "/launcher/update" && get:
 		tell(w, s.updates.now())
 	case p == "/launcher/update" && post:
 		if s.pages.count() > 1 {

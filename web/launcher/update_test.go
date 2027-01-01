@@ -57,6 +57,7 @@ func TestManifest(t *testing.T) {
 		"a folder in a name":     signed(strings.Replace(good, " web.zip", " ../web.zip", 1)),
 		"a script for notes":     signed(strings.Replace(good, "https://example.org/x", "javascript:x", 1)),
 		"no size":                signed(strings.Replace(good, "core 7", "core 0", 1)),
+		"a size too large":       signed(strings.Replace(good, "core 7", "core 99999999999999999999", 1)),
 		"empty":                  "",
 	} {
 		if m, err := parseManifest(text, key, "web-macos"); err == nil {
