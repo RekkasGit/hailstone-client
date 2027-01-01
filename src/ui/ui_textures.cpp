@@ -673,10 +673,13 @@ std::optional<int> UiTextures::grid_cells(std::string_view name) {
     if (!animations_loaded_) load_skin();
     auto it = grids_.find(std::string(name));
     if (it == grids_.end()) return std::nullopt;
-    const Grid& g = it->second;
-    const Frame& f = g.frames.front();
-    if (g.cell_w <= 0 || g.cell_h <= 0) return 0;
-    const std::int64_t cells = std::int64_t{f.w / g.cell_w} * (f.h / g.cell_h) * static_cast<std::int64_t>(g.frames.size());
+    return it->second.cell_count();
+}
+
+int UiTextures::Grid::cell_count() const {
+    const Frame& f = frames.front();
+    if (cell_w <= 0 || cell_h <= 0) return 0;
+    const std::int64_t cells = std::int64_t{f.w / cell_w} * (f.h / cell_h) * static_cast<std::int64_t>(frames.size());
     return static_cast<int>(std::clamp<std::int64_t>(cells, 0, std::numeric_limits<int>::max()));
 }
 
@@ -703,7 +706,8 @@ std::optional<UiTextures::Cell> UiTextures::grid_cell(std::string_view name, int
 
 std::optional<UiTextures::AnimationImage> UiTextures::animation_cell(std::string_view name, int cell) {
     if (!animations_loaded_) load_skin();
-    if (auto it = grids_.find(std::string(name)); it != grids_.end()) {
+    // Like spell_icon and gem_icon, fall back to the stock sheets when the skin has no countable cells.
+    if (auto it = grids_.find(std::string(name)); it != grids_.end() && it->second.cell_count() > 0) {
         const Grid& g = it->second;
         const Frame& first = g.frames.front();
         const auto c = grid_index_cell(cell, static_cast<int>(g.frames.size()), first.w, first.h, g.cell_w, g.cell_h,
