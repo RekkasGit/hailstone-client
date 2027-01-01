@@ -1,7 +1,7 @@
 # Changelog
 
 ## Unreleased
-- Search retained chat across tabs and windows in Modern and Gamepad. Pick a match to read it in context, step between matches, or return to live chat.
+- Search retained chat across tabs and windows in Modern and Gamepad. Pick a match to read it in context, step between matches, or return to live chat. Hide the search button for a character in the Chat Window Manager's chat-wide settings.
 - See 0.8.0-beta below for the current candidate's changes.
 - Browser build, server owners: `web/serve.py` behind a TLS proxy now needs `--https`. Its WebSocket gateway checks the page's scheme as well as its name, and refuses an `http://` page where the proxy serves `https://`. Also fixed in `serve.py`: a page that reconnects no longer races its old connection over the UDP sockets, and a descriptor numbered 1024 or more no longer ends a relay. Its files carry `nosniff`, `X-Frame-Options` and `Referrer-Policy` headers.
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.

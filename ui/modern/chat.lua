@@ -272,10 +272,11 @@ local function body(slot, c, w, x, y, width, height, s)
   local rolled = c.winOpts.rolled
   local header = c.winOpts.titleHeight
   local right = (w.tells and 26 * s or 0) + 22 * s -- (the room kept free at the end: the tell window's close box, the button)
-  local margin = canSearch and 24*s or 0
+  local showSearch = canSearch and w.showSearchButton ~= false
+  local margin = showSearch and 24*s or 0
   if ui.ChatTabStrip(slot, x + 3 * s, y, width - right - margin - 3 * s, header * s, s,
       C.text, C.muted, C.accent, C.textShadow, rolled) then T.TakeRightClick() end
-  local overFind = canSearch and find.Button(slot, x + width - right - margin, y + (header-20)*s/2, s, rolled)
+  local overFind = showSearch and find.Button(slot, x + width - right - margin, y + (header-20)*s/2, s, rolled)
   collapseButton(slot, x + width - right, y, s, rolled, header)
   if rolled then
     c.grab, c.sel.dragging = 0, false

@@ -21,7 +21,7 @@ namespace hailstone::ui { class UiTextures; }
 namespace hailstone::app {
 
 enum class DemoScreen { Login, Servers, Characters, NoCharacters, Loading, InGame, Items,
-                        ClientChat, ClientChatExpanded, ClientChatSearch, ClientChatJump,
+                        ClientChat, ClientChatExpanded, ClientChatSearch, ClientChatJump, ClientChatSettings,
                         HotbarManager, UnitFrames, BuffSongManager,
                         BuffSongPresets, BuffSongPositions, BuffSongOverlay, BuffSongHud, NameplateManager,
                         NameplatePresets };

@@ -839,8 +839,8 @@ ui.window("Chat Log", function()
       drawSearch(rx0, ry0, x1, y1)
     elseif listing then
       T.draw(rx0, ry0, mode == "player" and (player or "") or SIDE_TITLES[mode], C.accent)
-    elseif not canSearch then
-      T.draw(rx0, ry0, "To: " .. channelName(slot), C.accent)
+    elseif not canSearch or not win or win.showSearchButton == false then
+      T.textIn(rx0, ry0, x1, ry0 + T.px(34), "To: " .. channelName(slot), C.accent, 0)
     else
       local sw = T.px(158)
       T.textIn(rx0, ry0, x1 - sw - T.px(8), ry0 + T.px(34), "To: " .. channelName(slot), C.accent, 0)

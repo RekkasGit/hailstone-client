@@ -24,7 +24,8 @@ namespace hailstone::app {
 namespace {
 
 bool chat_search_preview(DemoScreen screen) {
-    return screen == DemoScreen::ClientChatSearch || screen == DemoScreen::ClientChatJump;
+    return screen == DemoScreen::ClientChatSearch || screen == DemoScreen::ClientChatJump ||
+           screen == DemoScreen::ClientChatSettings;
 }
 
 void add_chat_search_history(ui::ChatView& view) {
@@ -179,11 +180,16 @@ struct UiDemo::ModernPreview {
         } else if (chat_search_preview(screen)) {
             // Lines added before load_layout belong to Main, regardless of the demo's routing.
             add_chat_search_history(view);
-            lua.set_entry_scripts({"chat.lua"});
+            lua.set_entry_scripts({"chat.lua", "chat_window_manager.lua"});
             lua.set_setting("hud.size.Chat1", "530,250");
             lua.set_setting("hud.pos.Chat1", "16,454");
-            lua.set_setting("test.chatSearch.query", "bridge");
-            if (screen == DemoScreen::ClientChatJump) lua.set_setting("test.chatSearch.jump", "1");
+            if (screen == DemoScreen::ClientChatSettings) {
+                lua.set_setting("test.page.ChatWindowManagerWindow", "Chat-wide settings");
+                api.show("ChatWindowManagerWindow", true);
+            } else {
+                lua.set_setting("test.chatSearch.query", "bridge");
+                if (screen == DemoScreen::ClientChatJump) lua.set_setting("test.chatSearch.jump", "1");
+            }
         } else {
             lua.set_entry_scripts({"chat.lua"});
             lua.set_setting("hud.size.Chat1", "660,390");
@@ -244,6 +250,7 @@ bool parse_demo_screen(std::string_view name, DemoScreen& out) {
         {"items", DemoScreen::Items},
         {"client-chat", DemoScreen::ClientChat}, {"client-chat-expanded", DemoScreen::ClientChatExpanded},
         {"client-chat-search", DemoScreen::ClientChatSearch}, {"client-chat-jump", DemoScreen::ClientChatJump},
+        {"client-chat-settings", DemoScreen::ClientChatSettings},
         {"hotbar-manager", DemoScreen::HotbarManager},
         {"unit-frames", DemoScreen::UnitFrames},
         {"buff-song-manager", DemoScreen::BuffSongManager}, {"buff-song-presets", DemoScreen::BuffSongPresets},
@@ -589,6 +596,7 @@ void UiDemo::draw(const DemoFrameInput& in) {
     case DemoScreen::ClientChatExpanded:
     case DemoScreen::ClientChatSearch:
     case DemoScreen::ClientChatJump:
+    case DemoScreen::ClientChatSettings:
     case DemoScreen::HotbarManager:
     case DemoScreen::UnitFrames:
     case DemoScreen::BuffSongManager:

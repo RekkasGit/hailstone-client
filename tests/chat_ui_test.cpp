@@ -490,6 +490,107 @@ TEST_CASE("Chat window script: a chat rolls up into its tab strip") {
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Modern chat search: the manager hides the button while the output menu still opens search") {
+    test::ScratchDir scratch("chat_search_button");
+    const auto dir = scratch.path();
+    fs::create_directories(dir / "game");
+    std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+    auto& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    GameDir game(dir / "game");
+    net::GameConnection conn(game);
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.game = &game;
+    host.conn = &conn;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, dir / "UI.ini", {});
+    ui::lua::LuaUi lua(ui_dir() / "modern", dir / "modern.txt");
+    lua.set_entry_scripts({"chat.lua", "chat_window_manager.lua"});
+    lua.set_setting("test.page.ChatWindowManagerWindow", "Chat-wide settings");
+    lua.add_ui_api([&](lua_State* L) { api.register_functions(L); });
+    const auto step = [&](int frames = 1) {
+        for (int i = 0; i < frames; ++i) {
+            api.begin_frame();
+            frame(lua);
+        }
+        REQUIRE(lua.load_status().errors.empty());
+    };
+    step(3);
+    // Observe the actual controls and click their rendered positions, including the menu's Lua-only row.
+    REQUIRE(lua.run_for_test("", R"(
+      local strip, hit, box, item, input = ui.ChatTabStrip, ui.InvisibleButton, ui.Checkbox, ui.MenuItem, ui.InputText
+      ui.ChatTabStrip = function(slot, x, y, width, ...)
+        buttonVisible, stripWidth, searching = false, width, false
+        return strip(slot, x, y, width, ...)
+      end
+      ui.InvisibleButton = function(id, ...)
+        if id == "##chatfind" then buttonVisible = true end
+        return hit(id, ...)
+      end
+      ui.Checkbox = function(label, ...)
+        local value, changed = box(label, ...)
+        if label == "Show search button" then toggleX, toggleY = ui.GetItemRect(); checked = value end
+        return value, changed
+      end
+      local button = ui.Button
+      ui.Button = function(label, ...)
+        local clicked = button(label, ...)
+        if label == "Undo" then undoX, undoY = ui.GetItemRect() end
+        return clicked
+      end
+      ui.MenuItem = function(label, ...)
+        local clicked = item(label, ...)
+        if label == "Search chat..." then menuX, menuY = ui.GetItemRect() end
+        return clicked
+      end
+      ui.InputText = function(id, ...)
+        if id == "##chatsearch" then searching = true end
+        return input(id, ...)
+      end
+      return true
+    )") == "true");
+    const auto click = [&](float x, float y, ImGuiMouseButton button) {
+        io.AddMousePosEvent(x, y);
+        step(2);
+        io.AddMouseButtonEvent(button, true);
+        step();
+        io.AddMouseButtonEvent(button, false);
+        step(4);
+    };
+    const auto click_item = [&](const char* x, const char* y) {
+        auto* L = lua.state();
+        REQUIRE(lua_getglobal(L, x) == LUA_TNUMBER);
+        REQUIRE(lua_getglobal(L, y) == LUA_TNUMBER);
+        const auto px = static_cast<float>(lua_tonumber(L, -2)) + 8;
+        const auto py = static_cast<float>(lua_tonumber(L, -1)) + 8;
+        lua_pop(L, 2);
+        click(px, py, ImGuiMouseButton_Left);
+    };
+    api.show("ChatWindowManagerWindow", true);
+    step(4);
+    REQUIRE(lua.run_for_test("", "originalWidth = stripWidth; return checked and buttonVisible") == "true");
+    click_item("toggleX", "toggleY");
+    CHECK(lua.run_for_test("", "return not checked and not buttonVisible and stripWidth > originalWidth") == "true");
+    api.show("ChatWindowManagerWindow", false);
+    step(3);
+    const auto* chat = ImGui::FindWindowByName("###modern.Chat1");
+    REQUIRE(chat);
+    click(chat->Pos.x + 18, chat->Pos.y + 60, ImGuiMouseButton_Right);
+    click_item("menuX", "menuY");
+    CHECK(lua.run_for_test("", "return searching and not buttonVisible") == "true");
+    api.show("ChatWindowManagerWindow", true);
+    step(4);
+    CHECK(lua.run_for_test("", "return checked") == "false");
+    click_item("toggleX", "toggleY");
+    CHECK(lua.run_for_test("", "return checked and buttonVisible and stripWidth == originalWidth") == "true");
+    click_item("undoX", "undoY");
+    CHECK(lua.run_for_test("", "return not checked and not buttonVisible and searching") == "true");
+}
+
 TEST_CASE("Modern chat search: find a background line, read the conversation and return to live chat") {
     test::ScratchDir scratch("modern_chat_search");
     const auto dir = scratch.path();

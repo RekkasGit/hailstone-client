@@ -720,6 +720,7 @@ struct ChatManager {
     int default_channel = 8;    // eqclient.ini [Defaults] DefaultChannel
     bool tell_windows = false;
     bool full_context_menus = false; // Modern's right-click menu, when the pack offers the manager
+    bool show_search_button = true;
     std::uint64_t serial = 1;   // bumped by every change (every window's hs.ChatText version changes)
     std::uint64_t settings_revision = 1; // ManagerState reads the layout without caching or walking chat lines
     std::uint32_t next_serial = 1;
@@ -753,6 +754,7 @@ struct ChatManager {
         spell_hit_modes.fill(0);
         tell_windows = false;
         full_context_menus = false;
+        show_search_button = true;
         ++serial;
         ++settings_revision;
     }
@@ -844,6 +846,7 @@ void save_manager(ui::UiIni& ini) {
     ChatManager& m = manager();
     ini.put("ChatManager", "TellWindows", tell_windows_on() ? "1" : "0");
     ini.put("ChatManager", "FullContextMenus", m.full_context_menus ? "1" : "0");
+    ini.put("ChatManager", "ShowSearchButton", m.show_search_button ? "1" : "0");
     int last = 0;
     for (int w = 1; w < m.num_windows; ++w)
         if (used(w) && !wnd(w).tell) last = w;
@@ -2124,11 +2127,12 @@ int ChatManagerState(lua_State* L) {
     const auto previous = lua_tointeger(L, 1);
     lua_pushinteger(L, static_cast<lua_Integer>(view.revision));
     if (previous == static_cast<lua_Integer>(view.revision)) return 1;
-    record::push(L, 2, 14);
+    record::push(L, 2, 15);
     manager_windows(L, h, view.in_game);
     manager_options(L, view);
     manager_boolean(L, "tells", view.tells);
     manager_boolean(L, "fullMenus", view.in_game && manager().full_context_menus);
+    manager_boolean(L, "showSearchButton", !view.in_game || manager().show_search_button);
     manager_integer(L, "melee", manager_common_mode(manager().hit_modes));
     manager_integer(L, "spells", manager_common_mode(manager().spell_hit_modes));
     manager_boolean(L, "textEnabled", view.text_filters && view.text_filters->enabled());
@@ -2478,11 +2482,14 @@ bool manager_global_action(lua_State* L, UiHost& host, std::string_view action, 
         if (tell_windows_on() != on) set_tell_windows(on);
         return true;
     }
-    if (action == "full-menus") {
+    if (action == "full-menus" || action == "search-button") {
         if (!lua_isboolean(L, 4)) return false;
-        if (manager().full_context_menus != on) {
-            manager().full_context_menus = on;
+        auto& setting = action == "full-menus" ? manager().full_context_menus : manager().show_search_button;
+        if (setting != on) {
+            setting = on;
             save_manager();
+            // ChatWindows readers also need to redraw their tab strips when the button changes.
+            if (action == "search-button") core::ui_revision::bump(core::ui_revision::Source::Chat);
         }
         return true;
     }
@@ -2649,7 +2656,8 @@ int ChatWindows(lua_State* L) {
         const auto group = chat_tabs::group(w);
         if (!group.slot) continue;
         const auto tabs = group.tabs;
-        record::element(L, n + 1, 11);
+        record::element(L, n + 1, 12);
+        manager_boolean(L, "showSearchButton", manager().show_search_button);
         lua_pushinteger(L, w);
         lua_setfield(L, -2, "slot");
         record::text(L, "title", chat_tabs::tab(group.selected).title);
@@ -4255,6 +4263,7 @@ void load_manager(ui::UiIni& ini, UiHost& host, bool profile_change, const std::
     m.default_channel = host.game ? host.game->client_defaults().get_int("Defaults", "DefaultChannel", 8) : 8;
     m.tell_windows = num("TellWindows", 0) != 0;
     m.full_context_menus = ini.get_own("ChatManager", "FullContextMenus") == "1";
+    m.show_search_button = ini.get_own("ChatManager", "ShowSearchButton") != "0";
     // CChatWindowManager_LoadLanguageSettings: the language if the character knows it, else 0.
     auto language = [&](int id) {
         if (id < 0 || id > 31) return 0;

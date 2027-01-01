@@ -123,7 +123,7 @@ item and validated achievement links. A change invalidates the cached text. The 
 
 The Chat Window Manager has a separate settings model that reads any open tab without selecting or acknowledging it.
 `ManagerState(revision[, into])` returns the current revision and, when that revision differs, a snapshot with
-`windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `melee`, `spells`,
+`windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `showSearchButton`, `melee`, `spells`,
 `textAvailable`, `textEnabled`, and `textFilters`. Window and tab records carry a `slot` and `serial`. Window tabs
 are listed in display order and refer to the logical slots in `tabs`. A caller can reuse `into` across reads.
 
@@ -144,6 +144,8 @@ It validates every source, destination and channel before saving a single edit. 
 slot, changed owner, changed joined channel or private tell destination rejects the entire batch.
 
 `ManagerAction("full-menus", 0, 0, enabled)` sets the character's `fullMenus` boolean, initially false.
+`ManagerAction("search-button", 0, 0, enabled)` sets `showSearchButton` for the character, initially true.
+Each window in `hs.UI.chat.Windows()` also carries this boolean. Hiding the button leaves `Search` and `Jump` available.
 `Menu(windowSlot)` opens the full context menu for the selected tab. `Menu(tabSlot, true)` uses the Modern
 menu preference for a logical tab without selecting it. Both open at the pointer.
 

@@ -656,6 +656,46 @@ TEST_CASE("Layout profiles: chat reload reroutes visible scrollback and keeps cl
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Chat search: the button follows the character across windows and layout reloads") {
+    test::ScratchDir scratch("chat_search_preference");
+    const auto first = scratch.path() / "First.ini";
+    const auto second = scratch.path() / "Second.ini";
+    std::ofstream(first) << "[ChatManager]\nFullContextMenus=1\n"; // existing layout without the new preference
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, first, {});
+    Lua lua(api);
+    REQUIRE(app::chat_tabs::new_window("Other") != 0);
+    REQUIRE(lua.run(R"lua(
+        chat = hs.UI.chat
+        local version, state = chat.ManagerState()
+        local windows = chat.Windows()
+        assert(state.fullMenus and state.showSearchButton and #windows == 2)
+        assert(windows[1].showSearchButton and windows[2].showSearchButton)
+        assert(not chat.ManagerAction("search-button", 0, 0, "false"))
+        assert(not chat.ManagerAction("search-button", 1, state.tabs[1].serial, false))
+        assert(chat.ManagerAction("search-button", 0, 0, false))
+        local updated, nextState = chat.ManagerState(version, state)
+        assert(updated ~= version and nextState == state and state.showSearchButton == false and state.fullMenus)
+        chat.Windows(windows)
+        assert(windows[1].showSearchButton == false and windows[2].showSearchButton == false)
+        assert(chat.ManagerAction("search-button", 0, 0, false))
+        return select("#", chat.ManagerState(updated)) == 1
+    )lua") == "true");
+    REQUIRE(api.save_layout());
+    api.load_layout({}, second, {});
+    CHECK(lua.run("return select(2, chat.ManagerState()).showSearchButton") == "true");
+    api.load_layout({}, first, {});
+    CHECK(lua.run("return chat.Windows()[1].showSearchButton") == "false");
+    CHECK(lua.run("return chat.ManagerAction('search-button', 0, 0, true)") == "true");
+    REQUIRE(api.save_layout());
+    api.load_layout({}, first, {});
+    CHECK(lua.run("return chat.Windows()[1].showSearchButton") == "true");
+}
+
 TEST_CASE("Chat search: a paged search keeps unread tabs until jumping and follows a tab across frames") {
     namespace tabs = app::chat_tabs;
     test::ScratchDir scratch("chat_search_tabs");

@@ -336,7 +336,7 @@ void usage() {
         "                     the K-th of N shares of FILE, to run N at once (one CPU core each)\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
         "                     client-chat, client-chat-expanded, client-chat-search, client-chat-jump,\n"
-        "                     hotbar-manager, unit-frames, buff-song-manager, buff-song-presets,\n"
+        "                     client-chat-settings, hotbar-manager, unit-frames, buff-song-manager, buff-song-presets,\n"
         "                     buff-song-positions, buff-song-overlay,\n"
         "                     or buff-song-hud\n"
         "  --ui-scale S       UI scale (default: the display's content scale)\n"

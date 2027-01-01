@@ -72,6 +72,10 @@ while (window.poll_events()) {
 ### Modern chat tabs
 
 Use the magnifying glass next to the fold button or right-click the chat output and choose **Search chat...**.
+In **Chat Window Manager → Chat-wide settings**, clear **Show search button** to give the space back to
+the tabs in every window. This setting starts on for each character. The right-click command and an open
+search stay available when the button is hidden. **Undo** restores the previous setting.
+
 The search field is separate from the draft. Type a word, phrase, or speaker name to see matching lines across
 all open tabs, including detached windows, newest first. Results show the tab, time when available, and matching
 text. Searching leaves unread indicators alone. **Ctrl+F** still opens Find.
@@ -86,9 +90,9 @@ cleared lines and closed tabs and never scans log files. Matching is literal, ig
 view keeps message identifiers and sends only the requested page to Lua. The chat frame resolves a jump against
 the current tab and the wrapped row heights, so new messages do not change which line a result points to.
 
-For a reproducible preview, use `--ui-demo client-chat-search` for the list or `--ui-demo client-chat-jump` for a
-selected match. Both draw the bundled Modern chat over a sample conversation. Add `--zone skyfire --ui-scale 1`
-to see the window in a zone.
+For a reproducible preview, use `--ui-demo client-chat-search` for the list, `--ui-demo client-chat-jump` for
+a selected match or `--ui-demo client-chat-settings` to try the checkbox. All three use the Modern pack and
+a sample conversation. Add `--zone skyfire --ui-scale 1` to see the window in a zone.
 
 Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
 `/chatmanager`. In the Gamepad pack `/chatmanager` opens its Chat Settings window, which edits the same settings

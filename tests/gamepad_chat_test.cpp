@@ -4,6 +4,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -367,24 +368,61 @@ end
     CHECK(f.no_errors());
 }
 
+TEST_CASE("UI packs (gamepad): Chat Log search button follows the Chat-wide setting") {
+    PackFixture f({{"test.chatsettings.page", "Chat-wide"}});
+    auto& s = *f.s;
+    f.run("GPSTATE.chatOpen = true");
+    s.frames(4);
+    const auto visible = [&] { return f.run("return tostring(drewRecently('Search chat'))"); };
+    REQUIRE(visible() == "true");
+    const auto toggle = [&] {
+        s.api.show("ChatWindowManagerWindow", true);
+        s.frames(3);
+        REQUIRE(f.run("return tostring(drewRecently('Show search button'))") == "true");
+        f.click_row("search-button");
+        s.api.show("ChatWindowManagerWindow", false);
+        s.frames(4);
+    };
+    toggle();
+    CHECK(visible() == "false");
+    f.press("y"); // The same preference applies above the keyboard.
+    CHECK(visible() == "false");
+    toggle();
+    REQUIRE(visible() == "true");
+    f.click("##chatsearch");
+    f.click("##kb2_1");
+    f.click("##kbok");
+    REQUIRE(f.run("return tostring(drewRecently('No matches in any tab'))") == "true");
+    toggle();
+    CHECK(f.run("return tostring(drewRecently('No matches in any tab'))") == "true");
+    f.click("##chatlive");
+    s.frames(3);
+    CHECK(visible() == "false");
+    CHECK(f.no_errors());
+}
+
 TEST_CASE("UI packs (gamepad): Chat Log search handles stale matches and only draws its visible results") {
     PackFixture f;
     auto& s = *f.s;
     for (int i = 0; i < 250; ++i) s.view.add(ui::ChatChannel::Say, "q" + std::to_string(i));
     f.run("GPSTATE.chatOpen = true");
-    const auto per_frame = [&] {
+    const auto per_frame = [&](const char* phase) {
         s.frames(30);
         const auto before = s.lua.allocated_bytes();
+        const auto start = std::chrono::steady_clock::now();
         s.frames(60);
-        return (s.lua.allocated_bytes() - before) / 60;
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        const auto bytes = (s.lua.allocated_bytes() - before) / 60;
+        MESSAGE("Gamepad chat " << std::string(phase) << " " << bytes << " Lua bytes/frame, "
+                << std::chrono::duration<double, std::micro>(elapsed).count() / 60 << " us/frame");
+        return bytes;
     };
-    const auto quick = per_frame();
+    const auto quick = per_frame("quick");
     f.click("##chatsearch");
     f.click("##kb2_1");
     f.click("##kbok");
     REQUIRE(f.run("return tostring(drewRecently('250 matches · All tabs'))") == "true");
-    const auto search = per_frame();
-    INFO("Lua bytes per frame: quick chat " << quick << ", search " << search);
+    const auto search = per_frame("results");
     CHECK(search < quick + 1500);
     f.press("rb");
     REQUIRE(f.run("return tostring(drewRecently('1 / 250 matches · All tabs'))") == "true");
