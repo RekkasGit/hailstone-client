@@ -1779,9 +1779,7 @@ void GameConnection::copy_character_settings(const std::filesystem::path& from_d
             for (const std::string& key : src.keys(section))
                 if (!skip(section, key))
                     if (auto v = src.get(section, key)) dst.set(section, key, *v);
-        std::error_code dec;
-        std::filesystem::create_directories(to.parent_path(), dec);
-        if (!dst.save(to)) log::warn("cannot write {}", to.string());
+        dst.save_later(to);
         return true;
     };
     if (chat && merge(from_dir / own.chat_ini().filename(), own.chat_ini(), [](const std::string&, const std::string&) { return false; })) {
@@ -1818,7 +1816,7 @@ void GameConnection::save_client_option(game::ClientOption id) {
     IniFile ini;
     ini.load(path);
     client_options_.store(id, ini);
-    if (path.empty() || !ini.save(path)) log::warn("cannot write {}", path.string());
+    if (!path.empty()) ini.save_later(path);
 }
 
 void GameConnection::apply_client_option(game::ClientOption id, int old_value) {

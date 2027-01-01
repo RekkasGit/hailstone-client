@@ -1,5 +1,9 @@
 # The updater
 
+Each download uses a separate temporary file and syncs it before replacement. On Windows, short sharing
+violations are retried. At the first login screen the file thread confirms startup and checks obsolete files.
+The desktop HTTP client checks restricted destinations before each request, including redirect hops.
+
 Hailstone looks for a new release when it starts and says when one is out. Nothing is downloaded or installed
 unless the player asks. **Download** fetches it in the background, and it is installed when they quit (or at once
 with **Restart now**). `update.download=1` makes the download automatic, for a player who wants that.

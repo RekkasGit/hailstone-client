@@ -960,10 +960,11 @@ std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& 
     fs::create_directories(dir, ec);
     const fs::path file = dir / (to_hex(p->sha256) + ".zip");
     if (!package_file_matches(file, p->size, p->sha256)) {
-        const fs::path part = dir / (to_hex(p->sha256) + ".part");
+        DownloadPart staging(file);
+        const auto& part = staging.path();
         std::ofstream out(part, std::ios::binary | std::ios::trunc);
         if (!out) {
-            if (error) *error = "cannot write " + part.string();
+            if (error) *error = "cannot write " + path_utf8(part);
             return std::nullopt;
         }
         std::uint64_t received = 0;
@@ -971,26 +972,24 @@ std::optional<AddonManager::Staged> AddonManager::download(const AddonManifest& 
         log::info("Add-ons: downloading {} {} ({} bytes)", m.name, m.version_text, p->size);
         auto got = env_.fetch(addon_url_beside(manifest_url, p->file), addon_download_allowed,
                               [&](std::span<const std::byte> piece) {
-                                  received += piece.size();
-                                  if (received > p->size) {
+                                  if (piece.size() > p->size - received) {
                                       too_large = true;
                                       return false;
                                   }
+                                  received += piece.size();
                                   out.write(reinterpret_cast<const char*>(piece.data()),
                                             static_cast<std::streamsize>(piece.size()));
                                   return static_cast<bool>(out) && !cancel_.load();
                               },
                               [this] { return !cancel_.load(); });
         out.close();
-        if (!got.ok || !package_file_matches(part, p->size, p->sha256)) {
-            fs::remove(part, ec);
+        if (!out || !got.ok || !package_file_matches(part, p->size, p->sha256)) {
             if (error)
                 *error = got.ok || too_large ? "the package does not match its manifest (size or SHA-256)" : got.error;
             return std::nullopt;
         }
-        fs::rename(part, file, ec);
-        if (ec) {
-            if (error) *error = "cannot keep " + file.string() + ": " + ec.message();
+        if (!staging.publish(ec)) {
+            if (error) *error = "cannot keep " + path_utf8(file) + ": " + ec.message();
             return std::nullopt;
         }
     }

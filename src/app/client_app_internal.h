@@ -2217,6 +2217,7 @@ private:
     int shared_cache_disk_mib() const;
     mutable std::optional<std::chrono::steady_clock::time_point> shared_cache_disk_at_;
     mutable int shared_cache_disk_mib_ = 0;
+    mutable std::future<int> shared_cache_disk_read_;
     // /beep [sound]: the chosen Beep sound, a game sound by name, or MQ's tone (client_app_options.cpp).
     void beep_command(std::string_view args);
     static constexpr const char* kBeepTone = "Tone"; // option_choices("beep_sound")[0]
@@ -2488,6 +2489,13 @@ private:
     // An animation pack folder (animations/<name>) the player switched off: it is not offered and loads nothing.
     bool animation_pack_switched_off(const std::filesystem::path& folder) const;
     // The animation packs Options offers: the folders of animations/ that are not switched off, sorted.
+    struct PackNames {
+        std::vector<std::string> textures, animations, scenes;
+    };
+    const PackNames& pack_names() const;
+    mutable PackNames pack_names_;
+    mutable std::future<PackNames> pack_names_read_;
+    mutable std::chrono::steady_clock::time_point pack_names_rescan_{};
     std::vector<std::string> animation_pack_choices() const;
     // The scenes of select-scenes/ that are switched on.
     std::vector<std::string> select_scene_choices() const;
@@ -2849,6 +2857,7 @@ private:
     bool update_restart_ = false;   // Restart now: install at the end of the run, then start the new version
     bool update_asked_ = false;     // the player pressed Download this run (a quit may then install it)
     bool update_installs_at_quit() const;
+    std::future<bool> update_confirmation_;
     bool update_confirmed_ = false; // the login screen was shown: a pending update started fine
     // The add-on manager (app/client_app_addons.cpp): null when nothing can be fetched this run. The lists beside the
     // add-ons (the picked server's own, the ones put in by hand, that server's rules) are read every few seconds.
@@ -2952,6 +2961,13 @@ private:
     std::string ui_selection_context_; // profile plus logical requested ID, including a selection using a fallback
     std::chrono::steady_clock::time_point ui_registry_rescan_{};
     std::uint32_t ui_policy_serial_ = 0;
+    struct UiRegistry {
+        std::vector<ui::UiPack> packs;
+        std::vector<std::string> diagnostics;
+        std::vector<InstalledAddon> installed;
+    };
+    std::future<UiRegistry> ui_registry_read_;
+    UiRegistry ui_registry_;
     bool ui_reload_pending_ = false;
     bool ui_hidden_ = false; // session presentation only; window visibility and layout settings remain unchanged
     std::string plugin_ui_pack_;          // filesystem fallback is rescanned with the UI, not on every frame

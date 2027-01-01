@@ -9,6 +9,7 @@
 #include <deque>
 #include <format>
 #include <mutex>
+#include <sstream>
 #include <system_error>
 
 #include "core/atomic_file.h"
@@ -135,7 +136,9 @@ struct LinkLine {
 // asset_folder_files.txt: "<sha256 hex> <size> <time> <place>\t<file in the asset folder>" a line.
 std::vector<LinkLine> read_links(const fs::path& file) {
     std::vector<LinkLine> out;
-    std::ifstream in(file, std::ios::binary);
+    auto text = read_text_file(file);
+    if (!text) return out;
+    std::istringstream in(std::move(*text));
     std::string line;
     if (!std::getline(in, line) || !line.starts_with(kLinksHeader)) return out;
     while (std::getline(in, line)) {
@@ -589,7 +592,9 @@ void ServerFileSync::rehash() {
 
 void ServerFileSync::load_record() {
     record_.clear();
-    std::ifstream in(record_file());
+    auto text = read_text_file(record_file());
+    if (!text) return;
+    std::istringstream in(std::move(*text));
     std::string line;
     // A record without the header line came before scripts and plugins: its paths are in assets/. Version 2 has no
     // modification times: its files are taken as recorded once, and their times recorded then.
@@ -627,15 +632,7 @@ std::string ServerFileSync::record_text() const {
 }
 
 void ServerFileSync::save_record() const {
-    fs::path tmp = record_file();
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::trunc);
-        out << record_text();
-    }
-    std::error_code ec;
-    fs::rename(tmp, record_file(), ec);
-    if (ec) log::warn("server files: could not write {}: {}", path_utf8(record_file()), ec.message());
+    core::file_writer().replace(record_file(), record_text());
 }
 
 void ServerFileSync::load_hash_cache() {
@@ -836,22 +833,19 @@ bool ServerFileSync::verify() {
 }
 
 void ServerFileSync::save_links() const {
-    std::error_code ec;
+    const auto path = links_file();
     if (links_.empty()) {
-        fs::remove(links_file(), ec);
+        core::file_writer().post(path, [path] {
+            std::error_code ec;
+            fs::remove(path, ec);
+            if (ec) log::warn("server files: could not remove {}: {}", path_utf8(path), ec.message());
+        });
         return;
     }
-    fs::path tmp = links_file();
-    tmp += ".tmp";
-    {
-        std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-        out << kLinksHeader << '\n';
-        for (const auto& [key, l] : links_)
-            out << to_hex(l.sha256) << ' ' << l.size << ' ' << l.time << ' ' << l.path << '\t' << path_utf8(l.source)
-                << '\n';
-    }
-    fs::rename(tmp, links_file(), ec);
-    if (ec) log::warn("server files: could not write {}: {}", path_utf8(links_file()), ec.message());
+    std::string text = std::format("{}\n", kLinksHeader);
+    for (const auto& [key, l] : links_)
+        text += std::format("{} {} {} {}\t{}\n", to_hex(l.sha256), l.size, l.time, l.path, path_utf8(l.source));
+    core::file_writer().replace(path, std::move(text));
 }
 
 void ServerFileSync::finish_plan(Clock::time_point now) {

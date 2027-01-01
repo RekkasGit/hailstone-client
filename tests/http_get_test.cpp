@@ -109,7 +109,7 @@ TEST_CASE("http_get: cancelled ends a transfer stalled waiting for the answer") 
 // allow_url holds for an answer with no body too: libcurl's write callback, where the address is checked as the body
 // starts, never runs for one, so an empty 2xx from an address it refuses must still fail (as WinHTTP's check, made
 // before any body, always did).
-TEST_CASE("http_get: allow_url refuses an empty answer from an address it does not allow") {
+TEST_CASE("http_get: allow_url runs before the initial transfer and every redirect") {
     if (!http_available()) return; // no libcurl here: nothing to fetch with
     TcpListener listener;
     std::string error;
@@ -122,6 +122,7 @@ TEST_CASE("http_get: allow_url refuses an empty answer from an address it does n
         std::optional<TcpSocket> peer;
         std::string request;
         std::vector<std::byte> buf(1024);
+        const std::string redirect = "HTTP/1.1 302 Found\r\nLocation: /empty\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         const std::string answer = "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
         while (!finished) {
             if (!peer) {
@@ -132,7 +133,8 @@ TEST_CASE("http_get: allow_url refuses an empty answer from an address it does n
                 if (auto n = peer->recv(buf); n && *n) {
                     request.append(reinterpret_cast<const char*>(buf.data()), *n);
                     if (request.find("\r\n\r\n") != std::string::npos) {
-                        peer->send(std::as_bytes(std::span(answer.data(), answer.size())));
+                        const auto& reply = request.starts_with("GET /redirect ") ? redirect : answer;
+                        peer->send(std::as_bytes(std::span(reply.data(), reply.size())));
                         ++answered;
                         std::this_thread::sleep_for(std::chrono::milliseconds(20));
                         peer.reset();
@@ -151,11 +153,17 @@ TEST_CASE("http_get: allow_url refuses an empty answer from an address it does n
         return false;
     };
     HttpGetResult refused = http_get(url, options, [](std::span<const std::byte>) { return true; }, {});
+    const auto start = url.substr(0, url.rfind('/')) + "/redirect";
+    options.allow_url = [&](std::string_view u) { return u == start; };
+    const auto blocked = http_get(start, options, [](std::span<const std::byte>) { return true; }, {});
     options.allow_url = [](std::string_view) { return true; };
+    const auto followed = http_get(start, options, [](std::span<const std::byte>) { return true; }, {});
     HttpGetResult allowed = http_get(url, options, [](std::span<const std::byte>) { return true; }, {});
     finished = true;
     server.join();
-    CHECK(answered == 2);
+    CHECK_FALSE(blocked.ok);
+    CHECK(followed.ok);
+    CHECK(answered == 4); // refused initial URL gets no request, forbidden hop stops at the redirect
     CHECK_FALSE(refused.ok);
     CHECK(refused.error == "the download was sent to an address it may not come from");
     CHECK(seen == url);

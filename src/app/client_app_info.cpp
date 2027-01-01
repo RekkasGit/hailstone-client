@@ -4,13 +4,14 @@
 // character's folder). GameConnection::run_slash_command hands them here through client_command.
 
 #include <ctime>
-#include <fstream>
 
 #include "app/client_app_internal.h"
 #include "app/lua_ui.h"
 #include "app/lua_ui_windows.h"
 #include "core/character_files.h"
+#include "core/file_writer.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/server_profile.h"
 #include "core/web_url.h"
 #include "game/inventory.h"
@@ -18,6 +19,7 @@
 #include "game/output_file.h"
 #include "game/slash_commands.h"
 #include "game/spells.h"
+#include "platform/local_time.h"
 #include "platform/open_folder.h"
 #include "plugin/policy.h"
 #include "web/page_rules.h"
@@ -142,14 +144,12 @@ void ClientApp::outputfile_command(const std::string& args) {
     CharacterFiles files = c.own_files();
     auto write = [&](const std::string& name, const std::string& text) {
         if (files.empty()) return;
-        std::filesystem::path path = files.dir / sanitize_file_name(name);
-        std::ofstream out(path, std::ios::binary);
-        if (out) out << text;
-        else log::warn("/outputfile: cannot write {}", path.string());
+        const auto path = files.dir / path_from_utf8(sanitize_file_name(name));
+        if (!core::file_writer().replace(path, text)) log::warn("/outputfile: cannot write {}", path_utf8(path));
     };
     auto date = [] {
-        std::time_t t = std::time(nullptr);
-        return game::output_file_date(*std::localtime(&t));
+        const auto now = platform::local_time(std::time(nullptr));
+        return now ? game::output_file_date(*now) : std::string("unknown-date");
     };
     const std::string me = c.character_name();
     switch (game::output_file_kind(what)) {

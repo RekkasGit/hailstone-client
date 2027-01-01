@@ -20,6 +20,7 @@
 #include "plugin/policy.h"
 #include "plugin/ui_bridge.h"
 #include "core/env.h"
+#include "core/ui_revision.h"
 #include "core/wipe.h"
 
 namespace hailstone::app::client_internal {
@@ -360,51 +361,103 @@ void ClientApp::apply_server_profile(const ServerProfile& profile) {
 }
 
 void ClientApp::refresh_ui_packs(bool force) {
-    // Read again when something can have changed it: the add-on manager and new server rules force it; else only
-    // while a screen that lists the interfaces is up (the login screen, Options), at most once a second, for a pack
-    // put in ui/ by hand meanwhile. Not each second in play: it reads installed.txt and every ui.ini.
-    const auto policy_serial = conn_ ? conn_->server_rules_serial() : 0;
-    force = force || policy_serial != ui_policy_serial_;
-    const auto now = std::chrono::steady_clock::now();
-    if (!force) {
-        const bool listing = screen_ == Screen::Login || (ui_api_ && ui_api_->shown("OptionsWindow"));
-        if (!listing || now < ui_registry_rescan_) return;
-    }
-    ui_policy_serial_ = policy_serial;
-    ui_registry_rescan_ = now + std::chrono::seconds(1);
-    std::vector<std::string> installed;
-    std::map<std::string, std::pair<std::string, std::string>, std::less<>> generations;
-    const auto installed_addons = read_installed_addons(platform::data_dir());
-    for (const auto& addon : installed_addons) {
-        // A UI pack switched off is not listed: a chosen one falls back to the default, and its saved choice stays.
-        if (addon.kind != AddonKind::Ui || !addon_enabled(addon)) continue;
-        installed.push_back(addon.name);
-        Sha256 generation;
-        generation.update(addon.version);
-        for (const auto& file : addon.files) {
-            generation.update(std::string_view("\0", 1));
-            generation.update(file.path);
-            generation.update(std::as_bytes(std::span(file.sha256)));
-        }
-        generations[addon.name] = {addon.version, to_hex(generation.finish())};
-    }
-    ui_diagnostics_.clear();
-    auto packs = ui::list_ui_packs(platform::ui_packs_dir(), platform::data_dir() / "ui-addons", installed,
-                                  &ui_diagnostics_);
-    const auto* rules = conn_ && conn_->server_rules() ? &*conn_->server_rules() : nullptr;
-    apply_ui_addon_policy(packs, rules, installed_addons);
-    for (auto& pack : packs) {
-        Sha256 generation;
-        auto add = [&](const ui::UiPack& source) {
-            if (const auto found = generations.find(source.addon); found != generations.end()) {
-                generation.update(found->second.second);
-                if (&source == &pack) pack.version = found->second.first;
+    using namespace std::chrono_literals;
+    // Options can be in a kept HUD window. Let it know when its first directory listing is ready.
+    if (pack_names_read_.valid() && pack_names_read_.wait_for(0s) == std::future_status::ready) {
+        try {
+            auto next = pack_names_read_.get();
+            if (next.textures != pack_names_.textures || next.animations != pack_names_.animations ||
+                next.scenes != pack_names_.scenes) {
+                pack_names_ = std::move(next);
+                core::ui_revision::bump(core::ui_revision::Source::Ui);
             }
-        };
-        add(pack);
-        for (const auto& base : pack.base_ids) if (const auto* source = ui::find_ui_pack_exact(packs, base)) add(*source);
-        pack.revision = to_hex(generation.finish());
+        } catch (const std::exception& e) {
+            log::warn("Options: listing packs: {}", e.what());
+        }
     }
+    if (shared_cache_disk_read_.valid() && shared_cache_disk_read_.wait_for(0s) == std::future_status::ready) {
+        try {
+            const int size = shared_cache_disk_read_.get();
+            if (std::exchange(shared_cache_disk_mib_, size) != size) core::ui_revision::bump(core::ui_revision::Source::Ui);
+        } catch (const std::exception& e) {
+            log::warn("Options: listing cache: {}", e.what());
+        }
+    }
+    auto scan = [] {
+        std::vector<std::string> installed;
+        std::map<std::string, std::pair<std::string, std::string>, std::less<>> generations;
+        UiRegistry result;
+        for (const auto& addon : read_installed_addons(platform::data_dir())) {
+            // A UI pack switched off is not listed: a chosen one falls back to the default, and its saved choice stays.
+            if (addon.kind != AddonKind::Ui || !addon_enabled(addon)) continue;
+            installed.push_back(addon.name);
+            // Only policy's identity fields survive the scan. No file lists or keys on the frame.
+            InstalledAddon& owner = result.installed.emplace_back();
+            owner.kind = addon.kind;
+            owner.name = addon.name;
+            owner.source = addon.source;
+            Sha256 generation;
+            generation.update(addon.version);
+            for (const auto& file : addon.files) {
+                generation.update(std::string_view("\0", 1));
+                generation.update(file.path);
+                generation.update(std::as_bytes(std::span(file.sha256)));
+            }
+            generations[addon.name] = {addon.version, to_hex(generation.finish())};
+        }
+        auto packs = ui::list_ui_packs(platform::ui_packs_dir(), platform::data_dir() / "ui-addons", installed,
+                                      &result.diagnostics);
+        for (auto& pack : packs) {
+            Sha256 generation;
+            auto add = [&](const ui::UiPack& source) {
+                if (const auto found = generations.find(source.addon); found != generations.end()) {
+                    generation.update(found->second.second);
+                    if (&source == &pack) pack.version = found->second.first;
+                }
+            };
+            add(pack);
+            for (const auto& base : pack.base_ids) if (const auto* source = ui::find_ui_pack_exact(packs, base)) add(*source);
+            pack.revision = to_hex(generation.finish());
+        }
+        result.packs = std::move(packs);
+        return result;
+    };
+    // The initial selection needs its registry before creating the first Lua UI. Later scans use
+    // snapshots on the reader. Policy is applied on this thread, immediately even during a scan.
+    const auto serial = conn_ ? conn_->server_rules_serial() : 0;
+    const bool changed = force || serial != ui_policy_serial_;
+    const auto now = std::chrono::steady_clock::now();
+    if (!lua_ui_ && ui_registry_.packs.empty()) {
+        ui_registry_ = scan();
+        ui_registry_rescan_ = now + 1s;
+        pack_names();
+    } else if (changed) {
+        ui_registry_read_ = core::file_writer().read(scan); // drop results from before the change
+        ui_registry_rescan_ = now + 1s;
+        pack_names_read_ = {};
+        pack_names_rescan_ = {};
+        pack_names();
+    } else if (ui_registry_read_.valid()) {
+        if (ui_registry_read_.wait_for(0s) != std::future_status::ready) return;
+        try {
+            ui_registry_ = ui_registry_read_.get();
+        } catch (const std::exception& e) {
+            log::warn("UI: listing interfaces: {}", e.what());
+            return;
+        }
+    } else {
+        const bool listing = screen_ == Screen::Login || (ui_api_ && ui_api_->shown("OptionsWindow"));
+        if (listing && now >= ui_registry_rescan_) {
+            ui_registry_read_ = core::file_writer().read(scan);
+            ui_registry_rescan_ = now + 1s;
+        }
+        return;
+    }
+    ui_policy_serial_ = serial;
+    ui_diagnostics_ = ui_registry_.diagnostics;
+    auto packs = ui_registry_.packs;
+    const auto* rules = conn_ && conn_->server_rules() ? &*conn_->server_rules() : nullptr;
+    apply_ui_addon_policy(packs, rules, ui_registry_.installed);
     if (packs == ui_packs_) return;
     ui_packs_ = std::move(packs);
     login_view_.ui_packs = ui_packs_;

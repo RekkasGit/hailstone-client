@@ -963,6 +963,7 @@ TEST_CASE("server files: a piece skipped kChunkRetries times while others come f
 
 TEST_CASE("server files: download, keep, replace, delete") {
     TempDir dir("sync");
+    write(dir.path / "server_files.txt.tmp", "other client");
     fs::path assets = dir.path / "assets";
     FakeServer server;
     server.files["spells_us.txt"] = std::string(100000, 's'); // several pieces
@@ -979,6 +980,7 @@ TEST_CASE("server files: download, keep, replace, delete") {
     CHECK(read(assets / "mine.txt") == "the player's own");
     CHECK_FALSE(fs::exists(dir.path / ".download"));
     CHECK(fs::exists(dir.path / "server_files.txt"));
+    CHECK(read(dir.path / "server_files.txt.tmp") == "other client");
 
     // Nothing changed: nothing comes.
     server.pieces = 0;
@@ -1438,6 +1440,7 @@ std::set<std::string> link_names(const fs::path& profile) {
 
 TEST_CASE("server files: a file the asset folder has with the same hash is not downloaded") {
     TempDir dir("assetfolder");
+    write(dir.path / "profile" / "asset_folder_files.txt.tmp", "other client");
     fs::path base = dir.path / "everquest";
     fs::path profile = dir.path / "profile";
     fs::path assets = profile / "assets";
@@ -1460,6 +1463,7 @@ TEST_CASE("server files: a file the asset folder has with the same hash is not d
     REQUIRE(r.state == ServerFileSync::State::Done);
     CHECK(r.changed);
     CHECK(r.in_asset_folder == 2);
+    CHECK(read(profile / "asset_folder_files.txt.tmp") == "other client");
     CHECK(r.needed == 4);
     CHECK(server.pieces == 4); // eqstr_us.txt, newzone.s3d, the picture and the script: one piece each
     CHECK_FALSE(fs::exists(assets / "resources" / "basedata.txt"));

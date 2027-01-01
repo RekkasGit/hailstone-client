@@ -11,6 +11,7 @@
 - Fixed Windows script configuration paths, cross-window plugin approval checks, script UI clipping after errors and spell grid crops.
 - Corrected corpse classification, tradeskill ingredient counts, negative coin transfers, empty maps and case-insensitive box character selection.
 - Added memory limits for animation packs, M2 models, BLP textures, remote UI data and headless catch-up logs.
+- Moved more saves, interface scans, SoundFont loading and update cleanup off the frame thread. Downloads use independent temporary files and check restricted redirects before following them on desktop.
 - Improved GPU cleanup during failed setup and recovery, including invalid surface normals in ray lighting.
 - Updates respect Skip and rollback even when the download is still on disk. A corrected package at the same version replaces the earlier download after a new check.
 - Repeating `/mapfilter custom pc guild` after a guild change now uses the current guild. Raid broadcasts reach all 1,024 members of an extended roster.

@@ -856,9 +856,7 @@ void GameConnection::barter_save_ini(int slot) {
     for (int i = first; i <= last && i < game::kBuyLineCount; ++i)
         ini.set("BuyLines", std::format("BuyLine{:02d}", i), game::buy_line_ini(barter_window_.lines[static_cast<std::size_t>(i)]));
     ini.set("General", "Welcome", barter_window_.welcome);
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    ini.save(path);
+    ini.save_later(path);
 }
 
 void GameConnection::barter_send_line(const BuyLine& line) {
@@ -1155,9 +1153,7 @@ void GameConnection::barter_update_welcome(const std::string& text) {
     IniFile ini;
     ini.load(path);
     ini.set("General", "Welcome", w.welcome);
-    std::error_code ec;
-    std::filesystem::create_directories(path.parent_path(), ec);
-    ini.save(path);
+    ini.save_later(path);
 }
 
 void GameConnection::barter_refresh_inventory() {
