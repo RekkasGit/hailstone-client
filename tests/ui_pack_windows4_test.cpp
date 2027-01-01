@@ -1952,7 +1952,7 @@ struct OptionsPage {
 
 } // namespace
 
-// Controls: the key list first, then the mouse and the isometric camera in panels.
+// Controls: the key list first, then the mouse, vibration and isometric camera panels.
 TEST_CASE("UI packs (modern): the Options window's Controls page has the key list first, at a height of its own, then its panels") {
     OptionsPage page("ui_pack_controls_panels_test", "Controls");
     Config config;
@@ -1976,7 +1976,7 @@ TEST_CASE("UI packs (modern): the Options window's Controls page has the key lis
     page.frame("");
     // The list scrolls at a height of its own, and at the window's first size the closed panels' headers are in view
     // under it: the page does not scroll.
-    page.run("assert(keyBottom <= mouseTop and keyBottom - keyTop == 340, (keyBottom - keyTop) .. ' tall')");
+    page.run("assert(keyBottom <= mouseTop and keyBottom - keyTop == 320, (keyBottom - keyTop) .. ' tall')");
     const ImGuiWindow* body = nullptr;
     for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
         if (window->WasActive && std::string_view(window->Name).find("##options-body") != std::string_view::npos &&
@@ -1999,17 +1999,17 @@ TEST_CASE("UI packs (modern): the Options window's Controls page has the key lis
     // Another window size leaves the list as it is.
     ImGui::SetWindowSize(body->RootWindow, {900.0f, 800.0f});
     page.frame("");
-    page.run("assert(keyBottom - keyTop == 340 and mouseTop - keyBottom < 20)");
+    page.run("assert(keyBottom - keyTop == 320 and mouseTop - keyBottom < 20)");
     page.run(R"lua(
         local names = table.concat(order, "|")
-        assert(names == "Mouse|Isometric Camera", names)
+        assert(names == "Mouse|Controller Vibration|Isometric Camera", names)
         assert(headings["Key Bindings"])
         assert(not inside["Mouse Sensitivity"] and not inside["Pitch"])
     )lua");
     page.frame("all = true");
     page.run(R"lua(
         local names = table.concat(order, "|")
-        assert(names == "Mouse|Mouse - Clicking|Isometric Camera", names)
+        assert(names == "Mouse|Mouse - Clicking|Controller Vibration|Isometric Camera", names)
         for label, panel in pairs({
             ["Mouse Sensitivity"] = "Mouse", ["Right-handed Mouse"] = "Mouse",
             ["Click to Move in Every Camera"] = "Mouse - Clicking", ["Click Through Self"] = "Mouse - Clicking",

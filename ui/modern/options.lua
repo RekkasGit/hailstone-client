@@ -1691,7 +1691,7 @@ local function restoreKeyFilter()
   end
 end
 
--- Controls' list has a height of its own (340, about 16 commands) and scrolls, so the panels under it start at the same
+-- Controls' list has a height of its own (320, about 15 commands) and scrolls, so the panels under it start at the same
 -- place on every window; Pings' has the rest of its page.
 local function keyBindings(pings)
   local list = pings and "PingAssignmentList" or KEYS_LIST
@@ -1747,7 +1747,7 @@ local function keyBindings(pings)
   local availW, availH = ui.GetContentRegionAvail()
   local keyWidth = math.min(120 * U, availW * 0.25)
   local flags = ui.TableFlags.Borders | ui.TableFlags.RowBg | ui.TableFlags.ScrollY | ui.TableFlags.Resizable
-  local height = search ~= "" and math.min(availH, 180 * U) or pings and availH or 340 * U
+  local height = search ~= "" and math.min(availH, 180 * U) or pings and availH or 320 * U
   if ui.BeginTable("##keys", 3, flags, 0, math.max(height, 120 * U)) then
     ui.TableSetupColumn("Command", ui.TableColumnFlags.WidthStretch, 0)
     ui.TableSetupColumn("Key", ui.TableColumnFlags.WidthFixed, keyWidth)
@@ -2526,7 +2526,7 @@ do
   -- Build once. Search may show only one of these rows.
   local rows = {}
   local function add(label, help, draw) rows[#rows + 1] = { label, help, draw } end
-  add("Connected controller", nil, function()
+  add("Connected controller", "The active input controller receives all vibration.", function()
     local _, name = API.gamepad.Connected()
     ui.TextWrapped(name ~= "" and name or "None")
   end)

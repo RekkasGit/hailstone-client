@@ -594,11 +594,14 @@ hs = {
 ui = {window=function() end, GetSetting=function() end}
 local theme = {C={}, palettes={list={{id='test', name='Test'}}}, palette='test'}
 local libs = {['lib/theme.lua']=theme, ['lib/vitals.lua']={addOptions=function() end},
+              ['lib/vibration.lua']={events={}},
               ['lib/keyboard.lua']={new=function() return {open=false} end}}
 dofile = function(name) return libs[name] or {} end
 )lua";
     const char* checks = R"lua(
-local rows = PAGES[4][2]()
+local rows
+for _, page in ipairs(PAGES) do if page[1] == "Interface" then rows = page[2]() end end
+assert(rows, "Interface page missing")
 assert(rows[#rows][1] == 'Hit mode: ALL')
 local hot
 for _, row in ipairs(rows) do if row[1] == 'Hit mode: Healing Over Time' then hot = row end end
