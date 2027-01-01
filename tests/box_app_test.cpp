@@ -64,6 +64,7 @@
 #include "net/packet_io.h"
 #include "net/spell_packets.h"
 #include "net/trade_packets.h"
+#include "net/world_packets.h"
 #include "net/tribute_packets.h"
 #include "net/zone_packets.h"
 #include "app/vehicle_hulls.h"
@@ -2055,6 +2056,107 @@ TEST_CASE("box: the display's UI draws the box's windows in the box, on frames a
     rig.box.request_ui_frame();
     rig.step();
     CHECK(rig.box.ui_frames() == 3);
+}
+
+TEST_CASE("box: a camp makes the display's UI again with the stock windows it calls, attached or attached again") {
+    // A camp to character select makes the UiApi anew. The Lua UI kept its hs functions on the old one, so the next
+    // frame for the display used freed memory (a crash report, 2027-01-01); and the old one's end took the new one's
+    // handlers off the host, so help and the social editor did not open for the next character.
+    bool stays_attached = true;
+    SUBCASE("attached through the camp") {}
+    SUBCASE("detached before it, attached again after") { stays_attached = false; }
+    test::ScratchDir scratch("hailstone_box_camp_ui");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+
+    app::BoxUi ui;
+    ui.pack_id = "modern";
+    ui.pack_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    ui.settings_file = data / "modern.txt";
+    ui.data_root = data / "ui-data";
+    ui.width = 1280.0f;
+    ui.height = 800.0f;
+    const auto attach = [&] {
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+        rig.box.set_ui(ui); // (the same setup at an attach again: nothing made by it)
+        rig.step();
+        REQUIRE(rig.box.attached());
+        REQUIRE(rig.box.lua_ui());
+    };
+    // Frames as the display asks for them: each drawn, with no script error; whether the last has the inventory.
+    const auto frames = [&] {
+        const auto before = rig.box.ui_frames();
+        for (int i = 0; i < 3; ++i) {
+            rig.box.request_ui_frame();
+            rig.step();
+        }
+        CHECK(rig.box.ui_frames() == before + 3);
+        const ImDrawData* d = rig.box.ui_draw_data();
+        REQUIRE(d);
+        bool inventory = false, errors = false;
+        for (const ImDrawList* list : d->CmdLists) {
+            const std::string_view owner = list->_OwnerName ? list->_OwnerName : "";
+            inventory = inventory || owner.find("Inventory") != std::string_view::npos;
+            errors = errors || owner.starts_with("UI errors");
+        }
+        CHECK_FALSE(errors);
+        return inventory;
+    };
+    attach();
+    rig.box.ui_api()->show("InventoryWindow", true);
+    CHECK(frames());
+    REQUIRE(rig.box.lua_ui()->set_setting("hud.pos.InventoryWindow", "77,88"));
+    // Marks this Lua state: one made again has no such global.
+    lua_pushboolean(rig.box.lua_ui()->state(), 1);
+    lua_setglobal(rig.box.lua_ui()->state(), "before_the_camp");
+
+    if (!stays_attached) {
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+        rig.step();
+        REQUIRE_FALSE(rig.box.attached());
+    }
+    // The zone logs the character out to character select: the box takes it as a camp's end (camped_out() is 0). Not
+    // /camp: without the game's files the empty character sheet stands the camper up (the management test above).
+    rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
+    REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+
+    // A Lua UI of its own for the new UiApi. Required: a frame of the old one would use freed memory.
+    REQUIRE(rig.box.lua_ui());
+    lua_State* L = rig.box.lua_ui()->state();
+    lua_getglobal(L, "before_the_camp");
+    const bool made_again = lua_isnil(L, -1);
+    lua_pop(L, 1);
+    REQUIRE(made_again);
+    // The new UiApi's handlers are on the host.
+    const app::UiHost& host = rig.box.ui_host();
+    CHECK(host.open_help);
+    CHECK(host.open_social_editor);
+    CHECK(host.layout_sources);
+    CHECK(host.copy_layout);
+    CHECK(host.show_tip_of_day);
+    CHECK(host.activate_tip);
+    CHECK(host.window_presented);
+    REQUIRE(host.show_window);
+
+    // The display's frames go on at character select, and in the world again.
+    if (!stays_attached) attach();
+    (void)frames();
+    net::box::Header h;
+    h.sequence = 1;
+    rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::EnterCharacter, "Gennro"}));
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    rig.step(); // (the character's layout and settings loaded)
+    CHECK(rig.box.lua_ui()->setting("hud.pos.InventoryWindow") == "77,88");
+    rig.box.ui_api()->show("InventoryWindow", false);
+    CHECK_FALSE(rig.box.ui_api()->shown("InventoryWindow"));
+    host.show_window("InventoryWindow");
+    CHECK(rig.box.ui_api()->shown("InventoryWindow"));
+    CHECK(frames());
 }
 
 TEST_CASE("box: the display's window keys open and close the box's windows, in the box") {

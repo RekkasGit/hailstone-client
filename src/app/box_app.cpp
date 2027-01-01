@@ -1079,9 +1079,6 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     lua_ui_.reset(); // its settings saved
     ui_setup_ = std::move(ui);
     layout_for_.clear();
-    plugin_ui_pack_.clear();
-    plugin_ui_sources_.clear();
-    plugin_ui_rescan_ = {};
     if (!ui_setup_) {
         ui::clear_ui_fonts();
         return;
@@ -1097,6 +1094,20 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     ui::configure_ui_context(u.fonts.scale);
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     ui::build_ui_fonts(u.fonts);
+    textures_->set_all_art(u.game_art);
+    ui_api_->reload_game_files(); // (as the window's on a new pack)
+    ui_api_->reset_bags();
+    make_lua_ui();
+    log::info("box: user interface {} for the display", u.pack_id);
+}
+
+void BoxLogin::make_lua_ui() {
+    // (in the box's ImGui context, its fonts and style set by set_ui)
+    const BoxUi& u = *ui_setup_;
+    // A new Lua UI has no plugin folders: resolved again for it, as the window's (ClientApp's UI load).
+    plugin_ui_pack_.clear();
+    plugin_ui_sources_.clear();
+    plugin_ui_rescan_ = {};
     ui::lua::LuaUi::DataRoots data{u.data_root, {u.pack_id}};
     data.ids.insert(data.ids.end(), u.base_ids.begin(), u.base_ids.end());
     lua_ui_ = std::make_unique<ui::lua::LuaUi>(u.pack_dir, u.settings_file, u.base_dirs, std::move(data));
@@ -1122,11 +1133,7 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     });
     lua_ui_->set_clipboard_check(
         [this](std::string_view tag) { return automation_ && automation_->plugin_caps(tag) == plugin::kCapAll; });
-    textures_->set_all_art(u.game_art);
-    ui_api_->reload_game_files(); // (as the window's on a new pack)
-    ui_api_->reset_bags();
     sync_plugin_windows();
-    log::info("box: user interface {} for the display", u.pack_id);
 }
 
 void BoxLogin::sync_plugin_windows() {
@@ -2321,8 +2328,15 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
         save_ui_layout(); // (the windows shown and their places, before they go)
         if (ui_api_) {
             // The stock windows' state is a session's (the window reloads its UI at character select): made anew.
+            // The Lua UI with it, attached or not: its hs functions hold the UiApi they were registered from, so one
+            // kept would call into the freed one at the display's next frame. It goes first, for the same reason.
+            // The old UiApi goes before the new one is made: its end takes its handlers off ui_host_ (open_help,
+            // show_window ...), which would be the new one's.
             const BoxImGui scope(imgui_);
+            lua_ui_.reset(); // its settings saved
+            ui_api_.reset();
             ui_api_ = std::make_unique<UiApi>(ui_host_);
+            if (ui_setup_) make_lua_ui();
         }
         layout_for_.clear(); // (the new windows take the character's layout at the next zone-in, the same one too)
         zone_announced_ = false;

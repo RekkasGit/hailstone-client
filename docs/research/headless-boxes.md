@@ -1639,8 +1639,11 @@ Measurements are made in the step whose decision they inform, not before any cod
        (`BoxLogin::start_connection`); it enters only a character waiting from EnterCharacter, so a typed /camp
        stays at character select. What was built over the last connection goes with it: the body's hooks and player
        (`BoxBody::reset`), the session's dialogs, and the stock windows' state, made anew (found live: entering again
-       after a camp crashed in the stock windows' frame; the test now runs with the box's automation). The stream's zone generation goes on rising across it (`generation_base_`), so a
-       display's copy never takes the new connection's for old ones.
+       after a camp crashed in the stock windows' frame; the test now runs with the box's automation). The display's Lua
+       UI is made again with them, attached or not: its `hs` functions hold the `UiApi` they were registered from, and
+       one kept across a camp crashed the box at the display's next frame. The old `UiApi` goes before the new one is
+       made, since its end takes its handlers off the `UiHost` they share. The stream's zone
+       generation goes on rising across it (`generation_base_`), so a display's copy never takes the new connection's for old ones.
      - The box's status says `camping` while it camps (a window's too), counted as in the world by the launch.
      - The launch (Modern): Close and Close all reach a linked box at once over the link (the command file stays for
        one the window does not reach); a linked box in the world has Camp, one at character select whose entry names

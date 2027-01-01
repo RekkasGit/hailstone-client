@@ -291,8 +291,9 @@ public:
     ui::TextureNames& texture_names() { return texture_names_; }
     // The display's UI (nullopt: none): the box's Lua UI made with its pack, over the box's UiApi, its fonts built in the
     // box's ImGui context. It draws only the box's windows (app/box_windows.h), on a frame the display asks for
-    // (request_ui_frame) while it is attached; between those it runs no frame. Kept across attaches and connections;
-    // made again when the setup changes. Needs the automation (the UiApi); without it nothing is made.
+    // (request_ui_frame) while it is attached; between those it runs no frame. Kept across attaches; made again
+    // when the setup changes, and with the UiApi at a camp to character select (start_connection). Needs the
+    // automation (the UiApi); without it nothing is made.
     void set_ui(std::optional<BoxUi> ui);
     // Syncs loaded plugins' Lua UI folders (ui/<pack>) into lua_ui_ so add-on windows draw in boxes.
     void sync_plugin_windows();
@@ -350,6 +351,7 @@ private:
     std::uint32_t zone_generation() const { return generation_base_ + (conn_ ? conn_->xtargets().zone : 0); }
     void finish(int code, std::string note);
     void start_automation();
+    void make_lua_ui(); // lua_ui_ from ui_setup_, over the UiApi there is now (set_ui, start_connection)
     void update_ui_host();
     void set_ui_host_hooks(); // (once: what the box's windows call on the client)
     void frame_ui(); // one frame of the box's UI, in its ImGui context
