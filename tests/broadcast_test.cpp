@@ -17,6 +17,7 @@
 #include "core/ini_file.h"
 #include "game/broadcast_filter.h"
 #include "game/mq_colors.h"
+#include "game/social.h"
 #include "mq/commands.h"
 #include "mq/tlo.h"
 #include "mq_test_world.h"
@@ -232,6 +233,17 @@ TEST_CASE("Broadcast: under /noparse each client that runs the line reads its ${
     alice.type("/noparse /hsbc I have ${Me.Name}");
     CHECK(bob.frame().empty());
     CHECK(bob.heard("I have ${Me.Name}"));
+}
+
+TEST_CASE("Broadcast: every name of a full extended raid survives the wire") {
+    Message m;
+    m.sender = "Alice";
+    m.line = "/stand";
+    m.names.emplace();
+    for (std::size_t i = 0; i < game::kRaidMembersKept; ++i) m.names->push_back("Member" + std::to_string(i));
+    const auto received = net::broadcast::decode(net::broadcast::encode(m));
+    REQUIRE(received);
+    CHECK(received->names == m.names);
 }
 
 TEST_CASE("Broadcast: a message goes through its bytes whole, and no prefix or junk of them decodes") {

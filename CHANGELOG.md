@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Repeating `/mapfilter custom pc guild` after a guild change now uses the current guild. Raid broadcasts reach all 1,024 members of an extended roster.
 - Script animations fall back to the stock spell and gem sheets when the UI grid lacks cell dimensions.
 - Vulkan enables `maintenance4` where available for shaders that share vertex outputs.
 - Scripts: added `mq.FindTextureAnimation(name)` and `ImGui.DrawTextureAnimation(anim [, w [, h]])` so MacroQuest Lua scripts can draw stock UI animations and item/spell icons (`A_DragItem`, `A_SpellIcons`, `A_SpellGems`, `A_RecessedBox`, and other `EQUI_*.xml` animations).

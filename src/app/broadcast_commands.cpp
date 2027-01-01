@@ -153,6 +153,7 @@ void BroadcastCommands::send(const Scope& scope, std::string_view args) {
         others = conn->group().active;
         break;
     case To::Raid:
+        static_assert(net::broadcast::kMaxNames >= game::kRaidMembersKept);
         audience = "raid";
         m.names.emplace();
         for (const game::RaidMember& member : conn->raid().members)
