@@ -156,8 +156,9 @@ end
 
 -- Runs one statement; returns the statement (to fetch from) or nil. Servers older than the Lua Database class
 -- have no table access (and no guild invitations across zones).
-local function query(db, sql)
+local function query(db, sql, owner)
 	local stmt = db:prepare(sql)
+	if owner then owner.stmt = stmt end -- also available for cleanup if execute raises
 	if stmt == nil then
 		log("query failed: " .. sql:sub(1, 60))
 		return nil
@@ -1493,14 +1494,14 @@ local function content_allows(row, expansion, enabled, disabled)
 	return true
 end
 
-local function build_zone_links()
+local function read_zone_links(open_db, select_rows)
 	local expansion = tonumber(eq.get_rule("Expansion:CurrentExpansion")) or -1
 	zone_expansion = expansion
 	if expansion == -1 then
 		expansion = 99
 	end
 	local enabled, disabled = {}, {}
-	local fstmt = query(Database(), "SELECT `flag_name`, `enabled` FROM `content_flags`")
+	local fstmt = select_rows(open_db(false), "SELECT `flag_name`, `enabled` FROM `content_flags`")
 	if fstmt then
 		local row = fstmt:fetch_hash()
 		while row do
@@ -1508,10 +1509,7 @@ local function build_zone_links()
 			row = fstmt:fetch_hash()
 		end
 	end
-	local ok, db = pcall(Database, Database.Content)
-	if not ok or db == nil then
-		db = Database()
-	end
+	local db = open_db(true)
 	local cols = function(a) return string.format("%s.`min_expansion`, %s.`max_expansion`, %s.`content_flags`, %s.`content_flags_disabled`", a, a, a, a) end
 	-- The zone point, the zone it is in and the zone it leads to must each be allowed.
 	local sql = "SELECT s.`zoneidnumber` AS from_id, p.`target_zone_id` AS to_id, " ..
@@ -1519,10 +1517,10 @@ local function build_zone_links()
 		" FROM `zone_points` p JOIN `zone` s ON s.`short_name` = p.`zone` AND s.`version` = 0" ..
 		" JOIN `zone` t ON t.`zoneidnumber` = p.`target_zone_id` AND t.`version` = 0" ..
 		" WHERE (p.`version` = 0 OR p.`version` = -1) AND p.`target_zone_id` > 0 AND s.`zoneidnumber` <> p.`target_zone_id`"
-	local stmt = query(db, sql)
+	local stmt = select_rows(db, sql)
 	local filtered = stmt ~= nil
 	if not stmt then -- a schema without the content columns
-		stmt = query(db, "SELECT s.`zoneidnumber` AS from_id, p.`target_zone_id` AS to_id FROM `zone_points` p" ..
+		stmt = select_rows(db, "SELECT s.`zoneidnumber` AS from_id, p.`target_zone_id` AS to_id FROM `zone_points` p" ..
 			" JOIN `zone` s ON s.`short_name` = p.`zone` AND s.`version` = 0" ..
 			" WHERE (p.`version` = 0 OR p.`version` = -1) AND p.`target_zone_id` > 0 AND s.`zoneidnumber` <> p.`target_zone_id`")
 	end
@@ -1552,7 +1550,7 @@ local function build_zone_links()
 	end
 	-- The zones themselves (version 0), as allowed.
 	zone_list = nil
-	local zstmt = filtered and query(db, "SELECT z.`zoneidnumber` AS id, " .. cols("z") ..
+	local zstmt = filtered and select_rows(db, "SELECT z.`zoneidnumber` AS id, " .. cols("z") ..
 		" FROM `zone` z WHERE z.`version` = 0 AND z.`zoneidnumber` > 0 AND z.`zoneidnumber` < 65536")
 	if zstmt then
 		zone_list = {}
@@ -1569,6 +1567,38 @@ local function build_zone_links()
 	end
 	log(string.format("zone links: %d, %s zones, for the map's zone finder", math.floor(#list / 2),
 		zone_list and tostring(#zone_list) or "all"))
+	return list
+end
+
+-- Only one statement at a time. Release it before another query or a switch to the content DB,
+-- and close both handles even if the server's database binding raises while executing or fetching.
+local function build_zone_links()
+	local owner = {}
+	local function close(field)
+		local handle = owner[field]
+		if not handle then return end
+		owner[field] = nil
+		local ok, err = pcall(function() handle:close() end)
+		if not ok then log("zone links: close failed: " .. tostring(err)) end
+	end
+	local function open_db(content)
+		close("stmt")
+		close("db")
+		if content then
+			local ok, db = pcall(function() return Database(Database.Content) end)
+			if ok then owner.db = db end
+		end
+		if not owner.db then owner.db = Database() end
+		return owner.db
+	end
+	local function select_rows(db, sql)
+		close("stmt")
+		return query(db, sql, owner)
+	end
+	local ok, list = pcall(read_zone_links, open_db, select_rows)
+	close("stmt")
+	close("db")
+	if not ok then error(list, 0) end
 	return list
 end
 
@@ -2219,7 +2249,7 @@ if ([System.IO.File]::Exists($dst)) {
 		return token
 	end
 
-	local function save_under_lock(client, previous, edits)
+	local function save_under_lock(client, previous, edits, pending)
 		if not enabled() then return DENIED, "Server Management access denied." end
 		local raw, readable, name = load_cfg(true)
 		if not readable then return STORAGE, "Could not read hailstone.cfg." end
@@ -2257,6 +2287,7 @@ if ([System.IO.File]::Exists($dst)) {
 		end
 		local tmp = FILES_DIR .. "/.hailstone-admin-" .. revision .. ".tmp"
 		local path = FILES_DIR .. "/" .. name
+		pending.tmp = tmp
 		if not write(tmp, updated) then return STORAGE, "Could not stage hailstone.cfg." end
 		if raw ~= nil and not windows then
 			local output = run("chmod --reference=" .. sh_quote(path) .. " -- " .. sh_quote(tmp) .. " && echo preserved")
@@ -2266,6 +2297,7 @@ if ([System.IO.File]::Exists($dst)) {
 		local latest, still_readable = read(path, LIMIT)
 		if not still_readable or latest ~= raw then return STALE, "The server configuration changed. Reload before saving." end
 		if not replace(tmp, path) or read(path, LIMIT) ~= updated then return STORAGE, "Could not replace hailstone.cfg." end
+		pending.tmp = nil
 		local pruned, prune_error = pcall(prune_history, revision)
 		if not pruned then log("management: could not prune policy history: " .. tostring(prune_error)) end
 		log(string.format("management: saved revision %s by account %d, character %d (%s)", revision,
@@ -2331,7 +2363,9 @@ if ([System.IO.File]::Exists($dst)) {
 			reply(client, action, request, lock_status, 0, lock_message)
 			return
 		end
-		local ok, status, data, after, filename = pcall(save_under_lock, client, previous, edits)
+		local pending = {}
+		local ok, status, data, after, filename = pcall(save_under_lock, client, previous, edits, pending)
+		if pending.tmp then pcall(remove_file, pending.tmp) end
 		unlock(owner)
 		if not ok then
 			log("management: save failed: " .. tostring(status))
@@ -2639,6 +2673,7 @@ function event_encounter_load(e)
 end
 
 function event_encounter_unload(e)
+	close_open_files()
 	waiting, waiting_order, files_timer, served_last = {}, nil, false, nil
 	eq.unregister_player_event("hailstone", Event.unhandled_opcode)
 	eq.unregister_player_event("hailstone", Event.signal)
