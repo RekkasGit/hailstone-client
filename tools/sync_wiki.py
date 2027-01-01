@@ -114,6 +114,7 @@ PAGES = [
         ("docs/research/headless-boxes.md", "Research-Headless-Boxes"),
         ("docs/research/hosted-addons.md", "Research-Hosted-Addons"),
         ("docs/research/m2-characters.md", "Research-M2-Characters"),
+        ("docs/research/plugin-networking.md", "Research-Plugin-Networking"),
         ("docs/research/shared-asset-memory.md", "Research-Shared-Asset-Memory"),
         ("docs/research/shared-gpu-memory.md", "Research-Shared-GPU-Memory"),
     ]),
