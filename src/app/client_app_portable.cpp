@@ -56,6 +56,10 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
     target.zone = nullptr;
     target.objects = nullptr;
     target.particles = nullptr;
+    static_assert(std::tuple_size_v<decltype(previews_)> == render::rhi::Preview::kMax);
+    target.preview_count = 0;
+    for (auto& slot : previews_)
+        if (slot.view && slot.view->record(target.previews[target.preview_count])) ++target.preview_count;
     particle_frame_.clear();
     const auto size = target.size;
     // The level effects' cues are played by update_level_effects, on the actor emitters; without them, let them go.

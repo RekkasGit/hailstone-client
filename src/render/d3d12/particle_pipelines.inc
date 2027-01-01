@@ -6,13 +6,15 @@
 //   t2 space1       the opaque scene's depth, reverse Z (rhi_reverse.frag's copy), s2 space1 its sampler
 //   TEXCOORD0..5    the vertex (render::ParticleVertex)
 #include "dx12/particle_ps.h"
+#include "dx12/particle_preview_ps.h"
 #include "dx12/particle_vs.h"
 
 struct ParticlePipelines {
     ComPtr<ID3D12RootSignature> root;
     // By pass (0 the modern stream, 1 classic blended, 2 classic additive) and sample count (1, 2, 4); the modern
     // stream draws into the HDR scene, the classic quads into the classic one.
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 3> programs;
+    // Two further passes are the linear blended and additive previews.
+    std::array<ComPtr<ID3D12PipelineState>, 5 * 3> programs;
 
     void create(ID3D12Device* device) {
         if (root) return;
@@ -52,10 +54,10 @@ struct ParticlePipelines {
               "create particle signature");
     }
 
-    static UINT slot(UINT pass, UINT samples) { return pass * 3 + samples / 2; }
+    static UINT slot(UINT pass, UINT samples, bool preview) { return (pass + (preview ? 2u : 0u)) * 3 + samples / 2; }
 
-    ID3D12PipelineState* ensure(ID3D12Device* device, const Pipelines& base, UINT pass, UINT samples) {
-        auto& program = programs[slot(pass, samples)];
+    ID3D12PipelineState* ensure(ID3D12Device* device, const Pipelines& base, UINT pass, UINT samples, bool preview) {
+        auto& program = programs[slot(pass, samples, preview)];
         if (program) return program.Get();
         create(device);
         static constexpr D3D12_INPUT_ELEMENT_DESC input[] = {
@@ -70,8 +72,8 @@ struct ParticlePipelines {
         auto desc = base.descriptor(code(dxbc_particle_vs));
         desc.pRootSignature = root.Get();
         desc.InputLayout = {input, 6};
-        desc.PS = code(dxbc_particle_ps);
-        desc.RTVFormats[0] = pass == 0 ? kHdr : kColor;
+        desc.PS = preview ? code(dxbc_particle_preview_ps) : code(dxbc_particle_ps);
+        desc.RTVFormats[0] = pass == 0 || preview ? kHdr : kColor;
         desc.SampleDesc.Count = samples;
         desc.RasterizerState.MultisampleEnable = samples > 1;
         // ParticleRenderer::create_pipelines: tested against the scene's depth, never written (conventional here).
@@ -87,8 +89,8 @@ struct ParticlePipelines {
         color.SrcBlend = pass == 0 ? D3D12_BLEND_ONE : D3D12_BLEND_SRC_ALPHA;
         color.DestBlend = pass == 2 ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
         color.BlendOp = D3D12_BLEND_OP_ADD;
-        color.SrcBlendAlpha = D3D12_BLEND_ZERO;
-        color.DestBlendAlpha = pass == 2 ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
+        color.SrcBlendAlpha = preview ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+        color.DestBlendAlpha = pass == 2 && !preview ? D3D12_BLEND_ONE : D3D12_BLEND_INV_SRC_ALPHA;
         color.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         check(device->CreateGraphicsPipelineState(&desc, IID_PPV_ARGS(&program)), "create particle pipeline");
         return program.Get();

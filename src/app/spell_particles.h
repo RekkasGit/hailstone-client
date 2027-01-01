@@ -51,7 +51,7 @@ public:
     SpellParticles(render::VkContext& vk, const GameDir& game, const std::filesystem::path& shader_dir,
                    CollisionSource collision, bool scene = true);
     SpellParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path& shader_dir,
-                   CollisionSource collision = {});
+                   CollisionSource collision = {}, bool scene = true);
     void set_portable_actors(const render::PortableActors* actors) { portable_actors_ = actors; }
     void update_viewer(int effect, const glm::vec3& position, double seconds, float dt);
     void append(std::vector<render::rhi::Draw>& draws, const glm::mat4& view_proj, const glm::mat4& view, bool modern,

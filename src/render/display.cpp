@@ -268,7 +268,8 @@ FrameOutcome Display::present(const FrameTarget& target) {
     const auto pixels = std::span(reinterpret_cast<std::uint8_t*>(capture.data()), capture.size());
     if (!renderer_->present(width, height, *target.draws, target.clear, pixels, target.effects,
                             target.rings, target.flora, target.actors, target.zone,
-                            target.objects, target.particles, target.hud)) return {};
+                            target.objects, target.particles, target.hud,
+                            std::span(target.previews).first(target.preview_count))) return {};
     ++last_.count;
     last_.at = std::chrono::steady_clock::now();
     if (!capture.empty()) {

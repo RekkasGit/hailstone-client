@@ -39,9 +39,12 @@ public:
     PortableUiTexture& operator=(const PortableUiTexture&) = delete;
 
     void upload(render::Renderer& renderer, std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
+    void make_preview(render::Renderer& renderer, std::uint32_t width, std::uint32_t height);
+    std::uint64_t handle() const { return id_; }
     void* id() const { return reinterpret_cast<void*>(static_cast<std::uintptr_t>(id_)); }
 
 private:
+    void replace(render::Renderer& renderer, std::uint64_t id);
     void reset();
     render::Renderer* renderer_ = nullptr;
     std::uint64_t id_ = 0;

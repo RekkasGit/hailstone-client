@@ -42,8 +42,9 @@ public:
     // and haze set), when the frame draws the modern way; null: the classic quads. `place` maps a layer's draw index to
     // its place in the draws as presented (after PortableEffects::compose's order). Null when nothing is drawn; valid
     // until the next clear or build. After prepare, it calls nothing that goes through the renderer.
+    // Previews can bring particles right up to the camera and need coverage for additive sprites.
     const rhi::Particles* build(const SceneLighting* modern, float glow, const ParticleLampGrid* lamps,
-                                const std::function<std::uint32_t(std::size_t)>& place);
+                                const std::function<std::uint32_t(std::size_t)>& place, bool preview = false);
 
 private:
     struct Request {

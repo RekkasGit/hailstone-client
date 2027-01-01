@@ -275,7 +275,15 @@ void PortableUiTexture::reset() {
 
 void PortableUiTexture::upload(render::Renderer& renderer, std::uint32_t width, std::uint32_t height,
                                std::span<const std::byte> rgba) {
-    const auto next = renderer.texture(width, height, rgba);
+    replace(renderer, renderer.texture(width, height, rgba).id);
+}
+
+void PortableUiTexture::make_preview(render::Renderer& renderer, std::uint32_t width, std::uint32_t height) {
+    replace(renderer, renderer.preview_texture(width, height).id);
+}
+
+void PortableUiTexture::replace(render::Renderer& renderer, std::uint64_t value) {
+    const render::rhi::Texture next{value};
     try {
         if (next.id > std::numeric_limits<std::uintptr_t>::max())
             throw std::overflow_error("UI texture does not fit a Lua handle");

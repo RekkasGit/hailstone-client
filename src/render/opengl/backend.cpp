@@ -40,6 +40,7 @@
 #include "opengl/fsr_easu_shader.h"
 #include "opengl/fsr_rcas_shader.h"
 #include "opengl/hud_cache_shader.h"
+#include "opengl/item_preview_shader.h"
 #include "opengl/lawn_frag_shader.h"
 #include "opengl/lawn_vert_shader.h"
 #include "opengl/lighting_shader.h"
@@ -201,7 +202,8 @@ struct RangeState {
     GLenum winding = 0;
     bool overlay = false;
 
-    void apply(const Functions& gl, bool cull, bool front_ccw, bool write_depth, int blend, bool ground = false) {
+    void apply(const Functions& gl, bool cull, bool front_ccw, bool write_depth, int blend, bool ground = false,
+               bool preview = false) {
         if (culling != static_cast<int>(cull)) {
             culling = cull;
             if (cull) gl.Enable(GL_CULL_FACE);
@@ -221,10 +223,11 @@ struct RangeState {
             if (!blend) gl.Disable(GL_BLEND);
             else {
                 if (blending <= 0) gl.Enable(GL_BLEND);
-                // Alpha holds the AO share. A ground overlay keeps what its base wrote.
+                // Alpha holds the AO share in the scene, accumulated coverage in a preview.
+                const GLenum added = preview ? GL_ONE : GL_ZERO;
                 const GLenum kept = ground ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA;
-                if (blend == 1) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, kept);
-                else gl.BlendFuncSeparate(GL_ONE, GL_ONE, GL_ZERO, kept);
+                if (blend == 1) gl.BlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, added, kept);
+                else gl.BlendFuncSeparate(GL_ONE, GL_ONE, added, kept);
             }
             blending = blend;
             overlay = ground;
@@ -459,6 +462,12 @@ struct Multisample {
     std::uint32_t asked = 0;
 };
 
+// The offscreen scene keeps linear colour and coverage until the resolve into the UI's straight-alpha texture.
+struct PreviewTarget {
+    Target linear, output;
+    Multisample msaa;
+};
+
 // The zone's programs (zone_passes.inc): its colour pass, the depth pre-pass's, the sun's casters, the lamps' cubes
 // and the reflection.
 enum ZoneProgram : unsigned { ZoneScene, ZoneDepthPass, ZoneCaster, ZoneLamp, ZoneMirror, kZonePrograms };
@@ -474,12 +483,18 @@ enum ObjectProgram : unsigned { ObjectScene, ObjectCaster, ObjectLamp, ObjectMir
 // The characters' programs (actor_passes.inc): the scene passes (regular, additive, and each with Character Lamp Light),
 // the sun's casters, the lamps' cubes and the reflection.
 enum ActorProgram : unsigned {
-    ActorScene, ActorAdditive, ActorSceneLamps, ActorAdditiveLamps, ActorCaster, ActorLamp, ActorMirror, kActorPrograms
+    ActorScene, ActorAdditive, ActorSceneLamps, ActorAdditiveLamps, ActorCaster, ActorLamp, ActorMirror,
+    ActorPreview, ActorPreviewAdditive, kActorPrograms
 };
 struct ActorShader {
     GLuint id = 0;
     GLint at = -1, lamp_shadows_at = -1, bone_count = -1, coverage = -1;
     GLint scene_pass = -1; // kScenePass (shaders/ao_share.glsl)
+};
+
+struct ParticleShader {
+    GLuint id = 0;
+    GLint slots = -1;
 };
 
 struct Renderer {
@@ -490,6 +505,8 @@ struct Renderer {
     Device device{this, upload_buffer, upload_texture, release_buffer, release_texture, submit, upload_mips};
     std::unordered_map<std::uint64_t, Storage> buffers;
     std::unordered_map<std::uint64_t, GLuint> textures;
+    std::unordered_map<std::uint64_t, PreviewTarget> preview_targets;
+    GLuint preview_resolve = 0;
     std::uint64_t next_id = 1;
     bool lost = false;
     static constexpr unsigned kUncheckedFrames = 600;
@@ -543,8 +560,8 @@ struct Renderer {
     std::vector<std::byte> actor_push_bytes, actor_view_bytes;
     const Actors* actors = nullptr; // this frame's, null with none (prepare_actors)
     // The particles (particle_passes.inc), made when a frame first has them.
-    GLuint particle_program = 0, particle_vao = 0, particle_vertices = 0;
-    GLint particle_slots = -1;
+    ParticleShader particle_shader, preview_particle_shader;
+    GLuint particle_vao = 0, particle_vertices = 0;
     const Particles* particles = nullptr; // this frame's, null with none (prepare_particles)
     // What the zone's shaders read, set by modern() and render() each frame: 0 where there is none.
     GLuint zone_scene_color = 0, zone_scene_depth = 0, zone_clouds = 0, zone_shadow_map = 0, zone_reflection = 0;
@@ -576,6 +593,7 @@ struct Renderer {
     std::vector<std::byte> flora_frame_bytes;
 
     explicit Renderer(const DeviceOptions& options) : context(options.sdl_window, options.vsync != 0) {
+        device.preview_texture = preview_texture;
 #if defined(__EMSCRIPTEN__)
         GLint major = 0;
         gl.GetIntegerv(GL_MAJOR_VERSION, &major);
@@ -796,6 +814,16 @@ struct Renderer {
 
     static void release_texture(void* self, Texture handle) {
         auto& r = *static_cast<Renderer*>(self);
+        if (const auto preview = r.preview_targets.find(handle.id); preview != r.preview_targets.end()) {
+            if (!r.lost && r.context.current()) {
+                r.release(preview->second.linear);
+                r.release(preview->second.output);
+                r.release_multisample(preview->second.msaa);
+            }
+            r.preview_targets.erase(preview);
+            r.textures.erase(handle.id);
+            return;
+        }
         const auto it = r.textures.find(handle.id);
         if (it == r.textures.end()) return;
         if (!r.lost && r.context.current()) r.gl.DeleteTextures(1, &it->second);
@@ -834,68 +862,67 @@ struct Renderer {
         pass = {};
     }
 
-    void release_multisample() {
-        if (multisample.fbo) {
-            gl.DeleteFramebuffers(1, &multisample.fbo);
-            gl.DeleteRenderbuffers(1, &multisample.colour);
-            gl.DeleteRenderbuffers(1, &multisample.depth);
+    void release_multisample(Multisample& ms) {
+        if (ms.fbo) {
+            gl.DeleteFramebuffers(1, &ms.fbo);
+            gl.DeleteRenderbuffers(1, &ms.colour);
+            gl.DeleteRenderbuffers(1, &ms.depth);
         }
-        multisample = {};
+        ms = {};
     }
 
     // The buffers of a scene of `request` samples (rhi::Frame::msaa): 4 or 2, at most what was asked, made again when
     // that, the size or the format changes. One sample, and no buffers, when not asked or when the context refuses,
     // which is not tried again until one of those changes.
-    Status multisample_scene(std::uint32_t request, GLenum format, GLenum depth_format, GLsizei w, GLsizei h,
-                             Error& error) {
+    Status multisample_scene(Multisample& ms, std::uint32_t request, GLenum format, GLenum depth_format,
+                             GLsizei w, GLsizei h, Error& error) {
         if (request < 2) {
-            release_multisample();
+            release_multisample(ms);
             return Status::Ok;
         }
-        if (multisample.asked == request && multisample.format == format && multisample.width == w &&
-            multisample.height == h)
+        if (ms.asked == request && ms.format == format && ms.width == w && ms.height == h)
             return Status::Ok;
-        release_multisample();
+        release_multisample(ms);
         if (const auto status = check(error); status != Status::Ok) return status; // what follows reads its own errors
         Multisample made;
         for (const GLsizei count : {4, 2}) {
             if (static_cast<std::uint32_t>(count) > request || count > sample_limit) continue;
-            gl.GenFramebuffers(1, &multisample.fbo);
-            gl.GenRenderbuffers(1, &multisample.colour);
-            gl.GenRenderbuffers(1, &multisample.depth);
-            gl.BindFramebuffer(GL_FRAMEBUFFER, multisample.fbo);
-            gl.BindRenderbuffer(GL_RENDERBUFFER, multisample.colour);
+            gl.GenFramebuffers(1, &ms.fbo);
+            gl.GenRenderbuffers(1, &ms.colour);
+            gl.GenRenderbuffers(1, &ms.depth);
+            gl.BindFramebuffer(GL_FRAMEBUFFER, ms.fbo);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, ms.colour);
             gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, count, format, w, h);
-            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, multisample.colour);
-            gl.BindRenderbuffer(GL_RENDERBUFFER, multisample.depth);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, ms.colour);
+            gl.BindRenderbuffer(GL_RENDERBUFFER, ms.depth);
             gl.RenderbufferStorageMultisample(GL_RENDERBUFFER, count, depth_format, w, h);
-            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, multisample.depth);
+            gl.FramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, ms.depth);
             const bool complete = gl.CheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
             const auto status = check(error);
             if (status == Status::DeviceLost) return status;
             error = {};
             if (status == Status::Ok && complete) {
-                made = multisample;
+                made = ms;
                 made.samples = count;
                 break;
             }
-            release_multisample();
+            release_multisample(ms);
         }
         made.asked = request;
         made.format = format;
         made.width = w;
         made.height = h;
-        multisample = made;
+        ms = made;
         return Status::Ok;
     }
 
     // A multisampled scene's buffers resolved into `to`, which is left bound.
-    void resolve_scene(GLuint to, GLbitfield what) {
-        if (multisample.samples > 1) {
+    void resolve_scene(const Multisample& ms, GLuint to, GLbitfield what) {
+        if (ms.samples > 1) {
             gl.Disable(GL_SCISSOR_TEST);
-            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, multisample.fbo);
+            gl.BindFramebuffer(GL_READ_FRAMEBUFFER, ms.fbo);
             gl.BindFramebuffer(GL_DRAW_FRAMEBUFFER, to);
-            gl.BlitFramebuffer(0, 0, view_w, view_h, 0, 0, view_w, view_h, what, GL_NEAREST);
+            gl.BlitFramebuffer(0, 0, ms.width, ms.height, 0, 0, ms.width, ms.height, what, GL_NEAREST);
         }
         gl.BindFramebuffer(GL_FRAMEBUFFER, to);
     }
@@ -1116,13 +1143,16 @@ struct Renderer {
     void prepare_actor_state();
     void prepare_actor_program(ActorProgram kind);
     void prepare_actors(const Frame& frame);
-    void draw_actor_parts(const ActorRange& range, ActorProgram kind);
+    void draw_actor_parts(const ActorRange& range, ActorProgram kind, bool preview_msaa = false);
     void draw_actor_shadows();
     void draw_actor_mirror();
     // The particles (particle_passes.inc).
-    void prepare_particle_program();
-    void prepare_particles(const Frame& frame);
-    Status draw_particles(std::uint32_t stream_index, bool modern_scene, std::uint32_t skip, Error& error);
+    void prepare_particle_program(bool preview);
+    void prepare_particles(const Frame& frame, bool preview = false);
+    Status draw_particles(std::uint32_t stream_index, bool modern_scene, std::uint32_t skip, Error& error,
+                          bool preview = false);
+    static Texture preview_texture(void* self, std::uint32_t w, std::uint32_t h, Error& error);
+    Status draw_preview(const Preview& preview, std::uint32_t msaa, Error& error);
     void draw_flora(const Flora& flora, GLuint shadow_depth);
     Status snapshot_ring_depth(GLuint fbo, GLenum format, Error& error);
     void draw_rings(const Rings& rings, bool modern);
@@ -1236,8 +1266,8 @@ struct Renderer {
         view_w = scaled(width);
         view_h = scaled(height);
         // A temporal frame has one sample, as with the other renderers.
-        if (auto s = multisample_scene(fx.temporal ? 1u : frame.msaa, GL_RGBA16F, GL_DEPTH_COMPONENT32F, view_w,
-                                       view_h, error);
+        if (auto s = multisample_scene(multisample, fx.temporal ? 1u : frame.msaa, GL_RGBA16F, GL_DEPTH_COMPONENT32F,
+                                       view_w, view_h, error);
             s != Status::Ok) return s;
         const auto* c = frame.clear;
         gl.ClearColor(c[0] * c[0], c[1] * c[1], c[2] * c[2], c[3]);
@@ -1382,7 +1412,7 @@ struct Renderer {
         sky_drawn = skyline_drawn = false;
         scale_clips = false;
         if (drawn != Status::Ok) return drawn;
-        resolve_scene(scene.fbo, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+        resolve_scene(multisample, scene.fbo, GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         bind_map(kCloudShadeUnit, 0);
         if (full_post) {
             sample_auxiliary(0, 0);
@@ -1424,16 +1454,20 @@ struct Renderer {
         if (window_w <= 0 || window_h <= 0) return Status::Skip;
         const auto limit = static_cast<std::uint32_t>(target_limit);
         if ((frame.count && !frame.draws) || frame.width > limit || frame.height > limit ||
+            frame.preview_count > Preview::kMax || (frame.preview_count && !frame.previews) ||
             std::uint64_t{frame.width} * frame.height > SIZE_MAX / 4) {
             report(error, "Invalid frame");
             return Status::Failed;
         }
+        zone_scene_color = zone_scene_depth = zone_clouds = zone_shadow_map = zone_reflection = 0;
+        // Each preview uses the same streaming buffers as the scene. Draw it before the next upload replaces them.
+        for (std::uint32_t i = 0; i < frame.preview_count; ++i)
+            if (auto s = draw_preview(frame.previews[i], frame.msaa, error); s != Status::Ok) return s;
         if (const auto status = target(frame, error); status != Status::Ok) return status;
         prepare_zone(frame); // zone is null with none
         prepare_objects(frame); // so is objects
         prepare_actors(frame); // and actors
         prepare_particles(frame); // particles is null with none
-        zone_scene_color = zone_scene_depth = zone_clouds = zone_shadow_map = zone_reflection = 0;
         view_w = width;
         view_h = height;
         scale_clips = false;
@@ -1450,8 +1484,8 @@ struct Renderer {
             // A login screen with nothing but the UI needs no samples.
             const bool has_scene = overlay_start > 0 || zone || objects || actors || particles ||
                                    (frame.flora && frame.flora->draw_count) || (frame.rings && frame.rings->count);
-            if (auto s = multisample_scene(has_scene ? frame.msaa : 1u, GL_RGBA8, GL_DEPTH_COMPONENT24, width, height,
-                                           error);
+            if (auto s = multisample_scene(multisample, has_scene ? frame.msaa : 1u, GL_RGBA8, GL_DEPTH_COMPONENT24,
+                                           width, height, error);
                 s != Status::Ok) return s;
             scene_draw = multisample.samples > 1 ? multisample.fbo : framebuffer;
             gl.BindFramebuffer(GL_FRAMEBUFFER, scene_draw);
@@ -1462,7 +1496,7 @@ struct Renderer {
             gl.Clear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
             if (auto s = draw_scene(classic, frame, 0, overlay_start, scene_draw, GL_DEPTH_COMPONENT24, 0, error);
                 s != Status::Ok) return s;
-            resolve_scene(framebuffer, GL_COLOR_BUFFER_BIT);
+            resolve_scene(multisample, framebuffer, GL_COLOR_BUFFER_BIT);
             if (auto s = draw_overlays(frame, overlay_start, error); s != Status::Ok) return s;
         }
         if (frame.capture) {
@@ -1508,6 +1542,7 @@ struct Renderer {
 #include "object_passes.inc"
 #include "actor_passes.inc"
 #include "particle_passes.inc"
+#include "preview_passes.inc"
 
 Device* create(const DeviceOptions& options, Error& error) {
     error = {};

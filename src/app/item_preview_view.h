@@ -17,7 +17,14 @@
 
 #include "assets/character.h"
 
-namespace hailstone::render { class ActorRenderer; class VkContext; struct FrameInfo; }
+namespace hailstone::render {
+class ActorRenderer;
+class Renderer;
+class VkContext;
+struct ActorDraw;
+struct FrameInfo;
+namespace rhi { struct Preview; }
+}
 
 namespace hailstone::app {
 
@@ -38,6 +45,8 @@ class ItemPreviewView {
 public:
     ItemPreviewView(render::VkContext& vk, const GameDir& game, std::shared_ptr<const assets::CharacterLibrary> library,
                     const std::filesystem::path& shader_dir);
+    ItemPreviewView(render::Renderer& renderer, const GameDir& game,
+                    std::shared_ptr<const assets::CharacterLibrary> library, const std::filesystem::path& shader_dir);
     ~ItemPreviewView();
     ItemPreviewView(const ItemPreviewView&) = delete;
     ItemPreviewView& operator=(const ItemPreviewView&) = delete;
@@ -74,12 +83,18 @@ public:
     // Advance and upload particle textures outside a frame, before record().
     void prepare(float dt);
     void record(const render::FrameInfo& frame);
+    bool record(render::rhi::Preview& preview);
 
 private:
+    void forget_mesh(bool replacing);
     void reset_camera();
     std::pair<glm::vec3, glm::vec3> camera() const; // eye, target
 
-    render::VkContext& vk_;
+    struct Portable;
+    std::unique_ptr<Portable> portable_;
+    render::VkContext* vk_ = nullptr;
+    render::ActorDraw actor() const;
+    glm::mat4 projection(int width, int height, bool reverse, float& far_plane) const;
     const GameDir& game_;
     std::filesystem::path shader_dir_;
     std::shared_ptr<const assets::CharacterLibrary> library_;
