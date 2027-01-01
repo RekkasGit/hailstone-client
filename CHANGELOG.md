@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Scripts: `${Window[...]}` and `/notify` now find a window by its name in any letter case, as MacroQuest does. `${Window[inventorywindow].Open}` used to be FALSE with the window open. `inventory` also works, as Hailstone's short name for `InventoryWindow`.
 - Spell gems show a green check when you carry the listed reagents and a red cross when you're short. Hover a gem to see how many of each item you have and how many it needs. You can still cast as usual.
 - Channel chat now warns when it disconnects or a message may not arrive. When chat comes back, check `/list` and use `/join` for channels outside your `/autojoin` list.
 - Modern's **Options → Interface** is in groups too. **Profiles** and **Appearance** (interface, colors, font, UI scale) are always in view, and the rest is in panels you open: **HUD & Windows**, **Targeting**, **Items & Spells** and **Map & Navigation**, with sub panels such as **HUD & Windows - Idle Fading**, **Targeting - Tab Key** and **Targeting - Target Ring**. Offscreen Group Indicators is now **HUD & Windows - Group Arrows**. The settings of "Nameplate, spell and map conveniences" are under Targeting, Items & Spells and Map & Navigation. **Character on Login Screen** moved to Graphics & Display, under **Character & NPC - Select Screen**. What is loaded (scripts, windows, the interface's ID) is in **Interface Details**. Every setting on the page has a tooltip, and several say more than before.
