@@ -15,7 +15,7 @@ namespace hailstone::net::broadcast {
 
 // Limits of the format: a name (a character, a world, a channel, an add-on), the names one is sent to, its line.
 inline constexpr std::size_t kMaxName = 256;
-inline constexpr std::size_t kMaxNames = 1000;
+inline constexpr std::size_t kMaxNames = 1024; // covers the extended raid roster (checked by BroadcastCommands)
 inline constexpr std::size_t kMaxLine = 8192;
 
 struct Message {

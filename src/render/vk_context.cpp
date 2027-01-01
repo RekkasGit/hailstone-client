@@ -941,14 +941,14 @@ void VkContext::create_device(bool ray_light) {
     f2.features.independentBlend = caps_.independent_blend ? VK_TRUE : VK_FALSE;
     // FSR 3.1's storage images in R8, R16F, RG16F ... (Fsr3Upscaler::supported requires it for DeviceCaps::fsr3).
     f2.features.shaderStorageImageExtendedFormats = caps_.fsr3 ? VK_TRUE : VK_FALSE;
-    {
-        VkPhysicalDeviceFeatures have{};
-        vkGetPhysicalDeviceFeatures(physical_, &have);
-        f2.features.pipelineStatisticsQuery = have.pipelineStatisticsQuery; // VulkanFrameDump, PassCounters
-        if constexpr (core::profile::kEnabled) {
-            if (!have.pipelineStatisticsQuery)
-                log::warn("Profiler: no pixels a pass, the device cannot count them");
-        }
+    DeviceFeatures supported_features;
+    vkGetPhysicalDeviceFeatures2(physical_, &supported_features.f2);
+    // Shared vertex shaders can write varyings a simpler fragment variant leaves unused.
+    f13.maintenance4 = supported_features.f13.maintenance4;
+    f2.features.pipelineStatisticsQuery = supported_features.f2.features.pipelineStatisticsQuery; // VulkanFrameDump, PassCounters
+    if constexpr (core::profile::kEnabled) {
+        if (!supported_features.f2.features.pipelineStatisticsQuery)
+            log::warn("Profiler: no pixels a pass, the device cannot count them");
     }
 
     // An upscaler provider's extensions and features: one the GPU lacks keeps the provider out, not the client.
@@ -961,9 +961,7 @@ void VkContext::create_device(bool ray_light) {
             std::vector<std::string> offered;
             for (const auto& e : available) offered.emplace_back(e.extensionName);
             std::vector<std::string> missing = missing_names(provider_extensions, offered);
-            DeviceFeatures have;
-            vkGetPhysicalDeviceFeatures2(physical_, &have.f2);
-            for (std::string& m : missing_features(wanted, have)) missing.push_back(std::move(m));
+            for (std::string& m : missing_features(wanted, supported_features)) missing.push_back(std::move(m));
             if (!missing.empty())
                 drop_provider("the GPU lacks " + joined(missing));
             else

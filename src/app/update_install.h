@@ -50,12 +50,19 @@ InstalledUpdate read_installed_update(const std::filesystem::path& install_dir);
 // Whether `path` (relative, '/' separators) is one of the player's: an update never writes or removes it.
 bool is_player_path(std::string_view path);
 
+// The exact selection made from the checked manifest. Keep it until exit in case another window stages a
+// different release (or a corrected package with the same version) in the meantime.
+struct StagedUpdate {
+    std::string version;
+    std::vector<UpdatePackage> packages;
+};
+
 // Records `packages` (already in update/download/) as the staged update of `version`.
 bool stage_update(const std::filesystem::path& install_dir, const std::string& version,
                   const std::vector<UpdatePackage>& packages, std::string* error);
 // The staged update's version ("" none), and whether its packages are all there and match.
 std::string staged_update_version(const std::filesystem::path& install_dir);
-bool staged_update_ok(const std::filesystem::path& install_dir);
+bool staged_update_ok(const std::filesystem::path& install_dir, const StagedUpdate* expected = nullptr);
 // Forgets the staged update (its downloaded packages stay, to be used again when they match).
 void clear_staged_update(const std::filesystem::path& install_dir);
 
@@ -71,7 +78,7 @@ struct InstallResult {
 // back as it was. `progress` (may be empty) gets 0..1. Nothing is installed (an error) while another Hailstone runs
 // from the folder (running.lock): the caller lets go of its own claim (claim_running) first.
 InstallResult install_staged_update(const std::filesystem::path& install_dir, const std::string& running,
-                                    const std::function<void(float)>& progress = {});
+                                    const std::function<void(float)>& progress = {}, const StagedUpdate* expected = nullptr);
 
 // This process's claim on the folder (a shared lock on update/running.lock), held while it runs from the folder's
 // files: no other Hailstone installs or rolls back an update under it. nullopt when it cannot be had (a folder that

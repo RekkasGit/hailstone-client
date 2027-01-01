@@ -329,10 +329,13 @@ void MapFilters::set_custom(std::string_view text, const game::GuildState* guild
     text = trim(text);
     auto parsed = text.empty() ? std::optional<SpawnSearch>{} : std::optional<SpawnSearch>{parse_spawn_search(text, guild)};
     auto held = text.empty() ? std::optional<std::string>{} : std::optional<std::string>{text};
-    if (custom_enabled() == !text.empty() && custom_text_ == held && custom_search_.has_value() == parsed.has_value()) return;
+    // The same text can now mean another guild, or a guild name the server has since supplied.
+    if (custom_enabled() == !text.empty() && custom_text_ == held &&
+        custom_search_.has_value() == parsed.has_value() && (!parsed || custom_search_->guild_id == parsed->guild_id))
+        return;
     custom_text_ = std::move(held);
     custom_search_ = std::move(parsed);
-    states_[index_of(F::Custom)].enabled = parsed.has_value();
+    states_[index_of(F::Custom)].enabled = custom_search_.has_value();
     changed();
 }
 

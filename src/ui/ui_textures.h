@@ -170,6 +170,7 @@ private:
     using Frame = AnimationFrame;
     std::map<std::string, Frame> animations_; // by item name
     struct Grid {
+        int cell_count() const;
         int cell_w = 0, cell_h = 0;
         bool vertical = false;
         std::vector<Frame> frames;

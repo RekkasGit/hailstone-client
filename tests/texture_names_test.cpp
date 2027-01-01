@@ -61,6 +61,30 @@ TEST_CASE("Texture names: an id per name, the same for the run, told to the disp
     CHECK(names.all().size() == 2); // (a display that comes later hears them all)
 }
 
+TEST_CASE("Texture names: script animations use stock spell sheets for grids without cell dimensions") {
+    test::ScratchDir dir("animation_fallback");
+    const auto skin = dir.path() / "uifiles" / "default";
+    write_tga(skin / "spells01.tga", 256, 256);
+    write_tga(skin / "gemicons01.tga", 256, 256);
+    {
+        std::ofstream xml(skin / "EQUI_Animations.xml");
+        for (const char* name : {"A_SpellIcons", "A_SpellGems"})
+            xml << R"(<Ui2DAnimation item=")" << name << R"("><Grid>true</Grid><Frames><Texture>missing.tga</Texture>)"
+                << "<Location><X>0</X><Y>0</Y></Location><Size><CX>256</CX><CY>256</CY></Size></Frames></Ui2DAnimation>";
+    }
+    const GameDir game(dir.path());
+    ui::TextureNames names;
+    ui::UiTextures textures(game, names);
+    REQUIRE(textures.grid_cells("A_SpellIcons") == 0);
+    const auto icon = textures.animation_cell("A_SpellIcons", 1);
+    const auto gem = textures.animation_cell("A_SpellGems", 1);
+    REQUIRE(icon);
+    REQUIRE(gem);
+    CHECK(icon->width == 40);
+    CHECK(gem->width == 24);
+    CHECK_FALSE(textures.animation_cell("A_SpellIcons", 252));
+}
+
 TEST_CASE("Texture names: a box's UiTextures names its pictures, with the sizes and cells a display works out") {
     test::ScratchDir dir("hailstone_texture_names");
     write_tga(dir.path() / "uifiles" / "default" / "window01.tga", 80, 40);

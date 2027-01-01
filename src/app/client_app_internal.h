@@ -1871,7 +1871,7 @@ private:
     bool start_texture_studio(std::string* error);
 public:
     struct UpdateExit {
-        bool install = false; // a downloaded update is installed now
+        std::shared_ptr<const StagedUpdate> install; // a downloaded update is installed now
         bool restart = false; // and started
     };
     UpdateExit update_exit();
