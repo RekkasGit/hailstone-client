@@ -1695,6 +1695,14 @@ void set_gem_spell_fields(lua_State* L, const Child& c) {
     lua_setfield(L, -2, "beneficial");
     lua_pushboolean(L, c.gem_area);
     lua_setfield(L, -2, "area");
+    if (c.reagents_ready) {
+        lua_pushboolean(L, *c.reagents_ready);
+        lua_setfield(L, -2, "reagentsReady");
+        record::text(L, "reagentText", c.reagent_text);
+    } else {
+        record::clear(L, "reagentsReady");
+        record::clear(L, "reagentText");
+    }
     lua_pushinteger(L, c.gem_overlay ? static_cast<lua_Integer>(c.cool_down_duration) : 0);
     lua_setfield(L, -2, "duration");
 }
@@ -1706,7 +1714,8 @@ void set_gem_spell_fields(lua_State* L, const Child& c) {
 // tintR, tintG, tintB, tintA (hs.GemTint's), overlay (the cool-down rectangle's fraction, nil while idle) and with it
 // coolR, coolG, coolB, coolA (its colour) and, given y0 and y1, top (hs.GemOverlay's). left and duration are
 // remaining and total milliseconds, 0 while idle. spellId, icon, beneficial, area and targetColor (undimmed RGB)
-// describe the memorized spell even when there are no textures.
+// describe the memorized spell even when there are no textures. reagentsReady says whether the listed items are
+// on hand and reagentText gives the carried/required counts. Both are nil without an item check.
 int GemInfo(lua_State* L) {
     auto& m = Impl::of(L);
     const bool span = lua_isnumber(L, 4) && lua_isnumber(L, 5);
@@ -1718,8 +1727,9 @@ int GemInfo(lua_State* L) {
     // of the garbage the gems made. Given back before the return.
     plugin::LuaScratch<Child> box(L);
     Child& c = *box;
+    c.include_reagents = true;
     if (w) w->child(m.host, id, c);
-    record::push(L, 3, 24);
+    record::push(L, 3, 26);
     if (c.shown) lua_pushboolean(L, *c.shown);
     else lua_pushnil(L);
     lua_setfield(L, -2, "shown");
