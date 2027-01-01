@@ -12,6 +12,7 @@
 #include "game/conversation_journal.h"
 #include "game/zone_names.h"
 #include "net/game_connection.h"
+#include "platform/local_time.h"
 #include "ui/ui_ini.h"
 
 namespace hailstone::app {
@@ -24,7 +25,8 @@ namespace {
 std::string ctime_text(std::int32_t t) {
     std::time_t tt = static_cast<std::time_t>(t);
     char buf[64] = {};
-    std::strftime(buf, sizeof buf, "%a %b %e %H:%M:%S %Y", std::localtime(&tt));
+    const auto tm = platform::local_time(tt);
+    if (!tm || !std::strftime(buf, sizeof buf, "%a %b %e %H:%M:%S %Y", &*tm)) return {};
     return buf;
 }
 

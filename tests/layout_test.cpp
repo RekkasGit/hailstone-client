@@ -810,7 +810,10 @@ TEST_CASE("Layout: ui-settings/ moves under ui/") {
     write(tmp.path / "ui-settings" / "modern.txt", "palette=Ember\n");
     write(tmp.path / "ui-settings" / "gamepad.txt", "old gamepad\n");
     write(tmp.path / "ui" / "settings" / "gamepad.txt", "new gamepad\n");
+    const std::string positions = "[Window][Inventory##nmsc_inv]\nPos=10,20\n";
+    write(platform::imgui_ini(), positions);
     CHECK(move_old_ui_settings() == 1);
+    CHECK(read(platform::imgui_ini()) == positions);
     CHECK(read(tmp.path / "ui" / "settings" / "modern.txt") == "palette=Ember\n");
     CHECK(read(tmp.path / "ui" / "settings" / "gamepad.txt") == "new gamepad\n");
     CHECK(read(tmp.path / "ui-settings" / "gamepad.txt") == "old gamepad\n"); // left, not overwritten
@@ -820,31 +823,6 @@ TEST_CASE("Layout: ui-settings/ moves under ui/") {
     CHECK_FALSE(fs::exists(tmp.path / "ui-settings"));
     CHECK(move_old_ui_settings() == 0);
     platform::set_data_dir_for_tests({});
-}
-
-// The client's windows were "##nmsc..." up to 0.6: their saved places are renamed to "##hailstone...", only in the
-// [Window] sections, and only in a file no newer client has written.
-TEST_CASE("Layout: old window names in hailstone-windows.ini are renamed") {
-    const std::string old_ini = "[Window][Inventory##nmsc_inv]\nPos=10,20\nSize=300,400\n\n"
-                                "[Window][Bag##nmsc_bag3]\nPos=1,2\n\n"
-                                "[Window][Debug##Default]\nPos=60,60\n\n"
-                                "[Table][0x1234]\nColumn 0  Width=40 ##nmsc\n";
-    const std::string want = "[Window][Inventory##hailstone_inv]\nPos=10,20\nSize=300,400\n\n"
-                             "[Window][Bag##hailstone_bag3]\nPos=1,2\n\n"
-                             "[Window][Debug##Default]\nPos=60,60\n\n"
-                             "[Table][0x1234]\nColumn 0  Width=40 ##nmsc\n";
-    CHECK(rename_old_window_ids(old_ini) == want);
-    CHECK(rename_old_window_ids(want) == want);
-    const std::string both = old_ini + "[Window][Inventory##hailstone_inv]\nPos=5,5\n";
-    CHECK(rename_old_window_ids(both) == both); // a newer client wrote it: left as it is
-    CHECK(rename_old_window_ids("[Window][A##nmsc][Window]##nmsc") == "[Window][A##hailstone][Window]##hailstone");
-
-    TempDir tmp("window_ids_rename");
-    write(tmp.path / "hailstone-windows.ini", old_ini);
-    CHECK(rename_old_window_ids_in(tmp.path / "hailstone-windows.ini"));
-    CHECK(read(tmp.path / "hailstone-windows.ini") == want);
-    CHECK_FALSE(rename_old_window_ids_in(tmp.path / "hailstone-windows.ini"));
-    CHECK_FALSE(rename_old_window_ids_in(tmp.path / "missing.ini"));
 }
 
 // A data folder named for the run (HAILSTONE_DATA_DIR, or use_data_dir for a tool another Hailstone started) is held

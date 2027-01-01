@@ -1004,7 +1004,6 @@ int main(int argc, char** argv) {
         // A crash leaves <log's name>-crash.txt beside the log with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());
         move_old_ui_settings();
-        rename_old_window_ids_in(platform::imgui_ini());
         // The folders a player drops plugins, scripts, textures and maps into exist from the first start.
         for (const auto& dir : platform::create_data_dirs()) log::warn("could not create {}", dir.string());
         // Scripts from before scripts/lua/ (add-ons installed into scripts/<name>/, the player's own) move into it before

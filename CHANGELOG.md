@@ -6,6 +6,8 @@
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.
 
 ## 0.8.0-beta
+- Use `HAILSTONE_*` environment variables and CMake options. Startup leaves old window IDs and unsorted character folders untouched. See [moving older settings](docs/layout.md).
+- Local dates and times in the UI and scripts use thread-safe calendar conversion.
 - Update all local windows and headless boxes together. Local commands, actor messages and box streams now use authenticated, encrypted messages and require a private cache.
 - Scripts and plugins lose pending timed commands when they stop, their permissions change or the session ends. Receiving clients apply their own server rules to restricted broadcasts.
 - Fixed Windows script configuration paths, cross-window plugin approval checks, script UI clipping after errors and spell grid crops.

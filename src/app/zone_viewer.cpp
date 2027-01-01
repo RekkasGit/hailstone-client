@@ -64,7 +64,6 @@
 #include "render/ambient_probe.h"
 #include "render/lamp_shadow_plan.h"
 #include "game/view_distance.h"
-#include "core/old_ui_settings.h"
 #include "app/window_icon.h"
 #include "platform/paths.h"
 #include "platform/window.h"

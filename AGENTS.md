@@ -10,12 +10,7 @@ This file remains the shared source for repository instructions.
 
 Hailstone is a portable client for EQEmu servers, written from scratch in C++20 with Vulkan. It speaks the RoF2 protocol, reads the player's own game folder and ships no game assets.
 
-The product name is Hailstone, and the code uses it too (`namespace hailstone`, `HAILSTONE_*`, the `hailstone_*` targets). Up to 0.6 those were `nmsc`, `NMSC_*` and `nmsc_*`. The old names stay only where something outside the repository still uses them:
-
-- `NMSC_*` environment variables and CMake settings, read as a fallback;
-- saved window names, renamed at start.
-
-Do not add new ones. The repository was called `nms-client`; it is now `hailstone-client`.
+The project is `hailstone-client`. Its code uses the `hailstone` namespace, `HAILSTONE_*` environment variables and CMake settings, and `hailstone_*` targets. Do not add aliases for the old names.
 
 Read before you change anything, in this order:
 

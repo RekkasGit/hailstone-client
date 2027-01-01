@@ -36,6 +36,7 @@
 #include "mq/commands.h"
 #include "net/game_connection.h"
 #include "net/social_packets.h"
+#include "platform/local_time.h"
 #include "plugin/lua_keep.h"
 #include "ui/ui_ini.h"
 
@@ -951,7 +952,7 @@ private:
     static std::string last_on(std::uint32_t t) {
         if (t == 0) return {};
         std::time_t tt = static_cast<std::time_t>(t);
-        std::tm* tm = std::localtime(&tt);
+        const auto tm = platform::local_time(tt);
         if (!tm) return {};
         return std::format("{:02d}/{:02d}/{:02d}", tm->tm_mon + 1, tm->tm_mday, tm->tm_year % 100);
     }
@@ -1633,7 +1634,8 @@ private:
         if (!on || !when) return {};
         std::time_t t = static_cast<std::time_t>(when);
         char buf[32];
-        std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", std::localtime(&t));
+        const auto tm = platform::local_time(t);
+        if (!tm || !std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &*tm)) return {};
         return std::string("Posted ") + buf;
     }
 

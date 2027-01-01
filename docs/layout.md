@@ -1172,12 +1172,19 @@ A new install's graphics settings are fitted to the computer's GPU and CPU tier 
 
 #### Older builds' files
 
+From 0.8, use `HAILSTONE_*` for environment variables and CMake options. Rename any `NMSC_*` entries in
+shell profiles and build scripts. Older builds may have copied those values into the CMake cache already.
+Startup no longer rewrites pre-0.7 window IDs in `hailstone-windows.ini`. To keep those positions, close
+the client, back up the file and change `##nmsc` to `##hailstone` in the affected `[Window]` headings.
+
 Older builds' per-user folder (`~/.config/hailstone`, earlier `~/.config/nms-client`) is no longer read or copied
 from; it can be deleted.
 
-Files in the older `servers/<profile>/characters/<name>/` are copied once, atomically, to
-`characters/<world>/<name>/` for the first world a character of that name enters while no `characters/*/<name>/`
-exists (`adopt_unsorted_character_files`); the older folder is left as it was.
+Starting in 0.8, Hailstone leaves files in the older `servers/<profile>/characters/<name>/` folder untouched.
+A name alone cannot identify a character across worlds. To bring settings forward, close all clients, back up
+both folders and copy the files you want into `servers/<profile>/characters/<world>/<name>/` for the correct
+world. The old files are `UI.ini`, `hotbuttons.ini`, `BZR.ini`, `AddressBook.txt` and `chat.ini`. Keep any files
+you already use in the destination. If your files are already under the world folder, no action is needed.
 
 Chat filters and colours are read from the character's `chat.ini` over the shared defaults saved at first start.
 

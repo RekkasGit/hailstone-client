@@ -120,7 +120,7 @@ manifest's `caps` (docs/addons.md).
 | `EverQuest` | | `everquest` | the game state and server name |
 | `MacroQuest` | | `macroquest` | inherits `EverQuest` and shares `Build` (4), `BuildName` (`Emu`), `BuildDate`, `Version` and `Path[config]` / `Path[resources]` with `Hailstone` |
 | `Hailstone` | | `hailstone` | client information. `NativeNameplateManager` is true on builds with the built-in manager |
-| `Time` | | `time` | the computer's local time |
+| `Time` | | `time` | the computer's local time. The value and its members return nil if the system cannot convert the timestamp. |
 | `GameTime` | | `gametime` | Norrath's time of day; NULL before the server sent it |
 | `Heading` | degrees | `heading` | a heading made from a number (wrapped to 0..360) |
 | `LineOfSight` | `y,x,z:y,x,z` | bool | line of sight between two points through the zone's collision (below) |

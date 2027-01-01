@@ -4605,7 +4605,7 @@ TEST_CASE("mock server: a silent zone link dies after the idle timeout, a keepal
 
 TEST_CASE("mock server: the Options' chat filters go to the zone (OP_SetServerFilter) and to the character's chat.ini") {
     // The character's files under a scratch servers/ folder; the asset folder's eqclient.ini is only read.
-    EmptyGameDir servers;
+    test::ScratchDir servers("chat_world");
     ConnectionOptions options = quick_options();
     options.profile_id = "test-server";
     options.servers_dir = servers.path();
@@ -4616,10 +4616,17 @@ TEST_CASE("mock server: the Options' chat filters go to the zone (OP_SetServerFi
     { std::ofstream(rig.dir.path() / "eqclient.ini", std::ios::binary) << eqclient; }
     rig.game.rescan();
     test::seed_defaults(rig.game);
-    // An earlier build's characters/<name>/ (no world folder): copied to the world's folder on entering the world.
-    const std::filesystem::path unsorted = servers.path() / "test-server" / "characters" / "Gennro" / "chat.ini";
-    std::filesystem::create_directories(unsorted.parent_path());
-    { std::ofstream(unsorted, std::ios::binary) << "[TextColors]\nUser_1_Red=10\n"; }
+    // A character name alone does not identify the world. An older folder must stay untouched and
+    // its filters must not override the shared defaults, even on the first login.
+    const auto characters = servers.path() / "test-server" / "characters";
+    const auto unsorted = characters / "Gennro";
+    const auto own = characters / "Mock EQEmu" / "Gennro";
+    std::filesystem::create_directories(unsorted);
+    const std::string old_chat = "[Options]\nBadWord=1\n[TextColors]\nUser_1_Red=10\n";
+    { std::ofstream(unsorted / "chat.ini", std::ios::binary) << old_chat; }
+    constexpr const char* old_files[] = {"UI.ini", "hotbuttons.ini", "BZR.ini", "AddressBook.txt"};
+    for (const auto* file : old_files)
+        std::ofstream(unsorted / file, std::ios::binary) << "old";
     REQUIRE(rig.to_zone());
     // Sent once the zone-in completes: [Defaults] ServerFilter, then the 34 settings, the defaults (guild chat shown:
     // 1, at EQEmu's FilterGuildChat 1).
@@ -4648,17 +4655,20 @@ TEST_CASE("mock server: the Options' chat filters go to the zone (OP_SetServerFi
     CHECK(setting(filter_packet(2), 7) == 2);
     CHECK(conn.chat_filters().mode(7) == 4);
     IniFile ini;
-    REQUIRE(ini.load(servers.path() / "test-server" / "characters" / "Mock EQEmu" / "Gennro" / "chat.ini"));
+    REQUIRE(ini.load(own / "chat.ini"));
     CHECK(ini.get_int("Options", "PCSpells", -1) == 2);
     conn.change_server_filter(true);
     REQUIRE(rig.until([&] { return MockEqServer::count(server.zone_log, Op::SetServerFilter) == 3; }));
     CHECK(ByteReader(filter_packet(3).data).le<std::uint32_t>() == 1);
-    REQUIRE(ini.load(servers.path() / "test-server" / "characters" / "Mock EQEmu" / "Gennro" / "chat.ini"));
+    REQUIRE(ini.load(own / "chat.ini"));
     CHECK(ini.get_int("Defaults", "ServerFilter", 0) == 1);
-    CHECK(ini.get_int("TextColors", "User_1_Red", -1) == 10); // the copied file's
-    IniFile old_ini;
-    REQUIRE(old_ini.load(unsorted));
-    CHECK_FALSE(old_ini.get("Options", "PCSpells")); // the earlier build's file is left as it was
+    CHECK_FALSE(ini.get("TextColors", "User_1_Red"));
+    std::ifstream old(unsorted / "chat.ini", std::ios::binary);
+    CHECK(std::string(std::istreambuf_iterator<char>(old), {}) == old_chat);
+    for (const auto* file : old_files) {
+        CHECK_FALSE(std::filesystem::exists(own / file));
+        CHECK(std::filesystem::is_regular_file(unsorted / file));
+    }
     std::ifstream in(rig.dir.path() / "eqclient.ini", std::ios::binary);
     CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == eqclient);
 }

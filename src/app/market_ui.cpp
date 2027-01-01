@@ -11,6 +11,7 @@
 #include "game/bazaar.h"
 #include "game/mail.h"
 #include "net/game_connection.h"
+#include "platform/local_time.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {
@@ -178,7 +179,8 @@ void MarketUi::draw_mail(net::GameConnection& conn) {
         for (const auto* h : m.inbox()) {
             char when[32] = {};
             std::time_t t = static_cast<std::time_t>(h->timestamp);
-            std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", std::localtime(&t));
+            const auto tm = platform::local_time(t);
+            if (!tm || !std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &*tm)) when[0] = 0;
             if (ImGui::Selectable((game::mail_short_name(h->from) + ": " + h->subject + "  " + when + "##m" + std::to_string(h->id)).c_str(),
                                   mail_selected_ == h->id)) {
                 mail_selected_ = h->id;

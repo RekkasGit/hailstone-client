@@ -30,6 +30,7 @@
 #include "net/chat_server.h"
 #include "net/group_packets.h"
 #include "net/game_connection.h"
+#include "platform/local_time.h"
 #include "net/ping_transport.h"
 #include "core/process_serial.h"
 #include "plugin/hooks.h"
@@ -1350,29 +1351,18 @@ void GameConnection::time_command() {
         chat(ChatEvent::Kind::System, game::format_game_time(files_->strings, static_cast<int>(time->year), time->month,
                                                             time->day, time->hour));
     }
-    std::time_t now = std::time(nullptr);
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &now);
-#else
-    localtime_r(&now, &tm);
-#endif
-    system(12389, {game::long_date_time(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min, tm.tm_sec)});
+    if (const auto tm = platform::local_time(std::time(nullptr)))
+        system(12389, {game::long_date_time(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday, tm->tm_hour,
+                                            tm->tm_min, tm->tm_sec)});
 }
 
 void GameConnection::played_command() {
     // Cmd_played @0x4f1ed0 → @0x4f1ac0: the birthdate (12968, "%#c"), the
     // total time playing (12975) and this session (6683).
     if (!profile_) return;
-    std::time_t born = profile_->birthday;
-    std::tm tm{};
-#if defined(_WIN32)
-    localtime_s(&tm, &born);
-#else
-    localtime_r(&born, &tm);
-#endif
-    system(12968, {character_, game::long_date_time(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min,
-                                                    tm.tm_sec)});
+    if (const auto tm = platform::local_time(profile_->birthday))
+        system(12968, {character_, game::long_date_time(tm->tm_year + 1900, tm->tm_mon + 1, tm->tm_mday,
+                                                        tm->tm_hour, tm->tm_min, tm->tm_sec)});
     system(12975, {character_, game::format_duration(files_->strings, std::uint64_t{profile_->time_played_min} * 60)});
     std::int64_t session = social_.session_start_ms ? (steady_ms() - social_.session_start_ms) / 1000 : 0;
     system(6683, {game::format_duration(files_->strings, static_cast<std::uint64_t>(std::max<std::int64_t>(session, 0)))});

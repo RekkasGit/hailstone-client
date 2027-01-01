@@ -21,22 +21,20 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
-- [ ] **Remove the `nmsc` compatibility layer.**
+- [x] **Remove the `nmsc` compatibility layer.**
   - [x] Remove the old plugin headers, exports and loader fallback (docs/plugins.md).
-  - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
-  - The saved window names renamed at start (`core/old_ui_settings`).
-  - The rule about them in AGENTS.md.
+  - [x] Drop old environment and CMake aliases and startup window ID rewrites. See [migration steps](layout.md).
 - [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
-- [ ] **Remove the older builds' fallbacks.**
+- [x] **Remove the older builds' fallbacks.**
   - [x] Capture chat filters and colours once and read `chat.ini` over Hailstone's saved defaults.
-  - Unsorted character folders adopted per world (docs/layout.md).
+  - [x] Leave unsorted character folders untouched. See [moving old settings](layout.md).
 - [x] **Add-on safety** ("Add-ons" and "Code health").
   - Wrap the plugin functions and tables passed to pack functions.
   - The arming delay on the client's own consent prompt.
   - The pack's consent window guarded from before its first draw.
   - `server_file_destination` refusing `.so.N` as `make_addon.py` does.
 - [ ] Layer order: `net` and `assets` stop including `game/` headers ("Code health").
-- [ ] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
+- [x] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
 
 ### 0.9, platforms and releases
 
@@ -1112,9 +1110,7 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] **Scripts' and plugins' pages, open.**
   - A public host name whose DNS answer is a private address is not refused (it would need the helper to check the address it connects to).
   - Whether CEF hands WebSocket handshakes to `OnBeforeResourceLoad` was not checked.
-- [ ] **The other local-time calls outside `src/platform/` go through `platform::local_time`.** Bug reports already do.
-  - `localtime_r` / `localtime_s` in `net/game_connection_social.cpp` and `mq/tlo_game.cpp`.
-  - `std::localtime`, which shares one buffer between threads, in several `app/lua_ui_*.cpp`, `market_ui.cpp`, `client_app_info.cpp` and `net/game_connection_market.cpp`.
+- [x] Local calendar calls outside `src/platform/` use `platform::local_time`. Checked by `tests/test_local_time.py`.
 
 ## Navigation (docs/navigation.md)
 - [x] Navigation meshes built from the zone's collision on worker threads, cached per server and zone; areas from the regions (water, lava, zone lines, PvP).

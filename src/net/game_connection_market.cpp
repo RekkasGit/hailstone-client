@@ -24,6 +24,7 @@
 #include "game/merchant.h"
 #include "game/world_state.h"
 #include "net/game_connection.h"
+#include "platform/local_time.h"
 #include "net/market_packets.h"
 #include "net/opcodes.h"
 
@@ -814,9 +815,9 @@ void GameConnection::barter_log(const std::string& text) {
     // Hailstone: appended on the file thread (core/file_writer.h), not on the frame.
     auto path = own_files().barter_log();
     if (path.empty()) return;
-    std::time_t t = std::time(nullptr);
     char stamp[32] = {};
-    std::strftime(stamp, sizeof stamp, "%a %b %d %H:%M:%S %Y", std::localtime(&t)); // __ctime32 without its newline
+    if (const auto tm = platform::local_time(std::time(nullptr)))
+        if (!std::strftime(stamp, sizeof stamp, "%a %b %d %H:%M:%S %Y", &*tm)) stamp[0] = 0;
     core::file_writer().append(path, '[' + std::string(stamp) + "] " + text + '\n');
     core::file_writer().close(path); // (a line now and then: not held open)
 }

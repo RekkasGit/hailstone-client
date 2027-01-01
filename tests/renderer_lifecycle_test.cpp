@@ -85,7 +85,7 @@ TEST_CASE("No rendering preset changes GPU culling") {
 TEST_CASE("The viewer culls as the game does unless HAILSTONE_GPU_CULL says otherwise") {
     using namespace render;
     constexpr const char* kName = "HAILSTONE_GPU_CULL";
-    constexpr const char* kOldName = "NMSC_GPU_CULL"; // core::env still reads it
+    constexpr const char* kOldName = "NMSC_GPU_CULL";
     // An empty value is read as CPU, so unsetting has to remove the variable.
     const auto set = [](const char* name, const char* value) {
 #ifdef _WIN32
@@ -101,7 +101,7 @@ TEST_CASE("The viewer culls as the game does unless HAILSTONE_GPU_CULL says othe
     };
     const auto before = get(kName), old_before = get(kOldName);
     set(kName, nullptr);
-    set(kOldName, nullptr);
+    set(kOldName, "1"); // an old shell setting no longer changes the default
     CHECK(viewer_quality().culling == CullMode::Adaptive);
     CHECK_FALSE(viewer_quality().streaming);
     CHECK_FALSE(viewer_quality().materials);

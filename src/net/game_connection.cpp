@@ -1885,12 +1885,6 @@ void GameConnection::enter_world(const std::string& name, bool return_home) {
     recruiter_state_ = 0;
     item_recast_timers_.fill({});
     character_ = name;
-    {
-        // The files an earlier build kept in characters/<name>/ of the profile, copied once to the world's folder.
-        std::string profile = options_.profile_id.empty() ? profile_id_for_world(ticket_.server_name) : options_.profile_id;
-        if (options_.servers_dir.empty()) adopt_unsorted_character_files(profile, ticket_.server_name, character_);
-        else adopt_unsorted_character_files(profile, ticket_.server_name, character_, options_.servers_dir);
-    }
     load_chat_filters(); // the character's chat.ini over the shared defaults
     load_client_options(); // and options.ini
     load_race_change_reminder();

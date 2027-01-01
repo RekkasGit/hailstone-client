@@ -57,29 +57,6 @@ if(APPLE)
   enable_language(OBJCXX) # AVSpeechSynthesizer also runs with the Vulkan renderer.
 endif()
 
-# The build's options and settings were NMSC_* up to 0.6. One still set (on the command line, or in an older build
-# folder) is taken as its HAILSTONE_* name when that is not set, so an old build folder or script keeps its settings.
-get_cmake_property(_hailstone_cache CACHE_VARIABLES)
-foreach(_old IN LISTS _hailstone_cache)
-  if(NOT _old MATCHES "^NMSC_(.+)$")
-    continue()
-  endif()
-  set(_new "HAILSTONE_${CMAKE_MATCH_1}")
-  if(NOT DEFINED CACHE{${_new}})
-    get_property(_type CACHE ${_old} PROPERTY TYPE)
-    get_property(_help CACHE ${_old} PROPERTY HELPSTRING)
-    if(NOT _type OR _type STREQUAL "UNINITIALIZED")
-      set(_type STRING)
-    endif()
-    set(${_new} "$CACHE{${_old}}" CACHE ${_type} "${_help}")
-    if(NOT _type STREQUAL "INTERNAL")
-      message(WARNING "${_old} is now called ${_new}; the build uses its value as ${_new}")
-    endif()
-  elseif(NOT "$CACHE{${_old}}" STREQUAL "$CACHE{${_new}}")
-    message(WARNING "${_old} is ignored: it is now called ${_new}, which is set to \"$CACHE{${_new}}\"")
-  endif()
-endforeach()
-
 option(HAILSTONE_BUILD_TESTS "Build unit tests" ON)
 option(HAILSTONE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 # For a developer's own measurements (docs/dev-ui.md "A Tracy build"). Never in a release: it opens a port into the

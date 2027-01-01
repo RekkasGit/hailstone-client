@@ -27,9 +27,8 @@
 1 src/audio/sound_library.cpp
 2 src/core/asset_folder.cpp
 5 src/core/asset_folder_choice.cpp
-6 src/core/character_files.cpp
 1 src/core/game_dir.cpp
-7 src/core/old_ui_settings.cpp
+6 src/core/old_ui_settings.cpp
 2 src/core/server_profile.cpp
 5 src/core/shared_file_cache.cpp
 1 src/mq/lua_hailstone.cpp
