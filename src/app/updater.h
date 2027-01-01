@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <span>
@@ -41,6 +42,7 @@ bool update_installs_at_quit(const UpdateSettings& s, bool asked);
 // The address of the build's manifest (CMake HAILSTONE_UPDATE_FEED) and its release key (HAILSTONE_UPDATE_KEY, the public key
 // hex; nullopt when the build has none, and then there are no updates).
 std::string default_update_feed();
+const char* update_user_agent();
 std::optional<Ed25519PublicKey> update_release_key();
 // The add-on index's address (CMake HAILSTONE_ADDON_INDEX, core/addon_index.h; "" none), signed with the release key.
 std::string default_addon_index();
@@ -93,8 +95,11 @@ enum class UpdateState {
     FeedBehind,
 };
 
+struct StagedUpdate;
+
 struct UpdateStatus {
     UpdateState state = UpdateState::Idle;
+    std::shared_ptr<const StagedUpdate> ready; // only in Ready; shared by the login view's status copies
     std::string version;        // the newer release's (FeedBehind: the feed's older one)
     std::string seen;           // FeedBehind: the newest release seen before
     std::string notes;          // its page
@@ -117,7 +122,7 @@ public:
     // Downloads the Available release's packages (or tries a failed download again).
     void download();
     // The player chose not to take this release: it is offered again only when a newer one comes.
-    void skip();
+    bool skip();
     UpdateStatus status() const;
     // Waits for the worker (tests).
     void wait();
@@ -139,7 +144,7 @@ private:
 
 // The end of a run that has a downloaded update (app/client_app_update.cpp): installs it (app/update_install.h) and,
 // with `restart`, starts the new version.
-void finish_update_at_exit(bool restart);
+void finish_update_at_exit(bool restart, const StagedUpdate& expected);
 // Starts the Hailstone folder's client (after an install or a rollback), left running as this one quits.
 void start_installed_client();
 

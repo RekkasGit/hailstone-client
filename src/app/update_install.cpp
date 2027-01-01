@@ -66,15 +66,10 @@ std::vector<std::string_view> words(std::string_view s) {
     return out;
 }
 
-struct Staged {
-    std::string version;
-    std::vector<UpdatePackage> packages;
-};
-
-std::optional<Staged> read_staged(const fs::path& install_dir) {
+std::optional<StagedUpdate> read_staged(const fs::path& install_dir, const StagedUpdate* expected = nullptr) {
     auto text = read_text_file(update_dir(install_dir) / "ready.txt");
     if (!text) return std::nullopt;
-    Staged s;
+    StagedUpdate s;
     for (const auto& line : lines_of(*text)) {
         const auto w = words(line);
         if (w.size() == 2 && w[0] == "version") {
@@ -94,6 +89,14 @@ std::optional<Staged> read_staged(const fs::path& install_dir) {
         }
     }
     if (s.version.empty()) return std::nullopt;
+    if (expected) {
+        // ready.txt stores the packages in manifest order, after platform and optional-folder selection.
+        auto same = [](const UpdatePackage& a, const UpdatePackage& b) {
+            return a.component == b.component && a.file == b.file && a.size == b.size && a.sha256 == b.sha256;
+        };
+        if (s.version != expected->version || !std::ranges::equal(s.packages, expected->packages, same))
+            return std::nullopt;
+    }
     return s;
 }
 
@@ -339,8 +342,8 @@ std::string staged_update_version(const fs::path& install_dir) {
     return s ? s->version : std::string();
 }
 
-bool staged_update_ok(const fs::path& install_dir) {
-    auto s = read_staged(install_dir);
+bool staged_update_ok(const fs::path& install_dir, const StagedUpdate* expected) {
+    auto s = read_staged(install_dir, expected);
     if (!s) return false;
     for (const auto& p : s->packages)
         if (!package_file_matches(update_dir(install_dir) / "download" / p.file, p.size, p.sha256)) return false;
@@ -399,7 +402,7 @@ std::optional<platform::ScopedFileLock> claim_running(const fs::path& install_di
 }
 
 InstallResult install_staged_update(const fs::path& install_dir, const std::string& running,
-                                    const std::function<void(float)>& progress) {
+                                    const std::function<void(float)>& progress, const StagedUpdate* expected) {
     InstallResult r;
     const fs::path dir = update_dir(install_dir);
     const auto lock = lock_install(install_dir);
@@ -416,9 +419,13 @@ InstallResult install_staged_update(const fs::path& install_dir, const std::stri
         log::info("Update: {}", r.error);
         return r;
     }
-    auto staged = read_staged(install_dir);
+    auto staged = read_staged(install_dir, expected);
     if (!staged) {
-        r.error = "no update is staged";
+        r.error = expected ? "the staged update changed; check for updates again" : "no update is staged";
+        return r;
+    }
+    if (staged->version == failed_update_version(install_dir)) {
+        r.error = "this update was rolled back after failed starts";
         return r;
     }
     r.version = staged->version;

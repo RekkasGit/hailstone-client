@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 """Makes a release's download for one platform and adds it to the release's update manifest (docs/updater.md).
 
-Run once for each platform's installed folder (cmake --install ... --prefix dist/hailstone, with the server
-plugins' components installed into the same folder), with the same --out for every platform of a release; then
+Run once for each platform's installed folder (cmake --install ... --prefix dist/hailstone, without server
+plugins), with the same --out for every platform of a release; then
 sign the manifest once with tools/hailstone_sign and upload everything in --out to the release.
 
 usage: tools/make_update.py --version 0.2.0-alpha --platform linux-x64 --dist dist/hailstone [--notes URL]
        [--key update-key.pub] --out release/
 
-The whole folder, the browser and the plugins included, becomes one zip, hailstone-<version>-<platform>.zip: the
+The whole folder, the browser included, becomes one zip, hailstone-<version>-<platform>.zip: the
 download a player unpacks into a folder of their own, and the manifest's one package (`core`) the updater installs.
 Its names have no top folder, as the updater wants them. Files and folders whose name starts with '.' are left out.
 A symbolic link is stored as the file or folder it points to, which must lie inside --dist (a link out of it, or to a
@@ -22,6 +22,7 @@ Existing package lines of other platforms in --out/hailstone-update.txt are kept
 import argparse
 import hashlib
 import os
+from pathlib import Path
 import re
 import sys
 import zipfile
@@ -149,11 +150,15 @@ def read_key(path):
     sys.exit(f"--key {path}: no public key (64 hex digits on a line of its own)")
 
 
-def binary_has_key(path, key):
-    """Whether the binary at `path` holds `key` as the text CMake compiles in (app/updater.cpp HAILSTONE_UPDATE_KEY)."""
+def check_binary(path, key, key_file, version):
+    """Check the release user agent and public key compiled into app/updater.cpp."""
     with open(path, "rb") as f:
         data = f.read()
-    return re.search(re.escape(key.encode("ascii")), data, re.IGNORECASE) is not None
+    if b"Hailstone/" + version.encode("ascii") + b"\0" not in data:
+        sys.exit(f"{path} does not hold the requested release version {version}")
+    if not re.search(re.escape(key.encode("ascii")), data, re.IGNORECASE):
+        sys.exit(f"{path} does not hold the release key of {key_file}: it was built with another "
+                 "HAILSTONE_UPDATE_KEY (or none), and would never take an update signed with that key")
 
 
 def check_notes(url):
@@ -171,7 +176,7 @@ def add_to_manifest(out, version, platform, notes, packages):
     manifest = os.path.join(out, MANIFEST)
     kept = []
     if os.path.exists(manifest):
-        for line in open(manifest, encoding="utf-8"):
+        for line in Path(manifest).read_text(encoding="utf-8").splitlines():
             w = line.split()
             if not w or w[0] in ("hailstone-update", "signature"):
                 continue
@@ -186,7 +191,7 @@ def add_to_manifest(out, version, platform, notes, packages):
                 continue
             if w[0] == "package" and len(w) > 1 and w[1] == platform:
                 continue
-            kept.append(line.rstrip("\n"))
+            kept.append(line)
     lines = ["hailstone-update 1", f"version {version}"]
     if notes:
         lines.append(f"notes {notes}")
@@ -204,13 +209,13 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--version", required=True)
     ap.add_argument("--platform", required=True, help="linux-x64, linux-arm64, windows-x64, macos-arm64 ...")
-    ap.add_argument("--dist", required=True, help="the installed client folder, its plugins included")
+    ap.add_argument("--dist", required=True, help="the installed client folder, without server plugins")
     ap.add_argument("--notes", default="", help="the release's page")
     ap.add_argument("--key", default=os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "update-key.pub"),
                     help="the release key's public half the binary must hold (default: update-key.pub)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
-    if not VERSION.match(a.version):
+    if not a.version.isascii() or not VERSION.fullmatch(a.version):
         sys.exit(f"{a.version}: not a version")
     if not WORD.match(a.platform):
         sys.exit(f"{a.platform}: not a platform name")
@@ -226,9 +231,7 @@ def main():
     if not binaries:
         sys.exit(f"{a.dist}: no hailstone binary at its top")
     for name in binaries:
-        if not binary_has_key(os.path.join(a.dist, name), key):
-            sys.exit(f"{os.path.join(a.dist, name)} does not hold the release key of {a.key}: it was built with another "
-                     "HAILSTONE_UPDATE_KEY (or none), and would never take an update signed with that key")
+        check_binary(os.path.join(a.dist, name), key, a.key, a.version)
     file = f"hailstone-{a.version}-{a.platform}.zip"
     make_zip(os.path.join(a.out, file), a.dist, everything)
     packages = [("core", file, "")]  # (component, file, needs)
