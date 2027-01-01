@@ -50,10 +50,17 @@ class ReleaseKeyTests(unittest.TestCase):
         self.pub = self.root / "update-key.pub"
         self.pub.write_text(self.KEY + "\n")
 
-    def make(self, binary_text, name="hailstone", key=None):
+    def make(self, binary_text, name="hailstone", key=None, version="1.0.0"):
+        binary_text += "\0Hailstone/" + version
         (self.dist / name).write_bytes(b"\x7fELF..." + binary_text.encode() + b"\0...")
         return run("--version", "1.0.0", "--platform", "linux-x64", "--dist", self.dist, "--key", key or self.pub,
                    "--out", self.root / "out")
+
+    def test_version_must_match_including_the_label(self):
+        for version in ("", "0.9.0", "1.0.0-beta", "1.0.01"):
+            result = self.make(self.KEY, version=version)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("release version", result.stderr)
 
     def test_a_binary_with_the_key_is_packaged(self):
         result = self.make(self.KEY)
@@ -84,7 +91,7 @@ class ReleaseKeyTests(unittest.TestCase):
     def test_the_default_key_is_the_trees_update_key_pub(self):
         key = make_update.read_key(ROOT / "update-key.pub")
         self.assertEqual(len(key), 64)
-        (self.dist / "hailstone").write_text("x" + key + "y")
+        (self.dist / "hailstone").write_text("Hailstone/1.0.0\0x" + key + "y")
         result = run("--version", "1.0.0", "--platform", "linux-x64", "--dist", self.dist, "--out", self.root / "out")
         self.assertEqual(result.returncode, 0, result.stderr)
 

@@ -33,7 +33,9 @@ Code: `src/app/updater.*` (check, download), `src/app/update_install.*` (install
   - A plain quit installs only an update the player asked for in this run (Download pressed, or `update.download`
     on, `update_installs_at_quit`).
   - A package an earlier run left downloaded shows "Hailstone 0.2.0-alpha is downloaded." and waits for Restart
-    now.
+    now. Hailstone checks the staged version and the selected components, file names, sizes and hashes against
+    the current signed manifest. At install time it checks again against that selection under the install lock.
+    A skipped or rolled-back version stays excluded even if its files are still on disk.
 - **Skip** writes `update.skip=<version>`: that release is not offered again, a newer one is. Skip before an
   automatic download has begun stops it starting.
 - A release with no package for the player's system (say, no Windows arm64 build) is shown with its Release notes only.
@@ -348,6 +350,8 @@ updater and the add-on manager otherwise run as usual.
    a folder holding it, stops the tool); `--out` may not lie inside `--dist`. A name the updater's zip reader would
    refuse (core/zip_read.cpp `is_safe_zip_path`) stops it too.
 
+   The tool checks the desktop executable's `Hailstone/<version>` user agent against `--version`, including the
+   pre-release label. A mismatch stops packaging before the zip is written.
    The `hailstone` (or `hailstone.exe`) binary must hold the public key of `update-key.pub` (or of `--key <file>`)
    as CMake compiles it in: a binary built with another key, or none, is refused, since it would never take the
    next release's update.

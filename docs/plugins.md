@@ -315,7 +315,7 @@ Stopping discards pending work. A later run starts with a fresh Lua state.
 | | |
 |---|---|
 | `mq.TLO.<Name>...` | MQ's TLOs (below). Call with no arguments for the plain value (`mq.TLO.Me.PctHPs()`, `nil` for NULL). Call with arguments for an indexed member (`mq.TLO.Me.Buff(1).Duration.TotalSeconds()`, `mq.TLO.Spawn('npc radius 50').ID()`). Values also work with `tostring`, `..`, `==`, `<` and `<=`. |
-| `mq.cmd(line)`, `mq.cmd.<name>(args...)`, `mq.cmdf(fmt, ...)` | a command line, with `${...}` parsed |
+| `mq.cmd(line)`, `mq.cmd.<name>(args...)`, `mq.cmdf(fmt, ...)` | a command line, with `${...}` parsed. `/hsbc` and the like run one on your other clients: docs/commands.md "From a Lua script" |
 | `mq.delay(ms \| '2s' \| '500ms' \| '1m' [, condition])` | wait, until the time passes or `condition()` is true. A wait beyond 9e15 ms (`math.huge`) is cut to that; NaN is an error |
 | `mq.event(name, pattern, fn [, {keepLinks = true}])`, `mq.unevent`, `mq.doevents([name])`, `mq.flushevents([name])` | chat events, matched as MacroQuest's Lua events match them; see "Chat events" below |
 | `mq.bind('/cmd', fn)`, `mq.unbind` | a command (needs `commands`); `fn` gets the words and may `mq.delay`; see "Binds" below |
@@ -327,6 +327,7 @@ Stopping discards pending work. A later run starts with a fresh Lua state.
 | `mq.luaDir`, `mq.configDir` | |
 | `mq.ExtractLinks(text)`, `mq.ParseItemLink(link)`, `mq.StripTextLinks(text)`, `mq.LinkTypes` | the chat links in a line (an event's with `keepLinks`); see "Chat links" below |
 | `mq.CreateTexture(file)` | a picture for `ImGui.Image` / `ImageButton`: `{fileName, size = {x, y}, GetTextureID()}`, nil when it cannot be read. A file in the script's folders ("Databases and files"), else a relative name in the game folder |
+| `mq.FindTextureAnimation(name)` | a stock UI animation handle (`A_DragItem`, `A_SpellIcons`, `A_SpellGems`, `A_RecessedBox`, or any `<Ui2DAnimation>` in `uifiles/default/EQUI_*.xml`) for `ImGui.DrawTextureAnimation(anim [, w [, h]])`, nil when not found; `SetTextureCell(cell)` picks a 0-based grid cell (e.g. `icon - 500` for `A_DragItem`). Spell icons and gems use the stock sheets when the grid lacks cell dimensions. |
 | `require('mq/icons')` | MacroQuest's icon names (`icons.FA_LOCK`): the icon's character as text. The `FA_` ones draw in any window: Font Awesome 4.7 is merged into the UI's own face, the default font, as MacroQuest merges it into its own; the `MD_` ones too (Google's Material Icons, shipped in `fonts/` under Apache-2.0) |
 | `debug.getinfo([thread,] level \| fn [, what])`, `debug.traceback(...)` | only where code is: the `S`, `l`, `n`, `u`, `t` and `r` fields, never `f` or `L`. Source names have `\` between folders on every system, as MQ's scripts split them |
 | `mq.addon(name)` | the version of the add-on of that name (a script or a plugin) that runs now, `""` for one put in by hand, or nil (docs/addons.md "Dependencies") |
@@ -771,7 +772,8 @@ A handler cannot wait: `mq.delay` there is an error ("an actor handler cannot wa
 line, and the script runs on, as in MQ. `mq.exit` in a handler ends the script.
 
 **Between clients.** Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
-file, `actors/<uuid>.peer`, holding its process, port, account, server and character. The file is written when the
+file, `actors/<uuid>.peer`, holding its process, port, account, server and character, and whether it takes the
+actors' messages and the broadcast commands. The file is written when the
 client starts and again when one of those changes; nothing rewrites it to say the client is still there.
 
 - **Liveness.** While it runs, a client holds an OS lock on `actors/<uuid>.lock`, which the system lets go when the
@@ -790,8 +792,10 @@ client starts and again when one of those changes; nothing rewrites it to say th
 - Any program you run can read the presence files and listen in, as it can read the rest of Hailstone's folder.
 - A message sent before another client has subscribed does not reach it. ZeroMQ connects in the background, within
   about a second of the new client's first presence file.
-- `hailstone.ini` `actors.network = off` keeps a client's scripts to themselves.
-- A build made with `-DHAILSTONE_ACTORS_ZMQ=OFF` has no mesh at all.
+- `hailstone.ini` `actors.network = off` keeps a client's scripts to themselves. The broadcast commands
+  (docs/commands.md "Broadcast commands") go over the same sockets on a topic of their own, which no script can send on
+  or read, with a switch of their own, `broadcast.network`.
+- A build made with `-DHAILSTONE_ACTORS_ZMQ=OFF` has no mesh at all, and no broadcast commands.
 
 **Hailstone changes** from MQ:
 
@@ -3443,6 +3447,7 @@ The built-in groups are:
 | `non_rof2` | Hailstone's built-in extended commands |
 | `movement_automation` | `/nav`, `/afollow`, `/moveto`, `/stick`, `/face`, `/look`, `/keypress` |
 | `command_helpers` | `/beep`, `/ctrlkey`, `/docommand`, `/echo`, `/invoke`, `/loadcfg`, `/nomodkey`, `/noparse`, `/popcustom`, `/popup`, `/popupecho`, `/shiftkey`, `/squelch`, `/timed` |
+| `broadcast_commands` | `/hsbc` and the other commands that run a line on the player's other clients (docs/commands.md "Broadcast commands") |
 | `addon_commands` | Commands registered by add-ons |
 
 Use `default = deny` and `allow` or `allow_groups` for an allowlist. Without command rules, all commands retain

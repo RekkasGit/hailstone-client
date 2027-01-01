@@ -59,12 +59,11 @@ void ClientApp::start_updater() {
     env.key = *update_release_key();
     env.auto_download = update_settings_.download;
     env.skip = update_settings_.skip;
-    const std::string agent = std::string("Hailstone/") + release_version();
-    env.fetch = [agent](const std::string& url, const std::function<bool(std::span<const std::byte>)>& sink,
-                        const std::function<bool(std::uint64_t, std::uint64_t)>& progress,
-                        const std::function<bool()>& cancelled) {
+    env.fetch = [](const std::string& url, const std::function<bool(std::span<const std::byte>)>& sink,
+                  const std::function<bool(std::uint64_t, std::uint64_t)>& progress,
+                  const std::function<bool()>& cancelled) {
         platform::HttpGetOptions options;
-        options.user_agent = agent;
+        options.user_agent = update_user_agent();
         options.cancelled = cancelled;
         return platform::http_get(url, options, sink, progress);
     };
@@ -128,7 +127,7 @@ void ClientApp::update_login_action(ui::LoginAction action) {
         }
         break;
     case ui::LoginAction::UpdateSkip:
-        updater_->skip();
+        if (!updater_->skip()) break;
         config_.set("update.skip", s.version);
         config_.save(config_path_);
         break;
@@ -144,7 +143,9 @@ bool ClientApp::update_installs_at_quit() const { return app::update_installs_at
 
 ClientApp::UpdateExit ClientApp::update_exit() {
     UpdateExit e;
-    if (!updater_ || updater_->status().state != UpdateState::Ready) return e;
+    if (!updater_) return e;
+    const auto status = updater_->status();
+    if (!status.ready || status.skipped || config_.get_string("update.skip") == status.version) return e;
     box_clients_.poll();
     // The box set's other windows run this folder's files too: the update waits for a quit without them.
     if (box_clients_.running() > 0) {
@@ -152,15 +153,15 @@ ClientApp::UpdateExit ClientApp::update_exit() {
         return e;
     }
     e.restart = update_restart_;
-    e.install = update_restart_ || update_installs_at_quit();
+    if (update_restart_ || update_installs_at_quit()) e.install = status.ready;
     return e;
 }
 
 } // namespace client_internal
 
-void finish_update_at_exit(bool restart) {
+void finish_update_at_exit(bool restart, const StagedUpdate& expected) {
     const std::filesystem::path install = platform::install_dir();
-    const InstallResult r = install_staged_update(install, release_version());
+    const InstallResult r = install_staged_update(install, release_version(), {}, &expected);
     // A player who pressed Restart gets a window back even when the update could not go in (another Hailstone runs
     // from the folder, say): this version again, with the update still staged.
     if (!r.ok) log::warn("Update: not installed: {}", r.error);

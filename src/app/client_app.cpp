@@ -1754,7 +1754,7 @@ int run_client(ClientOptions& options, std::optional<platform::ScopedFileLock> r
     // The client is gone (its window, the browser helper, the plugins): a downloaded update goes in now, unless
     // another Hailstone runs from the folder (install_staged_update checks, with this process's claim let go).
     running_claim.reset();
-    if (update.install) finish_update_at_exit(update.restart);
+    if (update.install) finish_update_at_exit(update.restart, *update.install);
     return code;
 }
 

@@ -581,6 +581,7 @@ public:
         aenv.connection = [this] { return conn_.get(); };
         aenv.server_name = [this] { return char_view_.server_name; };
         aenv.actors_network = config_.get("actors.network").value_or("local") != "off";
+        aenv.broadcast_network = config_.get("broadcast.network").value_or("local") != "off";
         aenv.account_name = [this] { return login_view_.username; };
         aenv.server_profile = [this] { return server_profile_.id; };
         aenv.profile_name = [this] { return server_profile_.name; };
@@ -640,6 +641,14 @@ public:
             else if (const auto path = ui::ui_image_path(game_relative)) t = ui_textures_->game_file(*path);
             if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
             return mq::ScriptTexture{t->id, t->width, t->height};
+        };
+        aenv.script_texture_animation = [this](std::string_view name,
+                                               int cell) -> std::optional<mq::ScriptAnimationCell> {
+            if (!ui_textures_) return std::nullopt;
+            const auto img = ui_textures_->animation_cell(name, cell);
+            if (!img || !ui::texture_id_live(img->cell.id)) return std::nullopt;
+            return mq::ScriptAnimationCell{img->cell.id, img->cell.u0, img->cell.v0, img->cell.u1, img->cell.v1,
+                                           img->width,   img->height};
         };
         aenv.set_max_camera_distance = [this](float d) {
             max_camera_distance_ = d;
@@ -1862,7 +1871,7 @@ private:
     bool start_texture_studio(std::string* error);
 public:
     struct UpdateExit {
-        bool install = false; // a downloaded update is installed now
+        std::shared_ptr<const StagedUpdate> install; // a downloaded update is installed now
         bool restart = false; // and started
     };
     UpdateExit update_exit();

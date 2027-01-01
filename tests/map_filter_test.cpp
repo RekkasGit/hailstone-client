@@ -10,6 +10,7 @@
 #include "game/combat.h"
 #include "game/doors.h"
 #include "game/server_ext.h"
+#include "game/social.h"
 #include "game/world_state.h"
 #include "mq/map_filter.h"
 #include "mock_server/harness.h"
@@ -363,6 +364,24 @@ TEST_CASE("Map filters: marker shapes, sizes and the master switch") {
     lines = run(filters, "marker npc square 0");
     CHECK(lines.back().find("invalid size") != std::string::npos);
     CHECK(filters.state(MapFilter::Npc).marker == MapMarker::Triangle);
+}
+
+TEST_CASE("Map filters: repeating a custom search resolves the current guild again") {
+    MapFilters filters;
+    game::GuildState guild;
+    MapFilterCommandInput input;
+    input.guild = &guild;
+    run(filters, "all show", input);
+    guild.guild_id = 7;
+    run(filters, "custom pc guild", input);
+    REQUIRE(filters.custom_search());
+    CHECK(filters.custom_search()->guild_id == 7);
+    const auto before = filters.revision();
+    guild.guild_id = 42;
+    run(filters, "custom pc guild", input);
+    REQUIRE(filters.custom_search());
+    CHECK(filters.custom_search()->guild_id == 42);
+    CHECK(filters.revision() > before);
 }
 
 TEST_CASE("Map filters: custom search is temporary and uses the spawn search parser") {

@@ -12,6 +12,7 @@
 #include "app/update_install.h"
 #include "app/updater.h"
 #include "core/atomic_file.h"
+#include "core/build_info.h"
 #include "core/config.h"
 #include "core/ed25519.h"
 #include "core/path_utf8.h"
@@ -114,6 +115,10 @@ UpdaterEnv env_for(const fs::path& dir, Feed& feed, const Keys& k, const std::st
 }
 
 } // namespace
+
+TEST_CASE("updater: the packaged user agent names the running release") {
+    CHECK(std::string(update_user_agent()) == std::string("Hailstone/") + release_version());
+}
 
 TEST_CASE("versions: SemVer precedence") {
     CHECK(cmp("0.1.0-alpha", "0.1.0") < 0);
@@ -347,6 +352,66 @@ TEST_CASE("updater: nothing is downloaded or installed unless the player asks") 
     u.wait();
     CHECK(u.status().state == UpdateState::Ready);
     CHECK(feed.fetches == 2);
+}
+
+TEST_CASE("updater: a staged version stays skipped after a skip or rollback") {
+    test::ScratchDir dir("updater_staged_skip");
+    const auto inst = dir.path();
+    Keys k;
+    Feed feed;
+    const auto core = zip_of({{"hailstone", "new"}});
+    feed.files[kBase + std::string("core.zip")] = core;
+    feed.files[kFeed] = sign(k, "hailstone-update 1\nversion 0.2.0\n" + package_line("core", "core.zip", core));
+    auto env = env_for(inst, feed, k, "0.1.0");
+    Updater first(env);
+    first.check();
+    first.wait();
+    const auto ready = first.status().ready;
+    REQUIRE(ready);
+    CHECK_FALSE(first.skip());
+    SUBCASE("skipped by the player") { env.skip = "0.2.0"; }
+    SUBCASE("rolled back since the last check") {
+        put(inst / "update/failed.txt", "0.2.0\n");
+        CHECK_FALSE(install_staged_update(inst, "0.1.0", {}, ready.get()).ok);
+    }
+    Updater next(env);
+    next.check();
+    next.wait();
+    next.download();
+    next.wait();
+    CHECK(next.status().skipped);
+    CHECK(next.status().state == UpdateState::Available);
+    CHECK_FALSE(next.status().ready);
+}
+
+TEST_CASE("updater: a corrected package at the same version replaces a stale download") {
+    test::ScratchDir dir("updater_repack");
+    const auto inst = dir.path();
+    put(inst / "hailstone", "old");
+    Keys k;
+    Feed feed;
+    auto check = [&](const std::string& contents, bool automatic) {
+        const auto core = zip_of({{"hailstone", contents}});
+        feed.files[kBase + std::string("core.zip")] = core;
+        feed.files[kFeed] = sign(k, "hailstone-update 1\nversion 0.2.0\n" + package_line("core", "core.zip", core));
+        auto env = env_for(inst, feed, k, "0.1.0");
+        env.auto_download = automatic;
+        Updater u(env);
+        u.check();
+        u.wait();
+        return u.status();
+    };
+    const auto first = check("first", true);
+    REQUIRE(first.ready);
+    CHECK(check("first", false).state == UpdateState::Ready);
+    CHECK(check("corrected", false).state == UpdateState::Available);
+    const auto corrected = check("corrected", true);
+    REQUIRE(corrected.ready);
+    // An older window must not install what another window staged after its check.
+    CHECK_FALSE(install_staged_update(inst, "0.1.0", {}, first.ready.get()).ok);
+    CHECK(get(inst / "hailstone") == "old");
+    REQUIRE(install_staged_update(inst, "0.1.0", {}, corrected.ready.get()).ok);
+    CHECK(get(inst / "hailstone") == "corrected");
 }
 
 TEST_CASE("updater: up to date, older, skipped, refused and missing") {

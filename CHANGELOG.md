@@ -1,6 +1,19 @@
 # Changelog
 
 ## Unreleased
+- See 0.8.0-beta below for the current candidate's changes.
+
+## 0.8.0-beta
+- Updates respect Skip and rollback even when the download is still on disk. A corrected package at the same version replaces the earlier download after a new check.
+- Repeating `/mapfilter custom pc guild` after a guild change now uses the current guild. Raid broadcasts reach all 1,024 members of an extended roster.
+- Script animations fall back to the stock spell and gem sheets when the UI grid lacks cell dimensions.
+- Vulkan enables `maintenance4` where available for shaders that share vertex outputs.
+- Scripts: added `mq.FindTextureAnimation(name)` and `ImGui.DrawTextureAnimation(anim [, w [, h]])` so MacroQuest Lua scripts can draw stock UI animations and item/spell icons (`A_DragItem`, `A_SpellIcons`, `A_SpellGems`, `A_RecessedBox`, and other `EQUI_*.xml` animations).
+- **Broadcast commands** run a line on your other Hailstone clients on this computer, headless boxes included: `/hsbc` for the others, `/hsbcaa` for all, `/hsbcga` for your group, `/hsbcza` for your zone, `/hsbcra` for your raid, `/hsbct <character>` for one, and more. They work as E3's `/e3bc` commands do, without E3, and take the same filters: `/hsbcga /stand "/only|toon01 war clr"`. Lines sent while a character zones run once it is in. See [Broadcast commands](docs/commands.md#broadcast-commands). Set `broadcast.network = off` in `hailstone.ini` to turn them off.
+- Server owners: the command rules have a new group, `broadcast_commands`, for the `/hsbc` commands. To pick it in the in-game editor, update the server script.
+- Scripts: `${Window[...]}` and `/notify` now find a window by its name in any letter case, as MacroQuest does. `${Window[inventorywindow].Open}` used to be FALSE with the window open. `inventory` also works, as Hailstone's short name for `InventoryWindow`.
+- Spell gems show a green check when you carry the listed reagents and a red cross when you're short. Hover a gem to see how many of each item you have and how many it needs. You can still cast as usual.
+- Channel chat now warns when it disconnects or a message may not arrive. When chat comes back, check `/list` and use `/join` for channels outside your `/autojoin` list.
 - Modern's **Options → Interface** is in groups too. **Profiles** and **Appearance** (interface, colors, font, UI scale) are always in view, and the rest is in panels you open: **HUD & Windows**, **Targeting**, **Items & Spells** and **Map & Navigation**, with sub panels such as **HUD & Windows - Idle Fading**, **Targeting - Tab Key** and **Targeting - Target Ring**. Offscreen Group Indicators is now **HUD & Windows - Group Arrows**. The settings of "Nameplate, spell and map conveniences" are under Targeting, Items & Spells and Map & Navigation. **Character on Login Screen** moved to Graphics & Display, under **Character & NPC - Select Screen**. What is loaded (scripts, windows, the interface's ID) is in **Interface Details**. Every setting on the page has a tooltip, and several say more than before.
 - Modern's **Options → Controls** opens on the key list, which scrolls at a set height. The mouse's settings and the isometric camera's are in closed panels under it. **Click Casting**, **Click to Move in Every Camera** and the three **Click Through** settings (from Gameplay) are together under **Mouse - Clicking**. The mouse's settings and **Default Keys** say more when you point at them.
 - Modern's **Options → Audio** has **Individual Sounds** in a panel of its own instead of a separate window behind a button. A search in Options now finds each of its sounds, such as thunder or footsteps.

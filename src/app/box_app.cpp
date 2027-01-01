@@ -819,6 +819,8 @@ void BoxLogin::start_automation() {
     aenv.server_name = [this] { return world_name_; };
     aenv.wake = &wake_;
     aenv.actors_network = setup_.actors_network.value_or(config.get("actors.network").value_or("local") != "off");
+    aenv.broadcast_network =
+        setup_.broadcast_network.value_or(config.get("broadcast.network").value_or("local") != "off");
     aenv.account_name = [this] { return setup_.username; };
     aenv.server_profile = [this] { return setup_.profile_id; };
     aenv.profile_name = [this] { return setup_.profile_name; };
@@ -858,6 +860,13 @@ void BoxLogin::start_automation() {
         else if (const auto path = ui::ui_image_path(game_relative)) t = textures_->game_file(*path);
         if (!t || !ui::texture_id_live(t->id)) return std::nullopt;
         return mq::ScriptTexture{t->id, t->width, t->height};
+    };
+    aenv.script_texture_animation = [this](std::string_view name, int cell) -> std::optional<mq::ScriptAnimationCell> {
+        if (!textures_) return std::nullopt;
+        const auto img = textures_->animation_cell(name, cell);
+        if (!img || !ui::texture_id_live(img->cell.id)) return std::nullopt;
+        return mq::ScriptAnimationCell{img->cell.id, img->cell.u0, img->cell.v0, img->cell.u1, img->cell.v1,
+                                       img->width,   img->height};
     };
     // CameraAngle's units are 256 to a half turn; the body's look pitch takes it (the window's look too).
     aenv.look = [this](float angle) {

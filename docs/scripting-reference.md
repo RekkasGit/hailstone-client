@@ -671,6 +671,10 @@ client):
   slots can be clicked with the window closed, which is what a script opens it for).
 - `bank1`..`bank24` (the window of the bag in that bank slot, `BankPack<n>`) and `enviro` (the open world container's,
   `WorldContainer`), as MacroQuest's. `/notify` takes these names too.
+- `inventory` is Hailstone's short name for `InventoryWindow`, in `/notify` too. MacroQuest does not know it: a script
+  that also runs there should use `InventoryWindow`.
+
+Names match in any letter case, as in MacroQuest.
 
 Any other name asks the client's stock windows (their own open state, kept whether or not anything is drawn), and
 is FALSE for a window the client does not have.
@@ -826,6 +830,7 @@ The global `mq` (also `require('mq')`) in every script, Lua social and Lua plugi
 | `mq.pickle(path, table)` | | saves under `mq.configDir`, or raises when it can tell at once that it cannot. The disk is written behind it; a failure there is a chat line ([Settings files](plugins.md#settings-files)). Read back immediately with `dofile` / `loadfile`. At most 8 MiB per file, 1000 files and 64 MiB per directory |
 | `mq.addon(name)` | | version of the running add-on, `""` for one installed by hand, or nil |
 | `mq.CreateTexture(file)` | | `{fileName, size = {x, y}, GetTextureID}` or nil. Call `tex:GetTextureID()` again when drawing because the cached ID can change |
+| `mq.FindTextureAnimation(name)` | | Stock UI animation handle (`SetTextureCell`, `GetCurCell`, `GetName`, `GetSize`, `GetSizeX`, `GetSizeY`, `GetTextureID`) for `ImGui.DrawTextureAnimation(anim [, w [, h]])`, or nil |
 | `mq.ExtractLinks(text)` | | up to 11 links in order as `{type, link, text}` records |
 | `mq.StripTextLinks(text)` | | the visible line without link markup |
 | `mq.ParseItemLink(link)` | | item fields for an item link or its body, or nil. See [Chat links](plugins.md#chat-links) |
@@ -1549,7 +1554,7 @@ send a request. `OpenTask` changes the journal selection and visibility, not tas
 |---|---|---|---|
 | GemTint | (name, child) → r, g, b, a | Spell gem tint by category | — |
 | GemOverlay | (name, child, y0, y1) → top, r, g, b, a \| nil | Gem cool-down rectangle | — |
-| GemInfo | (name, child [, into [, y0, y1]]) → t | All gem looks in one call: {shown, tooltip, tex,u0,v0,u1,v1, tintR..tintA, overlay, coolR..coolA, top, left}. `left` gives the recast overlay's remaining milliseconds, or 0 while idle. `into` is filled only when it has no metatable (else a new table) | — |
+| GemInfo | (name, child [, into [, y0, y1]]) → t | All gem looks in one call: {shown, tooltip, tex,u0,v0,u1,v1, tintR..tintA, overlay, coolR..coolA, top, left}. `left` gives the recast overlay's remaining milliseconds, or 0 while idle. `reagentsReady` and `reagentText` give [reagent availability](mechanics.md#reagents-on-gems) and carried/required counts, both nil without a check. `into` is filled only when it has no metatable (else a new table) | — |
 | ButtonCoolDown | (name, child, y0, y1) → top, r, g, b, a, remainingMs, reuseMs | A button's cool-down rectangle (nil when idle); combat ability buttons add remaining and focus-adjusted reuse ms (0 when idle or unknown). A shared timer's remaining time can exceed this ability's reuse | — |
 | BuffSlot | (name, child [, overlays [, removalDetails]]) → spellId, msLeft, name, beneficial, fade [, counter,cr,cg,cb, limit,lr,lg,lb] [, petId, slot] \| nil | Buff on a buff button. msLeft < 0 = permanent. `removalDetails` appends the entity ID and server slot of a removable pet buff, or two nils. | — |
 | BuffOverlay | (name, child, "timer"\|"counter"\|"limit") → text, r, g, b \| nil | Overlay text on a buff button | — |
