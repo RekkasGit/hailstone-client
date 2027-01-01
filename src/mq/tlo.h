@@ -135,6 +135,14 @@ struct ScriptTexture {
     int width = 0, height = 0;
 };
 
+// One cell of a stock UI animation (mq.FindTextureAnimation / ImGui.DrawTextureAnimation): its ImTextureID, UV rect,
+// and natural cell/frame pixel size.
+struct ScriptAnimationCell {
+    void* id = nullptr;
+    float u0 = 0, v0 = 0, u1 = 1, v1 = 1;
+    int width = 0, height = 0;
+};
+
 struct WindowChild {
     std::optional<std::string> text;
     std::optional<bool> enabled; // nullopt: the window leaves it as its XML has it

@@ -161,7 +161,7 @@ for _, text in ipairs({'mq.TLO.Me.Sit().', 'mq.TLO.Window("Map").DoOpen().',
 end
 local _, names = complete('mq.TLO.Me.Buff(1).Na')
 assert(names[1] == 'Name')
-for _, field in ipairs({'mq.addon', 'mq.CreateTexture', 'mq.ExtractLinks', 'mq.ParseItemLink', 'mq.StripTextLinks',
+for _, field in ipairs({'mq.addon', 'mq.CreateTexture', 'mq.FindTextureAnimation', 'mq.ExtractLinks', 'mq.ParseItemLink', 'mq.StripTextLinks',
                         'mq.web.available', 'mq.imgui.destroy', 'mq.LinkTypes.Faction'}) do
     local start, choices = complete(field)
     assert(choices[1] == field:sub(start), field)

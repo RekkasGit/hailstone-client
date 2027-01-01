@@ -276,6 +276,7 @@
   "mq": {
     "CreateTexture": "member",
     "ExtractLinks": "member",
+    "FindTextureAnimation": "member",
     "LinkTypes": "member",
     "LinkTypes.Achievement": "member",
     "LinkTypes.Command": "member",

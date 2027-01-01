@@ -117,6 +117,10 @@ public:
     // frame; down each column first when <Vertical>, else across each row), as IconCache::GetIcon draws it.
     std::optional<int> grid_cells(std::string_view name);
     std::optional<Cell> grid_cell(std::string_view name, int index);
+    // One cell of a named animation (grid cell `cell` for <Grid>true</Grid> animations such as A_DragItem,
+    // A_SpellIcons, A_SpellGems, or the named frame for non-grid animations such as A_RecessedBox), independent
+    // of game_art=icons, with its cell/frame pixel size. Used by MQ Lua's mq.FindTextureAnimation.
+    std::optional<AnimationImage> animation_cell(std::string_view name, int cell);
     // A top-level screen's stock <Location> and <Size> (x, y, w, h) from its EQUI_*.xml file.
     struct Rect {
         int x = 0, y = 0, w = 0, h = 0;
