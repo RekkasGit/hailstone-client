@@ -615,20 +615,17 @@ TEST_CASE("zone_character_archives: RoF2's and the live client's _chr.txt entrie
 }
 
 TEST_CASE("zone_character_archives: S3D entries listed in <zone>_assets.txt") {
-    namespace fs = std::filesystem;
-    fs::path dir = fs::temp_directory_path() /
-                   ("hailstone_assets_txt_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-    fs::create_directories(dir);
-    auto touch = [&](const char* name, const char* text = "") { std::ofstream(dir / name) << text; };
-    touch("zone_assets.txt", "potimeb_chr  \nkedge_chr.s3d\nvoidportal.eqg\n../evil_chr\nmissing_chr\n");
+    test::ScratchDir dir("assets_txt");
+    auto touch = [&](const char* name, const char* text = "") { std::ofstream(dir.path() / name) << text; };
+    touch("zone_assets.txt", "potimeb_chr\nKEDGE_CHR.s3d\nbare_chr \t\nvoidportal.eqg\n../evil_chr\nmissing_chr\n");
     touch("zone_chr.txt", "1\nzeb,potimeb_chr\n");
     touch("potimeb_chr.s3d");
     touch("kedge_chr.s3d");
+    touch("bare_chr.s3d");
     touch("voidportal.eqg");
-    GameDir game(dir);
-    CHECK(zone_character_archives(game, "zone") == std::vector<std::string>{"potimeb_chr.s3d", "kedge_chr.s3d"});
-    std::error_code ec;
-    fs::remove_all(dir, ec);
+    GameDir game(dir.path());
+    CHECK(zone_character_archives(game, "zone") ==
+          std::vector<std::string>{"potimeb_chr.s3d", "kedge_chr.s3d", "bare_chr.s3d"});
 }
 
 TEST_CASE("live hero's forge pieces: Resources/Layers rows name a base mesh and a texture layer") {
