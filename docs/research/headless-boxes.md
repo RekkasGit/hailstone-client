@@ -514,7 +514,7 @@ built); the nav path drawn for an attached box; `${Hailstone.Headless}`.
 
 ### Switching with /hsbox
 
-`/hsbox attach <character>`, `detach`, `camp <character>`, `camp-all`, `close <character>` and `close-all` (docs/commands.md;
+`/hsbox attach <character>`, `detach`, `camp <character>`, `camp-all [set]`, `close <character>` and `close-all [set]` (docs/commands.md;
 `app/hsbox_command.h`) do from the chat line what the Box Set window's buttons do, on this window's launch (a box
 another window started included, once a display login has taken it in). `/hsbox` is one of the display's words
 (`kDisplayWords`): typed while a box is shown, it stays the window's. The window answers in its chat, or in its log at

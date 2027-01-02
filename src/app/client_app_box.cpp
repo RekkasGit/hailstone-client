@@ -1394,18 +1394,38 @@ void ClientApp::hsbox_command(std::string_view args) {
         return;
     }
     if (box_view_.empty()) return say("No box set's windows run.");
-    const std::string& set_name = box_launch_view_.set;
-    if (c.kind == K::CloseAll) {
-        say("Closing every other window of " + set_name + ".");
-        act(A::CloseAll, -1);
-        return;
-    }
     const auto& ws = box_view_;
+    const bool all = c.kind == K::CloseAll || c.kind == K::CampAll;
+    const BoxSet* const named = all && !c.name.empty() ? find_box_set(login_view_.box.sets, c.name) : nullptr;
+    if (all && !c.name.empty() && !named) {
+        std::vector<std::string> names;
+        for (const auto& s : login_view_.box.sets.sets) names.push_back(s.name);
+        return say("No box set " + c.name + ". The sets: " + join(names) + ".");
+    }
+    const std::string set_name = named ? named->name : box_launch_view_.set;
+    if (c.kind == K::CloseAll) {
+        if (!named) {
+            say("Closing every other window of " + set_name + ".");
+            act(A::CloseAll, -1);
+            return;
+        }
+        // The set's that run, whichever set they were started from; those still waiting are left out of the launch.
+        int closed = 0;
+        for (const std::size_t k : box_set_rows(ws, named)) {
+            if (ws[k].self) continue;
+            const bool waits = ws[k].launch && ws[k].state == BoxWindowState::Waiting && !ws[k].skipped;
+            if (!ws[k].running && !waits) continue;
+            act(ws[k].running ? A::Close : A::Skip, static_cast<int>(k));
+            ++closed;
+        }
+        if (closed == 0) return say("No other window of " + set_name + " runs.");
+        return say("Closing every other window of " + set_name + ".");
+    }
     if (c.kind == K::CampAll) {
         // The set's boxes in the world (a window of the set camps there: it takes no camp from here).
         int camped = 0;
-        for (std::size_t k = 0; k < ws.size(); ++k) {
-            if (!ws[k].box || ws[k].other_set || ws[k].state != BoxWindowState::InWorld) continue;
+        for (const std::size_t k : box_set_rows(ws, named)) {
+            if (!ws[k].box || ws[k].state != BoxWindowState::InWorld) continue;
             act(A::Camp, static_cast<int>(k));
             ++camped;
         }
