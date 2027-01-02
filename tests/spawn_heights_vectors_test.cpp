@@ -247,6 +247,32 @@ TEST_CASE("spawn heights: the live racedata.txt layout") {
     CHECK(tables.racedata_code(1, 0).empty());
 }
 
+TEST_CASE("racedata.txt: how a mount race is ridden, by the rider's race") {
+    const auto row = [](int race, const char* pose) {
+        std::string l = std::to_string(race);
+        for (int i = 0; i < 88; ++i) l += "^0";
+        return l + "^6^6^" + pose + "\r\n";
+    };
+    const auto t = g::parse_height_tables(row(216, "") + row(217, "0") + row(682, "32") + row(685, "38") +
+                                              row(700, "36") + row(701, "99"),
+                                          "");
+    CHECK(t.default_height(682, 0) == 6.0f);
+    // No value, or no row: a horse's pose.
+    for (const int mount : {216, 217, 999}) CHECK(t.rider_animation(mount, 1) == 0);
+    for (const int rider : {1, 12, 26, 128, 130, 522}) {
+        CAPTURE(rider);
+        CHECK(t.rider_animation(682, rider) == 0x20);
+        CHECK(t.rider_animation(700, rider) == 0x20);
+        CHECK(t.rider_animation(685, rider) == 0x26);
+        CHECK(t.rider_animation(701, rider) == 0x24);
+    }
+    for (const int rider : {0, 13, 75, 127, 129, 330, 523}) {
+        CAPTURE(rider);
+        CHECK(t.rider_animation(682, rider) == 0x24);
+        CHECK(t.rider_animation(685, rider) == 0x24);
+    }
+}
+
 TEST_CASE("spawn heights: racedata.txt and moddat.ini") {
     // A synthetic row: race ^ 88 zero fields ^ male ^ female ^ rider.
     std::string row = "9";

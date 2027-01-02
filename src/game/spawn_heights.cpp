@@ -95,6 +95,22 @@ std::string_view HeightTables::racedata_code(std::int32_t race, std::uint8_t gen
     return {};
 }
 
+std::uint8_t HeightTables::rider_animation(std::int32_t mount_race, std::int32_t rider_race) const {
+    const auto it = rider_poses.find(mount_race);
+    if (it == rider_poses.end() || it->second == 0) return 0;
+    constexpr std::uint8_t kStand = 0x20, kKneel = 0x24, kSit = 0x26; // P01, P04, P07
+    // The playable races of RoF2's tables (@0x7f4530, 0x7f45bc, 0x7f4648: the same races in all three) and 522.
+    const bool listed = (rider_race >= 1 && rider_race <= 12) || rider_race == 26 || rider_race == 128 ||
+                        rider_race == 130 || rider_race == 522;
+    if (!listed) return kKneel;
+    switch (it->second) {
+    case 0x20:
+    case 0x24: return kStand;
+    case 0x26: return kSit;
+    default: return kKneel;
+    }
+}
+
 float HeightTables::fpc_offset(std::string_view code) const { return by_code(fpc_offsets, code, 0.0f); }
 float HeightTables::ccc_distance(std::string_view code) const { return by_code(ccc_distances, code, kDefaultCccDistance); }
 float HeightTables::ccc_height(std::string_view code) const { return by_code(ccc_heights, code, kDefaultCccHeight); }
@@ -137,6 +153,8 @@ HeightTables parse_height_tables(std::string_view racedata, std::string_view mod
         }
         if (fields.size() < 91) continue;
         t.race_heights[core::msvc_atoi(fields[0])] = {height(fields[89]), height(fields[90])};
+        if (fields.size() > 91)
+            if (const int pose = core::msvc_atoi(fields[91]); pose != 0) t.rider_poses[core::msvc_atoi(fields[0])] = pose;
     }
     // moddat.ini as GetPrivateProfileString reads it: the first [section] of a name and its first ROffset /
     // FPCOffset key, both compared without case; the value is read with sscanf "%f" (the default when it does not

@@ -67,6 +67,9 @@ struct SpawnAnimInput {
     std::uint8_t follow_up = 0x20;  // +0x10c4: the follow-up the stand request plays (0x20 none; 0x47 P08, or an
                                     // action the layers keep, render/actor_layers.h)
     bool mounted = false;
+    // A rider's pose on a mount race that has one (HeightTables::rider_animation: 0x20, 0x24, 0x26); 0 none. A player's
+    // alone for a new-style model (0x58b07d); a classic one's is its base animation (render/actor_animate.cpp).
+    std::uint8_t rider_pose = 0;
     // 0x4afc90's two flags. display_129 is +0x129 (eqclient.ini [Defaults] UseLuclinElementals): races
     // 209..212 play at twice the rate while it is set. new_model is the animation set's +0x34, which
     // InitAnimationTracks @0x407800 sets for an actor with a TUNIC_POINT dag (the Luclin player models, frogloks):
@@ -119,6 +122,7 @@ struct NewStyleTrackInput {
     std::uint8_t current = 0;       // the animation playing (+0x10c0)
     std::int32_t forced_column = -1; // +0x324 (-1: none)
     bool mounted = false;
+    std::uint8_t rider_pose = 0; // SpawnAnimInput::rider_pose
 };
 struct NewStyleTrack {
     std::string track; // "<tag>_<style>" ("SLPR_1H"), empty for none
@@ -136,7 +140,10 @@ struct NewStyleTrack {
 // while aggressive (0x4 / 0x8) or after an attack (+0x19 of the playing
 // sequence); 0x588470 picks the variant at random among those the
 // column has (rand() % count). A rider uses column 5 (MT), with the
-// sequence's mount-fallback flag controlling whether BA is allowed.
+// sequence's mount-fallback flag controlling whether BA is allowed. On a
+// mount with a rider pose, a walk, run, turn or idle (0x68..0x81) that found
+// column 5 becomes the pose's sequence in column 0 (0x58b067); attacks and
+// casts keep the mount column.
 NewStyleTrack new_style_track(std::uint8_t code, const NewStyleTrackInput& in,
                               const std::function<bool(std::string_view)>& has_clip,
                               const std::function<int()>& rand);

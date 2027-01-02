@@ -2,6 +2,8 @@
 // PortableActors: the same spawn and state make the same pose with either.
 #include <doctest/doctest.h>
 
+#include <cstdint>
+#include <memory>
 #include <random>
 
 #include "game/coords.h"
@@ -104,6 +106,33 @@ TEST_CASE("Actor animation: a corpse first drawn dead lies at the end of its fal
     }();
     REQUIRE(falling.clip == f.model.clip("D05"));
     CHECK(falling.time < f.model.clip("D05")->duration_seconds());
+}
+
+TEST_CASE("Actor animation: a rider's pose is its mount race's, the horse's without one") {
+    Fixture f;
+    for (const char* code : {"P07", "P09", "L10"}) f.model.clips[code] = f.model.clips.at("P01");
+    auto heights = std::make_shared<game::HeightTables>();
+    heights->rider_poses = {{682, 0x20}, {685, 0x26}};
+    f.world.height_tables = heights;
+    auto& s = f.world.spawns.at(7);
+    s.mount_id = 9;
+    auto& mount = f.world.spawns[9];
+    mount.id = 9;
+    mount.is_npc = true;
+    mount.run_speed = 1.25f;
+    const auto clip = [&](std::uint16_t race, float speed_run) {
+        mount.race = race;
+        mount.speed_run = speed_run;
+        SpawnAnimation state;
+        return f.step(state, true).clip;
+    };
+    CHECK(clip(216, 0.0f) == f.model.clip("P09"));
+    CHECK(clip(216, 1.25f) == f.model.clip("L10"));
+    for (const float speed : {0.0f, 1.25f}) {
+        CAPTURE(speed);
+        CHECK(clip(682, speed) == f.model.clip("P01")); // (Whirligig)
+        CHECK(clip(685, speed) == f.model.clip("P07")); // (Gnomish Hovering Transport)
+    }
 }
 
 TEST_CASE("Actor animation: a rider sits on its mount as drawn this frame") {

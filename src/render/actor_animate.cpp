@@ -67,6 +67,10 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
     in.velocity = motion_input.velocity;
     in.speed_run = motion_input.speed_run;
     in.mounted = mount != nullptr;
+    // How this mount's race is ridden (racedata.txt's last field); 0: as a horse is.
+    const std::uint8_t rider_pose =
+        mount && world.height_tables ? world.height_tables->rider_animation(mount->race, s.race) : std::uint8_t{0};
+    if (!s.is_npc) in.rider_pose = rider_pose;
     if (mount && new_style) {
         in.velocity = mount->stalled ? glm::vec3(0.0f) : mount->velocity;
         in.speed_run = mount->stalled ? 0.0f : mount->speed_run;
@@ -131,12 +135,16 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
                        corpse_starts_at_end(fresh, was_alive, dead));
     } else if (mount && !new_style) {
         // 0x4b15b0 on a rider: its movement and idle animations become the mount race's rider animation
-        // (racedata.txt's last field, empty in the shipped file: 0x4a, P09), or 0x4e (L10) while the mount runs
-        // at its run speed or faster. Hailstone provides a seated fallback for classic player models without
-        // a mounted animation. The rider animation is queued on the legs: an action plays on the upper body.
+        // (HeightTables::rider_animation), whatever the mount's speed. A mount without one has 0x4a (P09), or 0x4e
+        // (L10) while it runs at its run speed or faster. Hailstone provides a seated fallback for classic player
+        // models without a mounted animation. The rider animation is queued on the legs: an action plays on the upper
+        // body.
         const bool full_run = !mount->stalled && mount->run_speed <= mount->speed_run;
-        req.base = &model->riding_clip(full_run, holding);
-        req.base_anim = full_run ? 0x4e : 0x4a;
+        const assets::AnimationClip* posed =
+            rider_pose ? model->clip(game::mechanics::old_anim_clip(rider_pose), holding) : nullptr;
+        req.base = posed ? posed : &model->riding_clip(full_run && !rider_pose, holding);
+        const std::uint8_t horse_pose = full_run ? 0x4e : 0x4a;
+        req.base_anim = rider_pose ? rider_pose : horse_pose;
     } else {
         req.base = motion;
         req.base_anim = choice.anim;
@@ -179,7 +187,8 @@ ActorDraw animate_spawn(SpawnAnimation& st, const SpawnAnimationStep& step) {
     } else if (s.action_seq != st.action_seq) {
         st.action_seq = s.action_seq;
         game::ActionGate gate{static_cast<std::uint8_t>(game::rules_class(s.class_id)), in.stand_state, game::holds_instrument(s)};
-        game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, in.weapon_animation_column, mount != nullptr};
+        game::NewStyleTrackInput track_in{s.player_state, st.anim.anim, in.weapon_animation_column, mount != nullptr,
+                                          in.rider_pose};
         std::uint8_t playing = s.action;
         std::uint8_t normalized = s.action;
         bool stand_request = false;

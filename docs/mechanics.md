@@ -2055,7 +2055,18 @@ Classic player models with no riding animation use a seated pose on compatible s
 riding animation still use it.
 
 If a summon-mount buff ticks before both actors are built, Hailstone waits for actor creation to retry the link.
-This includes the destination zone's initial spawns and a rider whose appearance changes at zone-in.
+This includes the destination zone's initial spawns and a rider whose appearance changes at zone-in. A headless box
+builds no actors, so it links them at the buff tick without waiting (`MountQueries::makes_actors`).
+
+**How a mount is ridden** is its race's last field (91) in `racedata.txt` (`HeightTables::rider_animation`; 0x7f4780,
+0x7f4490). Five races have one in RoF2's file: 682 Whirligig, 683 Gnomish Balloon, 684 Gnomish Rocket Pack and 720
+Flying Carpet 0x20, and 685 Gnomish Hovering Transport 0x26.
+
+- Riders of races 1 to 12, 26, 128, 130 and 522: 0x20 and 0x24 give 0x20 (P01, standing), 0x26 gives 0x26 (P07,
+  sitting), any other value 0x24 (P04). Every other rider race: 0x24.
+- Without a value: 0x4a (P09), or 0x4e (L10) while the mount moves at its run speed. A mount with one never gallops.
+- New-style models (0x58b067): a player's walk, run, turn and idle sequences (0x68 to 0x81) found in the mount column
+  become the pose's sequence in the base column. Attacks and casts keep the mount column.
 
 ## Name sprites
 
@@ -3240,7 +3251,8 @@ EnumerateBones @0x10040f80, BlendToAnimation @0x1003fcc0.
 **Which group plays what:**
 
 - Classic models (0x4b15b0): the animation asked goes to group 0, the "queued" one to group 1, the same except:
-  - a rider: the rider animation 0x4a / 0x4e on the legs, the action on the arms;
+  - a rider: the rider animation on the legs (below, "Riding with classic models and illusions"), the action on the
+    arms;
   - a moving (+0x7c not 0) humanoid (body type 1) starting an action of table 0xdced38 (C02..C09 and 0x27..0x2c):
     nothing queued, the legs keep moving.
 

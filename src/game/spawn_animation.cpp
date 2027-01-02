@@ -146,6 +146,15 @@ NewStyleTrack new_style_track(std::uint8_t code, const NewStyleTrackInput& in,
         track = mech::new_style_fallback(track);
     }
     if (!found) return {};
+    // 0x58b067: the rider's pose on a mount that has one. Hailstone's own: a model without the pose's sequence keeps
+    // the mount column's (the original takes the pose's row without looking).
+    if (column == 5 && in.rider_pose != 0 && code >= 0x68 && code <= 0x81) {
+        const std::uint8_t pose = mech::old_to_new_anim(in.rider_pose);
+        if (rows.cell(pose, 0, 0)) {
+            track = pose;
+            column = 0;
+        }
+    }
     // 0x588470 with extra 0xff: rand() % (1 + the column's variants 2..4 present).
     int count = 1;
     for (int k = 1; k <= 3; ++k)
@@ -218,7 +227,7 @@ SpawnAnimChoice choose_spawn_animation(SpawnAnimState& st, const SpawnAnimInput&
 
     // A new-style code on its track (new_style_track); the same sequence and column asked again keeps its
     // variant (0x58ac90's mode 3: nothing changes).
-    NewStyleTrackInput track_in{in.player_state, st.anim, in.weapon_animation_column, in.mounted};
+    NewStyleTrackInput track_in{in.player_state, st.anim, in.weapon_animation_column, in.mounted, in.rider_pose};
     auto start_new = [&](std::uint8_t code, bool reverse, float rate, bool loop) -> std::optional<SpawnAnimChoice> {
         NewStyleTrack t = new_style_track(code, track_in, has_clip, rand);
         if (t.clip.empty()) return std::nullopt;

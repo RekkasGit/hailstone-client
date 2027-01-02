@@ -64,6 +64,12 @@ struct HeightTables {
     std::unordered_map<std::int32_t, std::string> racedata_codes;
     // The live racedata.txt's model code for (race, gender), else its gender-2 row's, else empty.
     std::string_view racedata_code(std::int32_t race, std::uint8_t gender) const;
+    // RoF2's racedata.txt's last field (91): how a mount race is ridden, for the races that have one (five in the
+    // shipped file: 682, 683, 684 and 720 0x20, 685 0x26). The live layout's, if it has one, is not known.
+    std::unordered_map<std::int32_t, std::int32_t> rider_poses;
+    // 0x7f4780 / 0x7f4490: the old-style animation a rider of `rider_race` holds on a mount of `mount_race`: 0x20 (P01,
+    // standing), 0x26 (P07, sitting) or 0x24 (P04). 0 for a mount without a value: ridden as a horse is (0x4a / 0x4e).
+    std::uint8_t rider_animation(std::int32_t mount_race, std::int32_t rider_race) const;
     std::unordered_map<std::string, float> roffsets;                     // upper-case model code -> ROffset
     std::unordered_map<std::string, float> fpc_offsets;                  // upper-case model code -> FPCOffset
     // RaceManager_GetDefaultHeight @0x7f4730: column 90 when gender == 1, else column 89; 6.0 for a race
@@ -86,7 +92,8 @@ struct HeightTables {
     float pes_factor(std::string_view code) const;
 };
 // racedata.txt (RaceManager_LoadFile @0x7f47d0: lines starting with a digit, '^'-separated; columns 89 / 90 are
-// the male / female heights, atof, a value below 1.0 becomes 6.0) and Resources/moddat.ini.
+// the male / female heights, atof, a value below 1.0 becomes 6.0; 91 the rider animation, atoi) and
+// Resources/moddat.ini.
 HeightTables parse_height_tables(std::string_view racedata, std::string_view moddat);
 
 inline constexpr float kDefaultROffset = 3.125f; // 0x9d6820

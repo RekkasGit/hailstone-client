@@ -665,7 +665,8 @@ What the live files change:
 - **Zones live replaced**, which a classic folder fills in ([below](#zones-live-replaced-detail)).
 - **`racedata.txt`.** Live has a line per race and gender: race, gender (0, 1, or 2 for both), the 44 sound ids in
   index order, the male and female heights, then the model code at field 50. `parse_race_sounds` and
-  `parse_height_tables` read both layouts.
+  `parse_height_tables` read both layouts. RoF2's last field (91), how a mount race is ridden, has no known place in
+  live's, so every mount is ridden as a horse there.
 - **Models**, renamed and moved to per-model archives ([Live models](#live-models)).
 - **Hero's forge colours.** Live ships each colour of a piece as a base mesh and a texture layer, not its own `.mod`
   (`genericchainblue.eqg` holds only textures and a `.lay`). A `Resources/Layers/*.txt` row
