@@ -274,6 +274,13 @@ std::vector<std::byte> encode_attach_request(Header header) {
     return w.take();
 }
 
+std::vector<std::byte> encode_detach_request(Header header) {
+    header.kind = Kind::DetachRequest;
+    ByteWriter w;
+    put_header(w, header);
+    return w.take();
+}
+
 std::vector<std::vector<std::byte>> encode_catchup(Header header, std::span<const StreamPacket> packets,
                                                    std::uint64_t live_sequence) {
     // The parts first (each at most kMaxCatchupPart; a packet larger alone goes in a part of its own).
@@ -735,6 +742,8 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
             for (std::uint32_t i = 0; i < count; ++i) m.chat.push_back(get_chat_line(r));
         } else if (kind == static_cast<std::uint16_t>(Kind::AttachRequest)) {
             h.kind = Kind::AttachRequest; // (the header alone)
+        } else if (kind == static_cast<std::uint16_t>(Kind::DetachRequest)) {
+            h.kind = Kind::DetachRequest; // (the header alone)
         } else if (kind == static_cast<std::uint16_t>(Kind::Watch)) {
             h.kind = Kind::Watch;
             const auto watch = r.le<std::uint8_t>();

@@ -253,18 +253,21 @@ TEST_CASE("Stream receiver: chat lines are part of the stream: in order once liv
     CHECK_FALSE(r.valid());
 }
 
-TEST_CASE("Stream receiver: an attach request round trips, and is no part of the stream") {
+TEST_CASE("Stream receiver: an attach or detach request round trips, and is no part of the stream") {
+    auto kind = box::Kind::AttachRequest;
+    SUBCASE("attach") {}
+    SUBCASE("detach") { kind = box::Kind::DetachRequest; }
     BoxSide box;
     box::Header h = box.h;
     h.zone_generation = 4;
-    const auto ask = box::encode_attach_request(h);
+    const auto ask = kind == box::Kind::AttachRequest ? box::encode_attach_request(h) : box::encode_detach_request(h);
     const auto parsed = box::parse_box_message(ask);
     REQUIRE(parsed);
-    CHECK(parsed->header.kind == box::Kind::AttachRequest);
+    CHECK(parsed->header.kind == kind);
     CHECK(parsed->header.epoch == box.h.epoch);
     CHECK(parsed->header.zone_generation == 4);
-    CHECK(box::box_request(box::Kind::AttachRequest));
-    CHECK_FALSE(box::from_display(box::Kind::AttachRequest));
+    CHECK(box::box_request(kind));
+    CHECK_FALSE(box::from_display(kind));
     for (std::size_t n = 0; n < ask.size(); ++n) CHECK_FALSE(box::parse_box_message(std::span(ask).first(n)));
     auto longer = ask;
     longer.push_back(std::byte{0});
