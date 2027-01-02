@@ -836,6 +836,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     reports one its Options window set (kept for the run). The plugins' EQ menu entries in the box's menu are the box's
     plugins'. A pack-wide setting a box window sets goes to the display, which saves it (`SetPackSetting`). Box tests.
   - [ ] The forwarding table's opcodes still `unknown` (`tools/data/forwarding_rof2.txt`, 288 of 589): check each one's handler and make it `state`, `presentation`, `local` or `sent`. Unknown is forwarded and kept for the whole login, so each costs bandwidth and catch-up size, not correctness.
+- [ ] **A box saves its character's chat history** (docs/research/headless-boxes.md, "Which windows are the box's (decided 2026-12-20)"): nobody writes `chat_history.txt`
+  while a box plays the character. Settle first: the box's ring and the file overlap when a display shows it (each line
+  once), and a whole write at a camp must not cut a longer file to the box's 1000 lines.
 - [ ] A lock between Hailstone windows the client did not start (two copies opened by hand): each still has its own updater and add-on manager on the same `download/` and `addons/` files.
 - [ ] A release job in CI (packages, manifest, signature, upload).
 - [x] **Crash reports of release builds name functions:** release and nightly builds keep their debug information aside (`HAILSTONE_SEPARATE_SYMBOLS`, `release-symbols/<version>/<platform>/`), Linux reports carry the build ID, and `tools/symbolize_crash.py` names their frames (docs/hardening.md "Crash reports from release builds").

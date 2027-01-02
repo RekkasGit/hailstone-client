@@ -1085,7 +1085,13 @@ void ClientApp::enter_zone() {
             if (!showing_box()) ui_api_->set_layout_read_only(false); // (a box's changes dropped, not written)
             ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files.ui_ini(),
                                  seed ? *seed : std::filesystem::path());
-            if (showing_box()) ui_api_->set_layout_read_only(true);
+            if (showing_box()) {
+                ui_api_->set_layout_read_only(true);
+                // The chat windows too are this copy's now, in place of the box's layout where that came first (a
+                // slow zone load): taken again at the next frame (update_box_windows), which routes the box's lines
+                // and the history just read by it. Without that they stayed in the main window, or in no tab at all.
+                box_chat_layouts_ = 0;
+            }
             // CDisplay::InitGameUI: the story window when there is a new story and Automatic is on, above level 1.
             if (conn_->player_status().level > 1) ui_api_->activate_window("StoryWnd", 0);
             // Hailstone: a character with no layout of its own yet is offered another character's (the layout copy

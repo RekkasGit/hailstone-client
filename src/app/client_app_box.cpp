@@ -443,6 +443,7 @@ void ClientApp::hide_box() {
         if (ui_api_) ui_api_->save_layout(); // (nothing of the box's: its character's UI.ini is read only here)
         game_view_.chat.lines.clear();
         box_local_chat_.clear();
+        forget_chat_history(); // (not saved: read again when a box is shown, this same one too)
         ++game_view_.chat.revision;
         core::ui_revision::bump(core::ui_revision::Source::Chat);
         let_go_of_box_connection(); // (before the copy goes back to the worker: BoxCopies::attach)
