@@ -6,6 +6,7 @@
 #include "game/appearance.h"
 #include "game/coords.h"
 #include "game/eq_names.h"
+#include "game/mechanics/anim_select.h"
 #include "game/race_models.h"
 #include "game/world_state.h"
 #include "render/actor_packs.h"

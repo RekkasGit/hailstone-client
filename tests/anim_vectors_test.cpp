@@ -784,7 +784,7 @@ TEST_CASE("New-style riders select mount tracks and retain their resolved style"
     // A mount ridden standing (0x20): the movement and idle sequences become the stand in the base column; attacks
     // keep the mount's. A pose the model has no sequence for (0x26, NSIT here) leaves the mount's.
     input.rider_pose = 0x20;
-    for (const std::uint8_t code : {0x68, 0x6e}) {
+    for (const std::uint8_t code : {std::uint8_t{0x68}, std::uint8_t{0x6e}}) {
         const auto posed = hailstone::game::new_style_track(code, input, has, {});
         CHECK(posed.clip == "STND_BA_1");
         CHECK(posed.column == 0);

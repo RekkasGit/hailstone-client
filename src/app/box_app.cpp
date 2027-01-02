@@ -289,6 +289,10 @@ void BoxBody::update(net::GameConnection& conn, std::span<const core::StepClock:
             // The hooks the window gives each new connection: a server move (a summon, #goto) within the zone moves
             // the body (DoTeleportB), and the find path's points go on the zone's floor.
             hooked_ = &conn;
+            // The mount answers from the zone-in on, not from the first step: a buff tick before it would ask the
+            // connection's own, which wait for actors.
+            mount_answers_.conn = &conn;
+            conn.set_mount_queries(&mount_answers_);
             conn.set_teleport_handler([this, &conn](const game::TeleportBArgs& a) {
                 step_.teleport_b(conn, collision_ ? &*collision_ : nullptr, a, "zone change request");
                 // The new place on the connection at once, so the own state that tells the display the box took the
