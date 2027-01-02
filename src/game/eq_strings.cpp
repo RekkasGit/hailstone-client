@@ -23,6 +23,14 @@ template <typename Fn> void for_each_line(const std::vector<std::byte>& data, Fn
     }
 }
 
+// White space off both ends, the inside kept: the C locale's isspace, whatever locale is set.
+std::string_view trimmed(std::string_view s) {
+    constexpr std::string_view kSpace = " \t\n\v\f\r";
+    const std::size_t first = s.find_first_not_of(kSpace);
+    if (first == std::string_view::npos) return {};
+    return s.substr(first, s.find_last_not_of(kSpace) - first + 1);
+}
+
 std::uint64_t db_key(std::uint32_t id, std::uint32_t type) { return (static_cast<std::uint64_t>(type) << 32) | id; }
 
 } // namespace
@@ -51,7 +59,10 @@ void EqStrings::load(const GameDir& game) {
             std::size_t c = line.find('^', b + 1);
             auto id = static_cast<std::uint32_t>(std::strtoul(std::string(line.substr(0, a)).c_str(), nullptr, 10));
             auto type = static_cast<std::uint32_t>(std::strtoul(std::string(line.substr(a + 1, b - a - 1)).c_str(), nullptr, 10));
-            db_[db_key(id, type)] = std::string(line.substr(b + 1, c == std::string_view::npos ? std::string_view::npos : c - b - 1));
+            // The CDBStr loader (0x4867f0) has its field reader (0x8085e0) drop the white space around each field: the
+            // shipped file has it after 48 AA names ("Destructive Force  "), which a lookup by name would miss.
+            db_[db_key(id, type)] =
+                std::string(trimmed(line.substr(b + 1, c == std::string_view::npos ? std::string_view::npos : c - b - 1)));
         });
     }
 }

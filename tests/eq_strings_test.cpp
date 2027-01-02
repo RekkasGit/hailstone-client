@@ -1,10 +1,26 @@
 #include <doctest/doctest.h>
 
+#include <fstream>
 #include <string>
 #include <vector>
 
+#include "core/game_dir.h"
 #include "game/eq_strings.h"
 #include "game_files.h"
+#include "scratch_dir.h"
+
+TEST_CASE("dbstr_us.txt: white space around a text goes, the spaces inside stay") {
+    hailstone::test::ScratchDir dir("dbstr_trim");
+    std::ofstream(dir.path() / "dbstr_us.txt", std::ios::binary)
+        << "828^1^Destructive Force  ^0\r\n829^1^\t Reckless  Abandon^0\n830^1^   ^0\n831^1^No fourth field \r\n";
+    const hailstone::GameDir game(dir.path());
+    hailstone::game::EqStrings s;
+    s.load(game);
+    CHECK(s.db_string(828, 1) == "Destructive Force");
+    CHECK(s.db_string(829, 1) == "Reckless  Abandon");
+    CHECK(s.db_string(830, 1).empty());
+    CHECK(s.db_string(831, 1) == "No fourth field");
+}
 
 TEST_CASE("eqstr templates fill %n, %Tn and %Bn(type)" * doctest::skip(!hailstone::test::game_dir())) {
     hailstone::game::EqStrings s;
