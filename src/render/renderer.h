@@ -139,6 +139,8 @@ public:
     // Bytes the module's shaders read as they are (rhi::BufferKind::Raw): a multiple of four, kept for a reset.
     rhi::Buffer raw(std::span<const std::byte> bytes);
     rhi::Texture texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
+    // Recreated empty on device restart. The frame paints it before its UI draws.
+    rhi::Texture preview_texture(std::uint32_t width, std::uint32_t height);
     rhi::Texture material_texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba);
     // An image as it is stored: RGBA8 or a BC format, its levels drawn as they are (prepared already, as
     // render/texture_prepare.h prepares them) and kept for a reset. A module with rhi::Device::image takes it in its own
@@ -158,7 +160,8 @@ public:
                  const rhi::Effects* effects = nullptr, const rhi::Rings* rings = nullptr,
                  const rhi::Flora* flora = nullptr, const rhi::Actors* actors = nullptr,
                  const rhi::Zone* zone = nullptr, const rhi::Objects* objects = nullptr,
-                 const rhi::Particles* particles = nullptr, const rhi::Hud& hud = {});
+                 const rhi::Particles* particles = nullptr, const rhi::Hud& hud = {},
+                 std::span<const rhi::Preview> previews = {});
     void restart(bool vsync);
     // Before building a frame: rhi::Device::wait_frame, where the module has it (asleep until it can take the frame).
     void wait_frame();

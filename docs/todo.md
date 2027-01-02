@@ -677,7 +677,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
     - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
       object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
-    - [ ] First-person items' particles and glows; 3D item previews.
+    - [ ] First-person items' particles and glows.
+    - [x] 3D equipment, Marketplace and Armor Dye previews on Direct3D 12 and OpenGL.
     - [x] Nameplates hidden by depth, pixel by pixel, with Vulkan's `plate_depth` shaders (`rhi::kDepthTestsPlates`,
       docs/graphics.md "Name plates: hidden by geometry"). Checked in game.
     - [x] The fires in the water's planar reflection (Vulkan's `FireRenderer::draw_reflection`; the module's from

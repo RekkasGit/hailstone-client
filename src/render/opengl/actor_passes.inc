@@ -43,7 +43,7 @@ void Renderer::prepare_actor_state() {
     prepare_zone_maps();
 }
 
-// Each variant is compiled when first used, since linking all seven at once stalls a browser frame.
+// Each variant is compiled when first used, since linking them all at once stalls a browser frame.
 void Renderer::prepare_actor_program(ActorProgram kind) {
     auto& program = actor_programs[kind];
     if (program.id) return;
@@ -64,11 +64,23 @@ void Renderer::prepare_actor_program(ActorProgram kind) {
     case ActorAdditive:
     case ActorSceneLamps:
     case ActorAdditiveLamps:
+    case ActorPreview:
+    case ActorPreviewAdditive:
         vs = vertex + HAILSTONE_ACTOR_VERT_SHADER + end;
-        fs = shared + lighting;
+        fs = shared;
+        if (kind == ActorPreview || kind == ActorPreviewAdditive)
+            fs += "#undef HAILSTONE_DISPLAY_CLASSIC\n#define main preview_main\n";
+        fs += lighting;
         for (const char* part : kACTOR_FRAG_PARTS) fs += part;
-        if (kind == ActorAdditive || kind == ActorAdditiveLamps)
+        if (kind == ActorAdditive || kind == ActorAdditiveLamps || kind == ActorPreviewAdditive)
             set_const(fs, "kAdditive = false", "kAdditive = true");
+        if (kind == ActorPreview || kind == ActorPreviewAdditive) {
+            set_const(fs, "kPreview = false", "kPreview = true");
+            // Each opaque sample passing the alpha test contributes full coverage. Multisampling on desktop
+            // uses GL_SAMPLE_ALPHA_TO_ONE instead, after GL has used the shader's alpha to select the samples.
+            fs += "\n#undef main\nvoid main() { preview_main(); "
+                  "if (kScenePass == 0 && !kAlphaToCoverage) o_color.a = 1.0; }\n";
+        }
         if (kind == ActorSceneLamps || kind == ActorAdditiveLamps)
             set_const(fs, "kLampSum = false", "kLampSum = true");
         break;
@@ -261,11 +273,12 @@ void Renderer::prepare_actors(const Frame& frame) {
 // `range`'s parts with `kind`'s program and state (`ActorScene` picks the additive and lamp-sum variants per part).
 // The bound target, viewport and scissor are the caller's. Leaves the state the module's other draws expect (the
 // caller calls zone_done()).
-void Renderer::draw_actor_parts(const ActorRange& range, ActorProgram kind) {
+void Renderer::draw_actor_parts(const ActorRange& range, ActorProgram kind, bool preview_msaa) {
     if (!actors || !range.count || std::uint64_t{range.first} + range.count > actors->part_count) return;
     const Actors& a = *actors;
-    const bool scene_pass = kind == ActorScene;
-    if (scene_pass) upload_zone_grid(a.grid);
+    const bool preview = kind == ActorPreview;
+    const bool scene_pass = kind == ActorScene || preview;
+    if (kind == ActorScene) upload_zone_grid(a.grid);
     const auto handle = [&](std::uint32_t slot) {
         const auto found = textures.find(a.textures[slot < a.texture_count ? slot : 0].id);
         return found == textures.end() ? GLuint{0} : found->second;
@@ -279,12 +292,14 @@ void Renderer::draw_actor_parts(const ActorRange& range, ActorProgram kind) {
     gl.BindBufferBase(GL_UNIFORM_BUFFER, LightingBlock, actor_lighting);
     fixed(kActorBonesUnit, GL_TEXTURE_2D, actor_bones);
     if (scene_pass) {
-        fixed(kZoneGridUnit, GL_TEXTURE_2D, zone_grid);
+        // A classic preview reads no lamps. Its zeroed frame texture stands in for the empty grid, leaving
+        // the zone's (potentially large) cached grid untouched.
+        fixed(kZoneGridUnit, GL_TEXTURE_2D, preview ? actor_frame : zone_grid);
         fixed(kZoneFrameUnit, GL_TEXTURE_2D, actor_frame);
         const bool lit = zone_shadow_map != 0;
         fixed(kZoneShadowUnit, GL_TEXTURE_2D_ARRAY, lit ? zone_shadow_map : zone_no_shadow);
         gl.BindSampler(kZoneShadowUnit, shadow_sampler);
-        const bool lamp_lit = lamp_map != 0;
+        const bool lamp_lit = !preview && lamp_map != 0;
         fixed(kZoneLampUnit, GL_TEXTURE_2D_ARRAY, lamp_lit ? lamp_map : zone_no_shadow);
         gl.BindSampler(kZoneLampUnit, shadow_sampler);
     }
@@ -309,7 +324,8 @@ void Renderer::draw_actor_parts(const ActorRange& range, ActorProgram kind) {
     for (std::uint32_t i = range.first; i < range.first + range.count; ++i) {
         const ActorPart& part = a.parts[i];
         if (!part.index_count) continue;
-        const ActorProgram program = !scene_pass ? kind
+        const ActorProgram program = preview ? (part.pass == 2 ? ActorPreviewAdditive : ActorPreview)
+                                   : !scene_pass ? kind
                                    : part.pass == 2 ? (lamps ? ActorAdditiveLamps : ActorAdditive)
                                                     : (lamps ? ActorSceneLamps : ActorScene);
         if (program != used) {
@@ -378,21 +394,32 @@ void Renderer::draw_actor_parts(const ActorRange& range, ActorProgram kind) {
                            static_cast<GLsizeiptr>(kActorInstanceBytes));
 
         const bool blended = scene_pass && part.pass != 0;
-        if (const int cover = scene_pass && !blended && multisample.samples > 1; cover != covering) {
+        // WebGL has no alpha-to-one. Use the shader's alpha test there, even for a multisampled preview.
+        const bool coverage = preview ? (!kWeb && preview_msaa) : multisample.samples > 1;
+        if (const int cover = scene_pass && !blended && coverage; cover != covering) {
             covering = cover;
             cover_alpha(actor_programs[used].coverage, cover != 0);
+#if !defined(__EMSCRIPTEN__)
+            if (preview && preview_msaa) {
+                if (cover) gl.Enable(GL_SAMPLE_ALPHA_TO_ONE);
+                else gl.Disable(GL_SAMPLE_ALPHA_TO_ONE);
+            }
+#endif
         }
         if (const int stage = blended ? static_cast<int>(part.pass) : 0; stage != staged) {
             staged = stage;
             gl.Uniform1i(actor_programs[used].scene_pass, stage);
         }
-        state.apply(gl, scene_pass && !part.two_sided, part.front_ccw != 0, !blended, staged);
+        state.apply(gl, scene_pass && !part.two_sided, part.front_ccw != 0, !blended, staged, false, preview);
         gl.DrawElementsInstanced(GL_TRIANGLES, static_cast<GLsizei>(part.index_count), GL_UNSIGNED_INT,
                                  reinterpret_cast<const void*>(std::uintptr_t{part.first_index} * sizeof(std::uint32_t)),
                                  1);
     }
 
     gl.Disable(GL_SAMPLE_ALPHA_TO_COVERAGE);
+#if !defined(__EMSCRIPTEN__)
+    if (preview && preview_msaa) gl.Disable(GL_SAMPLE_ALPHA_TO_ONE);
+#endif
     if (kind == ActorCaster) gl.Disable(GL_POLYGON_OFFSET_FILL);
     gl.Disable(GL_CULL_FACE);
     gl.DepthFunc(GL_LEQUAL);

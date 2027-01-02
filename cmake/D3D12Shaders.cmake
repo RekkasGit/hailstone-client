@@ -6,7 +6,7 @@ function(hailstone_dx12_shaders target)
   hailstone_spirv_cross(cross cross_dependency)
   set(dir "${PROJECT_BINARY_DIR}/generated/dx12")
   set(passes rhi_reverse rhi_reverse_ms ao post sky_cover sun_shafts temporal_camera clouds cloud_noise sky_lut atmosphere atmosphere_vs bloom_down bloom_up smaa_blend fsr_easu fsr_rcas taa_camera target_ring_conventional target_ring_vs
-              flora_portable flora_vs lawn_portable lawn_vs hud_cache clouds_masked cloud_mask lawn_cull lawn_cull_ms)
+              flora_portable flora_vs lawn_portable lawn_vs hud_cache item_preview clouds_masked cloud_mask lawn_cull lawn_cull_ms)
   foreach(preset low medium high ultra)
     list(APPEND passes smaa_edges_${preset} smaa_weights_${preset})
   endforeach()
@@ -109,6 +109,19 @@ function(hailstone_dx12_shaders target)
   # HAILSTONE_SHADOW_LEVEL_ZERO: its shadow comparisons at level zero, which FXC takes in the lamps' loops.
   hailstone_compile_shader(actor_portable.frag shaders/actor.frag -DHAILSTONE_ACTOR_IMAGES=4096
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1)
+  # Preview colour stays linear until item_preview.frag restores straight alpha and the sRGB target encodes it.
+  # Inline the preview helpers before SPIRV-Cross, as glslc already does. With unoptimised SPIR-V, FXC warns
+  # about uninitialised function returns (X4000) even on explicit returns. Some glslang builds lack SPIRV-Tools.
+  set(preview_opt)
+  if(NOT HAILSTONE_GLSLC)
+    execute_process(COMMAND "${HAILSTONE_GLSLANG}" -Os --version RESULT_VARIABLE can_optimise
+                    OUTPUT_QUIET ERROR_QUIET)
+    if(can_optimise EQUAL 0)
+      set(preview_opt -Os)
+    endif()
+  endif()
+  hailstone_compile_shader(actor_preview_portable.frag shaders/actor.frag -DHAILSTONE_ACTOR_IMAGES=4096
+                           -DHAILSTONE_PREVIEW=1 -DHAILSTONE_SHADOW_LEVEL_ZERO=1 ${preview_opt})
   hailstone_compile_shader(actor_shadow_portable.frag shaders/actor_shadow.frag -DHAILSTONE_ACTOR_IMAGES=4096)
   hailstone_compile_shader(actor_mirror_portable.frag shaders/actor_mirror.frag -DHAILSTONE_ACTOR_IMAGES=4096)
   # The lights' shadow cubes (rhi::Actors::lamp_faces): actor_point_shadow.frag with the images, its vertex shader with
@@ -196,14 +209,22 @@ function(hailstone_dx12_shaders target)
   # the module's conventional depth turned round against the reverse-Z copy it reads.
   hailstone_compile_shader(particle_portable.frag shaders/particle.frag -DHAILSTONE_PARTICLE_IMAGES=4096
                            -DHAILSTONE_DISPLAY_CLASSIC=1 -DHAILSTONE_CONVENTIONAL_DEPTH=1)
+  hailstone_compile_shader(particle_preview_portable.frag shaders/particle.frag -DHAILSTONE_PARTICLE_IMAGES=4096
+                           -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   hailstone_compile_shader(particle_portable.vert shaders/particle.vert -DHAILSTONE_CONVENTIONAL_DEPTH=1)
   list(APPEND actor_entries "particle_vs particle_portable.vert vs_5_1" "particle_ps particle_portable.frag ps_5_1")
+  # Constant 3 enables preview coverage, including additive effects. As in Vulkan the opaque pass writes its own mask.
+  list(APPEND actor_entries
+      "particle_preview_ps particle_preview_portable.frag ps_5_1"
+      "actor_preview_blended actor_preview_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_6=1"
+      "actor_preview_additive actor_preview_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_6=2 /DSPIRV_CROSS_CONSTANT_ID_2=true")
   foreach(samples 1 2 4)
     set(coverage)
     if(samples GREATER 1)
       set(coverage /DSPIRV_CROSS_CONSTANT_ID_0=true)
     endif()
     list(APPEND actor_entries
+      "actor_preview${samples} actor_preview_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_3=true /DSPIRV_CROSS_CONSTANT_ID_0=true /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
       "zone_opaque${samples} zone_portable.frag ps_5_1 ${coverage} /DSPIRV_CROSS_CONSTANT_ID_1=${samples}"
       "zone_blended${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples} /DSPIRV_CROSS_CONSTANT_ID_6=1"
       "zone_additive${samples} zone_portable.frag ps_5_1 /DSPIRV_CROSS_CONSTANT_ID_1=${samples} /DSPIRV_CROSS_CONSTANT_ID_6=2"

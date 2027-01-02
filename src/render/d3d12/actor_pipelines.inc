@@ -30,6 +30,11 @@
 #include "dx12/actor_opaque4_lamps.h"
 #include "dx12/actor_blended_lamps.h"
 #include "dx12/actor_additive_lamps.h"
+#include "dx12/actor_preview1.h"
+#include "dx12/actor_preview2.h"
+#include "dx12/actor_preview4.h"
+#include "dx12/actor_preview_blended.h"
+#include "dx12/actor_preview_additive.h"
 
 // A view's record in its slot's table: constant buffers start at multiples of 256 bytes.
 constexpr UINT kActorViewStride = 256;
@@ -42,7 +47,8 @@ struct ActorPipelines {
     ComPtr<ID3D12RootSignature> root;
     // The colour passes by pass (opaque, blended, additive), Character Lamp Light's records (without, with), scene
     // format (classic UNORM, modern HDR), sample count (1, 2, 4) and culling (cull()).
-    std::array<ComPtr<ID3D12PipelineState>, 3 * 2 * 2 * 3 * 3> programs;
+    // A fifth lighting/format choice is the linear preview with coverage in alpha.
+    std::array<ComPtr<ID3D12PipelineState>, 3 * 5 * 3 * 3> programs;
     ComPtr<ID3D12PipelineState> shadow, mirror;
     ComPtr<ID3D12PipelineState> lamp; // the lights' shadow cubes' faces (ensure_lamp)
 
@@ -107,8 +113,9 @@ struct ActorPipelines {
     // (zone_pipelines.inc ZonePipelines::cull): Vulkan's flipped scene viewport and this module's clip space put a
     // triangle on the target the same way.
     static UINT cull(const ActorPart& part) { return part.two_sided ? 0u : part.front_ccw ? 2u : 1u; }
-    static UINT slot(UINT pass, bool lamps, bool modern, UINT samples, UINT culling) {
-        return (((pass * 2 + (lamps ? 1u : 0u)) * 2 + (modern ? 1u : 0u)) * 3 + samples / 2) * 3 + culling;
+    static UINT slot(UINT pass, bool lamps, bool modern, UINT samples, UINT culling, bool preview) {
+        const UINT variant = preview ? 4u : (lamps ? 2u : 0u) + (modern ? 1u : 0u);
+        return ((pass * 5 + variant) * 3 + samples / 2) * 3 + culling;
     }
 
     static D3D12_GRAPHICS_PIPELINE_STATE_DESC descriptor(ID3D12RootSignature* root, D3D12_SHADER_BYTECODE vs,
@@ -146,7 +153,14 @@ struct ActorPipelines {
         return desc;
     }
 
-    static D3D12_SHADER_BYTECODE pixel(UINT pass, bool lamps, UINT samples) {
+    static D3D12_SHADER_BYTECODE pixel(UINT pass, bool lamps, UINT samples, bool preview) {
+        if (preview) {
+            if (pass == 1) return code(dxbc_actor_preview_blended);
+            if (pass == 2) return code(dxbc_actor_preview_additive);
+            if (samples == 4) return code(dxbc_actor_preview4);
+            if (samples == 2) return code(dxbc_actor_preview2);
+            return code(dxbc_actor_preview1);
+        }
         if (pass == 1) return lamps ? code(dxbc_actor_blended_lamps) : code(dxbc_actor_blended);
         if (pass == 2) return lamps ? code(dxbc_actor_additive_lamps) : code(dxbc_actor_additive);
         // The opaque pass's alpha test is coverage over the scene's samples (actor.frag kAlphaToCoverage).
@@ -155,13 +169,14 @@ struct ActorPipelines {
         return lamps ? code(dxbc_actor_opaque1_lamps) : code(dxbc_actor_opaque1);
     }
 
-    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool lamps, bool modern, UINT samples, UINT culling) {
-        auto& program = programs[slot(pass, lamps, modern, samples, culling)];
+    ID3D12PipelineState* ensure(ID3D12Device* device, UINT pass, bool lamps, bool modern, UINT samples, UINT culling,
+                               bool preview) {
+        auto& program = programs[slot(pass, lamps, modern, samples, culling, preview)];
         if (program) return program.Get();
         create(device);
-        auto desc = descriptor(root.Get(), code(dxbc_actor_vs), pixel(pass, lamps, samples));
+        auto desc = descriptor(root.Get(), code(dxbc_actor_vs), pixel(pass, lamps, samples, preview));
         desc.NumRenderTargets = 1;
-        desc.RTVFormats[0] = modern ? kHdr : kColor;
+        desc.RTVFormats[0] = modern || preview ? kHdr : kColor;
         desc.SampleDesc.Count = samples;
         desc.RasterizerState.MultisampleEnable = samples > 1;
         desc.RasterizerState.CullMode = culling ? D3D12_CULL_MODE_BACK : D3D12_CULL_MODE_NONE;
@@ -175,7 +190,7 @@ struct ActorPipelines {
             color.DestBlend = pass == 1 ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ONE;
             color.BlendOp = D3D12_BLEND_OP_ADD;
             // The scene's alpha is the AO's share (ao_share.glsl): both take from it what they cover.
-            color.SrcBlendAlpha = D3D12_BLEND_ZERO;
+            color.SrcBlendAlpha = preview ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
             color.DestBlendAlpha = D3D12_BLEND_INV_SRC_ALPHA;
             color.BlendOpAlpha = D3D12_BLEND_OP_ADD;
         }
