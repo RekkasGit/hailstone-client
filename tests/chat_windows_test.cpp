@@ -769,6 +769,35 @@ return w == 1 and tab == 2 and index == 2 and part == 0
     CHECK(lua.run("return hs.ChatJump(mainSerial, mainSeq)") == "nil");
 }
 
+TEST_CASE("Chat search: a draft cannot follow a change of default channel or recipient") {
+    test::ScratchDir scratch("chat_draft_destination");
+    ui::ChatView view;
+    app::UiHost host;
+    std::vector<std::string> sent;
+    host.submit_chat = [&](const std::string& text) { sent.push_back(text); };
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, scratch.path() / "UI.ini", {});
+    Lua lua(api);
+    REQUIRE(lua.run(R"lua(
+chat = hs.UI.chat
+local serial = chat.Windows()[1].tabs[1].serial
+assert(chat.ManagerAction("channel", 1, serial, 2))
+local draft = chat.Windows()[1].tabs[1].draftSerial
+assert(chat.ManagerAction("channel", 1, serial, 8))
+assert(chat.Windows()[1].tabs[1].serial == serial)
+return not chat.SubmitDraft(draft, "group only")
+)lua") == "true");
+    REQUIRE(app::set_active_chat_default(7, "Ada", 0));
+    REQUIRE(lua.run("tellDraft = chat.Windows()[1].tabs[1].draftSerial return tellDraft ~= nil") == "true");
+    REQUIRE(app::set_active_chat_default(7, "Bea", 0));
+    CHECK(lua.run("return chat.SubmitDraft(tellDraft, 'for Ada')") == "false");
+    CHECK(sent.empty());
+    CHECK(lua.run("return chat.SubmitDraft(chat.Windows()[1].tabs[1].draftSerial, 'for Bea')") == "true");
+    CHECK(sent == std::vector<std::string>{"/tell Bea for Bea"});
+}
+
 TEST_CASE("Chat search: item labels and compact speaker names are searchable, metadata and markup are not") {
     test::ScratchDir scratch("chat_search_links");
     ui::ChatView view;

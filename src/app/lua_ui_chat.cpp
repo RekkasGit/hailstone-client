@@ -653,6 +653,8 @@ constexpr int kMaxChatWindows = chat_tabs::kMaxSlots;
 struct ChatWnd {
     bool used = false;
     std::uint32_t serial = 0;   // the lines it wrote itself carry it (a later window in the slot has another)
+    std::uint32_t destination = 0; // separate from the tab serial once the default channel or recipient changes
+    std::uint32_t draft_serial() const { return destination ? destination : serial; }
     std::string name;           // its title (_Name)
     int channel = 8;            // +0x22c ChatChannel (8 say, 7 tell, 2 group, 0 guild, 5 OOC, 4 auction, 0xf raid,
                                 // 0x14 a chat channel)
@@ -1490,16 +1492,24 @@ std::vector<Row> filter_menu(int w, game::ChatFilterMenu menu) {
     return rows;
 }
 
+// Changing the default must invalidate pending drafts without orphaning the tab's history.
+void set_destination(ChatWnd& c, int channel, int index, const std::string& target) {
+    const bool named = channel == 7 || channel == 0x14;
+    if (c.channel != channel || (named && c.tell_target != target)) c.destination = manager().next_serial++;
+    c.channel = channel;
+    if (named) c.tell_target = target;
+    if (channel == 0x14) c.chat_index = index;
+}
+
 // Ids 200..0xd9: the window's channel; "<item> is now the default channel for this window."
 void set_default(int w, int channel, int index, const std::string& text) {
-    ChatWnd& c = wnd(w);
-    c.channel = channel;
+    std::string target;
     if (channel == 0x14) {
-        c.chat_index = index;
         auto joined = joined_channels();
-        c.tell_target = index >= 0 && static_cast<std::size_t>(index) < joined.size() ? joined[static_cast<std::size_t>(index)] : "";
+        if (index >= 0 && static_cast<std::size_t>(index) < joined.size()) target = joined[static_cast<std::size_t>(index)];
     }
-    if (channel == 7) c.tell_target = "a"; // as the original sets it (the item is disabled)
+    if (channel == 7) target = "a"; // as the original sets it (the item is disabled)
+    set_destination(wnd(w), channel, index, target);
     window_text(w, text + eqstr(game::kStrDefaultChannelSet), 10);
     changed();
 }
@@ -2640,7 +2650,7 @@ int ChatManagerPreview(lua_State* L) {
 // main, tells, tab (selected position, 1-based), select (a selection request), tellsIn (received tell count),
 // lastMessage (latest live message sequence in any tab), lastVisibleMessage (latest received while its tab
 // was selected, both sequences initially 0), and
-// ordered tabs with slot, serial, title, unread, tell, scrollbar, flash, flashColor (RGB or nil), and highlighted (current phase).
+// ordered tabs with slot, serial, draftSerial, title, unread, tell, scrollbar, flash, flashColor (RGB or nil), and highlighted (current phase).
 // A caller supplying `into` receives the same list and reusable records. Copy any data needed past the next fill.
 int ChatWindows(lua_State* L) {
     UiHost& h = host(L);
@@ -2679,8 +2689,9 @@ int ChatWindows(lua_State* L) {
         for (std::size_t t = 0; t < tabs.size(); ++t) {
             const auto tab = chat_tabs::tab(tabs[t]);
             tells_in += tab.tells_in;
-            record::element(L, static_cast<lua_Integer>(t + 1), 9);
+            record::element(L, static_cast<lua_Integer>(t + 1), 10);
             manager_integer(L, "serial", tab.serial);
+            manager_integer(L, "draftSerial", wnd(tab.slot - 1).draft_serial());
             lua_pushinteger(L, tab.slot);
             lua_setfield(L, -2, "slot");
             record::text(L, "title", tab.title);
@@ -3049,15 +3060,15 @@ int ChatSubmit(lua_State* L) {
     return 0;
 }
 
-// sent = hs.ChatSubmitDraft(serial, text)   -- keep the original tab's destination across a search jump.
-// A moved tab retains its serial. A closed tab or a previous character's draft cannot fall through to Say.
+// sent = hs.ChatSubmitDraft(draftSerial, text)   -- keep the original tab's destination across a search jump.
+// A moved tab retains its draftSerial. A closed tab, changed channel or changed recipient returns false.
 int ChatSubmitDraft(lua_State* L) {
     auto& h = host(L);
     const auto serial = luaL_checkinteger(L, 1);
     const auto* text = luaL_checkstring(L, 2);
     if (h.in_game && h.chat && h.submit_chat && *text) {
         for (int w = 0; w < kMaxChatWindows; ++w) {
-            if (!used(w) || wnd(w).serial != serial) continue;
+            if (!used(w) || wnd(w).draft_serial() != serial) continue;
             submit_line(h, w, text, !plugin_code());
             lua_pushboolean(L, true);
             return 1;
@@ -4561,10 +4572,7 @@ bool set_active_chat_default(int channel, const std::string& name, int index) {
     // Cmd_channel @0x4f2ae0: CChatWindowManager::GetActiveChatWindow's channel.
     int w = active_window();
     if (!used(w)) return false;
-    ChatWnd& c = wnd(w);
-    c.channel = channel;
-    if (channel == 7 || channel == 0x14) c.tell_target = name.substr(0, 0x3f);
-    if (channel == 0x14) c.chat_index = index;
+    set_destination(wnd(w), channel, index, name.substr(0, 0x3f));
     changed();
     return true;
 }

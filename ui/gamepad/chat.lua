@@ -116,7 +116,7 @@ local tickerRows = {}
 -- The chat keys (Enter, '/', ...): the text they start with; opens the log with the keyboard on its input.
 local typed = nil
 local input, inputLinks, inputError = "", {}, nil
-local draftClosed = false
+local draftSerial
 local activeInput
 local function editSpans(first, removed, inserted) chatlinks.Edit(inputLinks, first, removed, inserted) end
 local inputOpts = {
@@ -164,7 +164,7 @@ ui.window("Chat Ticker", function()
   if main ~= 1 then shown = W.shown("Chat" .. main) end
   if not shown then return end
   local start, replace
-  local text = expandedInput()
+  local text = not draftSerial and expandedInput() or nil
   for index, window in ipairs(windows) do
     start, replace = API.chat.TakeFocus(window.slot, text)
     if start then slotIdx = index; break end
@@ -314,16 +314,21 @@ end
 
 local function send(text, composed)
   if text == "" then return true end
-  if composed and draftClosed then
-    inputError = "The original tab closed. Choose a channel before sending this draft."
-    return false
-  end
   local win = currentWindow()
   local slot = win and win.slot or 1
   local p = (text:sub(1, 1) == "/" or not prefix) and "" or prefix
   local expanded, reason = chatlinks.ForSubmit(composed and inputLinks or {}, text, p)
   if not expanded then inputError = reason; return false end
-  API.chat.Submit(slot, expanded)
+  if composed and draftSerial then
+    local up = win and win.tabs[win.tab]
+    if not up or up.draftSerial ~= draftSerial or not API.chat.SubmitDraft(draftSerial, expanded) then
+      inputError = "The original tab closed or its destination changed. Choose a channel before sending."
+      return false
+    end
+    draftSerial = nil
+  else
+    API.chat.Submit(slot, expanded)
+  end
   inputError = nil
   return true
 end
@@ -418,7 +423,7 @@ end
 
 local function chooseTell(row)
   if row.empty then return end
-  draftClosed = false
+  draftSerial = nil
   inputLinks = {}
   input, inputError = tellLine(row.name), nil
   mode, focusFirst = "keys", true
@@ -427,12 +432,12 @@ end
 local function chooseChannel(row)
   if row.reply then reply() return end
   if row.tells then openTells() return end
-  if draftClosed then draftClosed, inputError = false, nil end
   if row.prefix then prefix, prefixName = row.prefix, row[1]
   else
-    API.chat.ManagerAction("channel", row.tab.slot, row.tab.serial, row.id, row.index)
+    if not API.chat.ManagerAction("channel", row.tab.slot, row.tab.serial, row.id, row.index) then return end
     prefix, prefixName, infoFrame = nil, nil, nil
   end
+  draftSerial, inputError = nil, nil
   mode, focusFirst = backMode, true
 end
 
@@ -521,25 +526,25 @@ end
 local function openSearch(up)
   openList("search")
   search = { query = "", kb = K.new(), offset = 0, rows = {}, total = 0 }
-  if input ~= "" and up then search.destination = up.serial end
+  if input ~= "" and up then draftSerial = draftSerial or up.draftSerial end
   if pad.connected() and pad.mode() == "menu" then K.open(search.kb, "Search all tabs", "", 128)
   else search.focusInput = true end
 end
 
 local function closeSearch()
-  if search.destination and not draftClosed then
-    -- Follow a moved tab by serial. If it closed, never send its draft to the result's channel.
-    draftClosed = true
+  if draftSerial then
+    -- Restore a moved tab and keep checking the destination until the actual send.
+    local restored = false
     windowsFrame = nil
     for i, win in ipairs(chatWindows()) do
       for j, entry in ipairs(win.tabs) do
-        if entry.serial == search.destination then
-          slotIdx, draftClosed = i, false
+        if entry.draftSerial == draftSerial then
+          slotIdx, restored = i, true
           if j ~= win.tab then API.chat.SelectTab(win.slot, j) end
           break
         end
       end
-      if not draftClosed then break end
+      if restored then break end
     end
   end
   mode, focusFirst, scroll, search, windowsFrame = backMode, true, 0, nil, nil
@@ -667,7 +672,7 @@ local function drawSearch(x0, y0, x1, y1)
 end
 
 ui.window("Chat Log", function()
-  if input == "" then draftClosed = false end
+  if input == "" then draftSerial = nil end
   if not API.session.InGame() then
     if search then search, mode, scroll = nil, "quick", 0 end
     input, inputLinks, inputError, typed = "", {}, nil, nil
@@ -687,7 +692,7 @@ ui.window("Chat Log", function()
   -- another window's tell or reply (W.chat): the keyboard with that text, the pad's focus on the window
   if search and (not GPSTATE.chatOpen or GPSTATE.chatText or typed) then closeSearch() end
   if GPSTATE.chatText then
-    draftClosed = false
+    draftSerial = nil
     inputLinks = {}
     input, mode, GPSTATE.chatText = chatlinks.Collapse(inputLinks, GPSTATE.chatText), "keys", nil
     inputError = nil
@@ -702,7 +707,7 @@ ui.window("Chat Log", function()
   end
   chatDrawn = f
   if typed then
-    if typed.replace then input, inputLinks, draftClosed = "", {}, false end
+    if typed.replace then input, inputLinks, draftSerial = "", {}, nil end
     input = input .. chatlinks.Collapse(inputLinks, typed.text, #input)
     mode, typed, inputError = "keys", nil, nil
     GPSTATE.chatFocusInput = GPSTATE.chatByKeyboard -- (the pad uses the on-screen keys)
@@ -906,7 +911,7 @@ ui.window("Chat Log", function()
       activeInput = ui.IsItemActive() and text or nil
       if text ~= input then inputError = nil end
       input = text
-      if input == "" then inputLinks, draftClosed = {}, false end
+      if input == "" then inputLinks, draftSerial = {}, nil end
       if entered then
         if send(text, true) then
           input, inputLinks = "", {}

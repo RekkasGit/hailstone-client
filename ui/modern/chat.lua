@@ -312,7 +312,7 @@ local function body(slot, c, w, x, y, width, height, s)
     if find.Live(ix1 + 5*s, iy, 81*s, INPUT*s, s) then c.follow = true end
   end
   local chip = c.draftChannel or (selected.tell and "Tell" or (channel and channel ~= "" and channel or "Say"))
-  c.channel, c.tabSerial = chip, selected.serial
+  c.channel, c.tabDestination = chip, selected.draftSerial
   ui.PushFont(T.font.small)
   local cw = ui.CalcTextSize(chip) + 14 * s
   ui.PopFont()
@@ -374,7 +374,7 @@ local function body(slot, c, w, x, y, width, height, s)
     local expanded, reason = chatlinks.ForSubmit(c.links, text)
     if expanded then
       if c.draftSerial and not API.chat.SubmitDraft(c.draftSerial, expanded) then
-        c.inputError = "The original chat tab closed. Copy your draft before clearing it."
+        c.inputError = "The original tab closed or its destination changed. Copy your draft before clearing it."
       else
         if not c.draftSerial and expanded ~= "" then API.chat.Submit(slot, expanded) end
         c.input, c.links, c.inputError, c.draftSerial, c.draftChannel = "", {}, nil, nil, nil
@@ -468,7 +468,7 @@ for slot = 1, 32 do
       -- A jump is for reading. An existing tell or channel draft still belongs to the old tab.
       if find.owner == slot and find.target and find.target.tab == tab and c.input ~= ""
           and not c.draftSerial and API.chat.SubmitDraft then
-        c.draftSerial, c.draftChannel = c.tabSerial, c.channel
+        c.draftSerial, c.draftChannel = c.tabDestination, c.channel
       end
       c.version, c.tab = -1, tab
     end
