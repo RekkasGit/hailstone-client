@@ -8,7 +8,7 @@
 --   Windows     each chat window: rename, tab label size, a new tab, combining it into another window (Modern's
 --               Combine into window...) or every other window into it (the chat menu's Combine Chat Windows), close;
 --               and a new window. A tab goes back out to a window of its own with the Tab page's Detach.
---   Chat-wide   tell windows, hit reports and the text filters (/filter name)
+--   Chat-wide   tell windows, search button, hit reports and the text filters (/filter name)
 --   Bubbles     the overhead chat bubbles (hs.UI.chat.BubbleSettings), when the client has them
 -- Every edit goes through hs.UI.chat.ManagerAction / SetBubbleSetting, the calls Modern's manager uses; the rows are
 -- built again only when the chat's settings revision (or the page, tab or category) changes.
@@ -249,6 +249,11 @@ end
 
 local function chatWidePage(out)
   out[#out + 1] = bool("Use tell windows", state.tells, function(on) run("tells", nil, on) end, "tells")
+  if state.showSearchButton ~= nil then
+    out[#out + 1] = bool("Show search button", state.showSearchButton, function(on)
+      run("search-button", nil, on)
+    end, "search-button")
+  end
   for _, which in ipairs({ { "melee", "Melee hit reports" }, { "spells", "Spell hit reports" } }) do
     local mode = state[which[1]] or 0
     out[#out + 1] = { which[2], HIT_MODES[mode] or "Mixed", function(dir)

@@ -659,6 +659,188 @@ TEST_CASE("Layout profiles: chat reload reroutes visible scrollback and keeps cl
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Chat search: the button follows the character across windows and layout reloads") {
+    test::ScratchDir scratch("chat_search_preference");
+    const auto first = scratch.path() / "First.ini";
+    const auto second = scratch.path() / "Second.ini";
+    std::ofstream(first) << "[ChatManager]\nFullContextMenus=1\n"; // existing layout without the new preference
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, first, {});
+    Lua lua(api);
+    REQUIRE(app::chat_tabs::new_window("Other") != 0);
+    REQUIRE(lua.run(R"lua(
+        chat = hs.UI.chat
+        local version, state = chat.ManagerState()
+        local windows = chat.Windows()
+        assert(state.fullMenus and state.showSearchButton and #windows == 2)
+        assert(windows[1].showSearchButton and windows[2].showSearchButton)
+        assert(not chat.ManagerAction("search-button", 0, 0, "false"))
+        assert(not chat.ManagerAction("search-button", 1, state.tabs[1].serial, false))
+        assert(chat.ManagerAction("search-button", 0, 0, false))
+        local updated, nextState = chat.ManagerState(version, state)
+        assert(updated ~= version and nextState == state and state.showSearchButton == false and state.fullMenus)
+        chat.Windows(windows)
+        assert(windows[1].showSearchButton == false and windows[2].showSearchButton == false)
+        assert(chat.ManagerAction("search-button", 0, 0, false))
+        return select("#", chat.ManagerState(updated)) == 1
+    )lua") == "true");
+    REQUIRE(api.save_layout());
+    api.load_layout({}, second, {});
+    CHECK(lua.run("return select(2, chat.ManagerState()).showSearchButton") == "true");
+    api.load_layout({}, first, {});
+    CHECK(lua.run("return chat.Windows()[1].showSearchButton") == "false");
+    CHECK(lua.run("return chat.ManagerAction('search-button', 0, 0, true)") == "true");
+    REQUIRE(api.save_layout());
+    api.load_layout({}, first, {});
+    CHECK(lua.run("return chat.Windows()[1].showSearchButton") == "true");
+}
+
+TEST_CASE("Chat search: a paged search keeps unread tabs until jumping and follows a tab across frames") {
+    namespace tabs = app::chat_tabs;
+    test::ScratchDir scratch("chat_search_tabs");
+    ui::ChatView view;
+    app::UiHost host;
+    std::vector<std::string> sent;
+    host.submit_chat = [&](const std::string& text) { sent.push_back(text); };
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    const auto layout = scratch.path() / "UI.ini";
+    std::ofstream(layout) << "[ChatManager]\nNumWindows=1\nChatWindow1_LanguageId=0\n"
+                          << "ChatWindow1_Group=1\nChatWindow1_Name=Guild\nChatWindow1_DefaultChannel=0\n"
+                          << "ChatGroup1_Selected=1\nChannelMap"
+                          << game::chat_channel_of_color(259) << "=1\n";
+    app::UiApi api(host);
+    api.load_layout({}, layout, {});
+    Lua lua(api);
+    view.add(ui::ChatChannel::Say, "An old bridge [1]");
+    view.lines.back().restored = true;
+    view.lines.back().time = 0;
+    view.add(ui::ChatChannel::Guild, "No match");
+    view.add(ui::ChatChannel::Guild, "Ada says, 'Bridge [2]'");
+    view.add(ui::ChatChannel::Say, "Another BRIDGE [3]");
+    REQUIRE(lua.run(R"lua(
+local chat = hs.UI.chat
+rows = {}
+local v, page, total = chat.Search("bRiDgE [", nil, rows, 1, 2)
+assert(page == rows and #rows == 2 and total == 3)
+assert(rows[1].text == "Another BRIDGE [3]" and rows[1].slot == 1 and rows[1].part == 0)
+assert(rows[2].tab == "Guild" and rows[2].text:sub(rows[2].start, rows[2].start + 5) == "Bridge")
+serial, seq, entry = rows[2].serial, rows[2].seq, rows[1]
+mainSerial, mainSeq = entry.serial, entry.seq
+assert(chat.Windows()[1].tabs[1].serial == mainSerial)
+local repeatV, unchanged, count, pos = chat.Search("bRiDgE [", v, rows, 1, 2, serial, seq, 0)
+assert(repeatV == v and unchanged == nil and count == total and pos == 2)
+local nextV, last = chat.Search("bRiDgE [", v, rows, 3, 2)
+assert(nextV ~= v and last == rows and #rows == 1 and rows[1] == entry and rows[1].time == "")
+assert(rows[1].text == "An old bridge [1]")
+local w, tab, index, part = chat.Locate(serial, seq, 0)
+return w == 1 and tab == 2 and index == 2 and part == 0
+)lua") == "true");
+    CHECK(tabs::group(1).selected == 1);
+    CHECK(tabs::tab(2).unread);
+    view.add(ui::ChatChannel::Guild, "A new bridge [4]");
+    REQUIRE(lua.run(R"lua(
+local chat = hs.UI.chat
+local _, _, total, pos = chat.Search("bRiDgE [", nil, rows, 1, 1, serial, seq, 0)
+assert(#rows == 1 and total == 4 and pos == 3)
+local w, tab, index, part = chat.Jump(serial, seq, 0)
+return w == 1 and tab == 2 and index == 2 and part == 0
+)lua") == "true");
+    CHECK(tabs::group(1).selected == 2);
+    CHECK_FALSE(tabs::tab(2).unread);
+    CHECK(lua.run("return hs.UI.chat.SubmitDraft(mainSerial, 'say draft')") == "true");
+    CHECK(tabs::group(1).selected == 2);
+    REQUIRE(tabs::detach(2) == 2);
+    CHECK(lua.run("return hs.UI.chat.SubmitDraft(serial, 'guild draft')") == "true");
+    CHECK(lua.run("local w, t, i = hs.ChatJump(serial, seq) return w == 2 and t == 2 and i == 2") == "true");
+    REQUIRE(tabs::close(2));
+    REQUIRE(tabs::new_tab(1, "Reused slot") == 2);
+    CHECK(lua.run("return hs.UI.chat.SubmitDraft(serial, 'stale draft')") == "false");
+    CHECK(sent == std::vector<std::string>{"say draft", "/guildsay guild draft"});
+    CHECK(lua.run("return hs.ChatJump(serial, seq)") == "nil");
+    CHECK(lua.run("local _, _, n = hs.ChatSearch('bridge') return n") == "2");
+    REQUIRE(tabs::clear(1));
+    CHECK(lua.run("local _, _, n = hs.ChatSearch('bridge') return n") == "0");
+    CHECK(lua.run("return hs.ChatLocate(mainSerial, mainSeq)") == "nil");
+    CHECK(lua.run("return hs.ChatJump(mainSerial, mainSeq)") == "nil");
+}
+
+TEST_CASE("Chat search: item labels and compact speaker names are searchable, metadata and markup are not") {
+    test::ScratchDir scratch("chat_search_links");
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, scratch.path() / "UI.ini", {});
+    Lua lua(api);
+    const auto link = game::make_item_link(1001, "Cloth Cap", false);
+    ChatPresentation speaker;
+    speaker.channel = 2;
+    speaker.speaker = "Rinna";
+    speaker.body = "Selling " + link;
+    view.add(ui::ChatChannel::Group, "Rinna tells the group, 'Selling " + link + "'", 0, 0, "Rinna", false, -1, speaker);
+    CHECK(lua.run(R"lua(
+local chat = hs.UI.chat
+local _, page = chat.Search("Cloth Cap")
+assert(#page == 1 and page[1].text == "Rinna tells the group, 'Selling Cloth Cap'")
+local _, _, markup = chat.Search("WndNotify")
+local _, _, metadata = chat.Search("000000")
+return markup == 0 and metadata == 0
+)lua") == "true");
+    app::chat_tabs::Formatting format;
+    format.tags = app::chat_tabs::ChannelTags::Short;
+    REQUIRE(app::chat_tabs::set_formatting(1, format));
+    CHECK(lua.run("local _, r = hs.ChatSearch('rinna: selling') return r[1].text") == "[P] Rinna: Selling Cloth Cap");
+}
+
+TEST_CASE("Chat search: group children, literal text and stale offsets after trimming") {
+    test::ScratchDir scratch("chat_search_groups");
+    ui::ChatView view;
+    app::UiHost host;
+    host.in_game = host.ui_ready = true;
+    host.chat = &view;
+    app::UiApi api(host);
+    api.load_layout({}, scratch.path() / "UI.ini", {});
+    Lua lua(api);
+    view.add(ui::ChatChannel::Say, "bridge on the hill");
+    view.add_chat_group("Notes", {"left", "east \agbridge\ax & <gates>", "right"});
+    REQUIRE(lua.run(R"lua(
+local chat = hs.UI.chat
+v, rows, count = chat.Search("bridge")
+assert(count == 2 and rows[1].part == 2 and rows[1].text == "east bridge & <gates>")
+serial, seq, old = rows[1].serial, rows[1].seq, rows[2].seq
+assert(chat.Locate(serial, seq, 2) == nil and chat.Jump(serial, seq, 4) == nil)
+assert(chat.Jump(serial, old, 1) == nil)
+local _, before = chat.Text(1, nil, false, false, false, true)
+assert(not before[2]:find("bridge", 1, true))
+local w, tab, index, part = chat.Jump(serial, seq, 2)
+assert(w == 1 and tab == 1 and index == 2 and part == 2)
+local _, after = chat.Text(1, nil, false, false, false, true)
+return after[index]:find("bridge", 1, true) ~= nil and chat.Locate(serial, seq, 2) == 1
+)lua") == "true");
+    view.max_lines = 2;
+    view.add(ui::ChatChannel::Say, "unrelated");
+    CHECK(lua.run(R"lua(
+local chat = hs.UI.chat
+local _, page, total, pos = chat.Search("bridge", v, rows, 1, 50, serial, seq, 2)
+assert(page == rows and #rows == 1 and total == 1 and pos == 1)
+assert(chat.Jump(serial, old) == nil)
+local w, tab, index = chat.Locate(serial, seq, 2)
+return w == 1 and tab == 1 and index == 1
+)lua") == "true");
+    view.add(ui::ChatChannel::Say, "new bridge");
+    CHECK(lua.run("return hs.ChatJump(serial, seq, 2)") == "nil");
+    CHECK(lua.run("local _, r = hs.ChatSearch('bridge') return #r == 1 and r[1].text == 'new bridge'") == "true");
+    CHECK(lua.run("local _, r, n = hs.ChatSearch('') return #r == 0 and n == 0") == "true");
+    host.in_game = false;
+    CHECK(lua.run("local _, r = hs.ChatSearch('bridge') return #r") == "0");
+}
+
 TEST_CASE("Chat windows: each window keeps its own last 1000 lines; a busy one does not push out a quiet one's") {
     ImGuiContext* ctx = ImGui::CreateContext();
     hailstone::test::ScratchDir dir_scratch("chat_window_lines_test");

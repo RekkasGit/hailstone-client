@@ -546,6 +546,12 @@ up, X puts it away.
 - X lists where plain text goes: the tab's Channel menu (Say, Group, Raid, Guild, OOC, Auction and the chat channels
   joined; picking one sets the tab's outgoing channel, as the menu does), Shout (for the pad only: `/shout` goes
   before the text), and Reply to the last tell.
+- **Search chat** above the phrases or keyboard searches the retained messages in every tab and window, newest first.
+  Type on the on-screen keys and choose Done. A physical keyboard can also edit the search field.
+  A on a result opens its tab and highlights the message in context, expanding grouped notices if needed.
+  LB and RB step to newer and older matches. Y edits the search. X or **Back to live** returns to the newest lines.
+  B cancels the keyboard or leaves search. Searching preserves any unsent text and returns to its tab when you leave.
+  If that tab closed, choose a channel before sending the draft.
 - Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
   on a `/tell` line. Older and Newer under the keys recall the lines sent before.
 - Tell (beside Reply, and the last row of X's list) lists the players who told you last (`Reply: <name>`, newest
@@ -569,8 +575,10 @@ chat window's menu, which the pad cannot open. LB / RB change the page; left / r
   picks the window, A moves every tab there: Modern's Combine into window...) and Combine every window into this one
   (asked first: the chat menu's Combine Chat Windows). The Tab page's Detach splits a tab back out. The layout is the
   client's chat manager's, shared with Modern.
-- Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
-  add one on the keys).
+- Chat-wide includes **Show search button**, on by default. Turn it off to hide **Search chat** above the
+  phrases and keyboard. The setting also controls the magnifying glass in Modern for this character.
+  This page also controls tell windows, melee and spell hit reports and text filters (`/filter name`).
+  Turn text filters on or off, remove one or add one on the keys.
 - Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
   blue (16 a step).
 

@@ -1003,6 +1003,7 @@ The lists below name only what is still missing (checked against the registered 
 
 - [x] [Controller vibration](gamepad.md#controller-vibration) in Modern and Gamepad, including per-event alerts and a test pulse.
 - [ ] Check physical vibration and controller handoff on DualShock 4, DualSense, Xbox, Steam Deck and ROG Ally devices (docs/unknowns.md "Controller vibration").
+- [x] Search chat history across tabs and jump to matching messages in Modern and Gamepad.
 
 - [x] **Keybinding Diagnostics** in both packs. Remap shared shortcuts and repair broken hotbuttons from Options, Help or `/keydiagnostics`.
 

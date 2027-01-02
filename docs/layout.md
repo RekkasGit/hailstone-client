@@ -314,6 +314,8 @@ shows the threads' counts and any save still made on the frame's thread.
 
 Modern saves **Full right-click menus** in the character's `UI.ini` under `[ChatManager]`. With
 `FullContextMenus=1`, chat tabs and output offer the full menu. A missing key or `0` gives the short menu.
+The same section stores **Show search button** for Modern and Gamepad. `ShowSearchButton=0` hides it in
+all chat windows. A missing key or `1` shows it.
 
 ### Shared archive memory
 

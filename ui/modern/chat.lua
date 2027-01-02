@@ -21,6 +21,9 @@ local stml = dofile("lib/stml.lua")
 local textselect = dofile("lib/textselect.lua")
 local T = hud.T
 local C = T.color
+local canSearch = API.Supports("chat", "Search")
+local find = dofile("lib/chat_search.lua")
+find.Init(hud)
 stml.LINK = C.chatLink -- (this copy of stml: chat links in the colour made for the chat's page)
 local CHAT_GROUP_LINK = 1003
 
@@ -78,6 +81,10 @@ local function state(slot)
     c.winOpts = { size = SIZE, resizable = RESIZABLE, fit = slot == 1, panelOpts = c.panelOpts, closable = false,
       rollup = true, titleHeight = HEADER }
     chats[slot] = c
+    if slot == 1 and canSearch then
+      local query = ui.GetSetting("test.chatSearch.query")
+      if query and query ~= "" then find.Open(slot, query, ui.GetSetting("test.chatSearch.jump") == "1") end
+    end
   end
   return c
 end
@@ -107,6 +114,10 @@ local function chatContext(slot, c)
   end
   if ui.BeginPopup("chatmenu") then
     ui.ChatTabMenu(slot)
+    if canSearch and ui.MenuItem("Search chat...", false, true) then
+      if hud.Rolled("Chat"..slot) then hud.SetRolled("Chat"..slot, false) end
+      find.Open(slot)
+    end
     -- Copy depends on the output selection. The native menu also serves the tab strip.
     if textselect.Range(c.sel) then
       ui.Separator()
@@ -188,35 +199,9 @@ local function outputScrollFlags(c, selected, rowH, oh)
   return ui.WindowFlags.NoScrollbar
 end
 
-local function body(slot, c, w, x, y, width, height, s)
-  local font, active, channel = API.chat.Info(slot)
-  font = math.max(0, math.min(10, font or 3)) -- the chat font list (/chatfontsize 0..10)
-  local pad = 8 * s
-  -- rolled up: the tab strip is the title bar the window folds into, and all that is left of it (the frame's own:
-  -- this frame's, as the frame is drawn, so a click does not fold it before the frame is smaller)
-  local rolled = c.winOpts.rolled
-  local header = c.winOpts.titleHeight
-  local right = (w.tells and 26 * s or 0) + 22 * s -- (the room kept free at the end: the tell window's close box, the button)
-  if ui.ChatTabStrip(slot, x + 3 * s, y, width - right - 3 * s, header * s, s,
-      C.text, C.muted, C.accent, C.textShadow, rolled) then T.TakeRightClick() end
-  collapseButton(slot, x + width - right, y, s, rolled, header)
-  if rolled then
-    c.grab, c.sel.dragging = 0, false
-    chatContext(slot, c)
-    return false
-  end
-  ui.DrawLine(x + pad, y + header * s, x + width - pad, y + header * s, C.ink[1], C.ink[2], C.ink[3], 0.06, 1)
-
-  -- the output
-  local oy = y + header * s + 4 * s
-  local oh = height - header * s - INPUT * s - 16 * s
-  local wx, wy = ui.GetWindowPos()
-  local cb = C.chatBg -- (a light palette's: a dark page under the lines, whose colours are the player's user colours)
-  if cb[4] > 0 then ui.DrawRectFilled(x + pad - 4 * s, oy - 2 * s, x + width - pad + 4 * s, oy + math.max(oh, 10) + 2 * s, cb[1], cb[2], cb[3], cb[4], 6 * s) end
-  ui.SetCursorPos(x - wx + pad, oy - wy)
-  ui.PushChatFont(font, API.chat.FontFace and API.chat.FontFace(slot) or nil) -- (the tab's own face, if any)
+local function drawOutput(slot, c, selected, target, x, oy, width, oh, s, pad)
+  ui.SetCursorScreenPos(x + pad, oy)
   ui.PushStyleColor(ui.Col.ChildBg, 0, 0, 0, 0)
-  local selected = w.tabs[w.tab] or {}
   local _, rowH = ui.CalcTextSize("Ag")
   ui.BeginChild("output", width - 2 * pad + 4 * s, math.max(oh, 10), false, outputScrollFlags(c, selected, rowH, math.max(oh, 10)))
   local lw, viewH = ui.GetContentRegionAvail()
@@ -240,10 +225,30 @@ local function body(slot, c, w, x, y, width, height, s)
   -- (the lines, not the scroll bar beside them)
   local outHovered = overOutput and sel.mx <= left + lw
   sel.active, sel.lineH = outHovered or sel.dragging or sel.s ~= nil, rowH
+  sel.match = nil
+  if target and target.tab == c.tab and target.frame ~= ui.MemoFrame() then
+    if target.version ~= c.version or target.key ~= c.key then
+      local owner, tab, index = API.chat.Locate(target.serial, target.seq, target.part)
+      if owner ~= slot or tab ~= c.tab then
+        find.Reset()
+        target = nil
+      else
+        if target.line ~= index or target.key ~= c.key then target.center = true end
+        target.line, target.version, target.key = index, c.version, c.key
+        target.mark = stml.ChatMatch(c, index, target, find.query, lw, c.key)
+      end
+    end
+    if target then sel.match = target.mark end
+  end
   stml.DrawLines(c, lw, viewH, c.key, c.onLink, sel)
   local page = API.chat.Page(slot) -- the PAGEUP / PAGEDOWN keys: a page less 8 up or down
   local keepScroll = c.groupClickFrame and ui.GetFrameCount() - c.groupClickFrame <= 1
-  ui.ScrollChatTab(slot, c.tab, page, viewH - 8 * s, c.follow, keepScroll)
+  ui.ScrollChatTab(slot, c.tab, page, viewH - 8 * s, c.follow, keepScroll or target ~= nil)
+  if sel.match and target.center and c.cumKey == c.key then
+    ui.SetScrollY(math.max(0, c.cum[target.line] + sel.match.offset - viewH/2))
+    target.center = nil
+    ui.RedrawIn(0)
+  end
   c.follow = false
   -- (after ScrollChatTab, which keeps an output scrolled to its end there: a drag scrolls it from there)
   selectWithMouse(c, outHovered, top, top + viewH, s)
@@ -255,11 +260,59 @@ local function body(slot, c, w, x, y, width, height, s)
     if ui.IsKeyPressed(ui.Key.C) then copySelection(c) end
   end
   ui.PopStyleColor()
+  return target
+end
+
+local function body(slot, c, w, x, y, width, height, s)
+  local font, active, channel = API.chat.Info(slot)
+  font = math.max(0, math.min(10, font or 3)) -- the chat font list (/chatfontsize 0..10)
+  local pad = 8 * s
+  -- rolled up: the tab strip is the title bar the window folds into, and all that is left of it (the frame's own:
+  -- this frame's, as the frame is drawn, so a click does not fold it before the frame is smaller)
+  local rolled = c.winOpts.rolled
+  local header = c.winOpts.titleHeight
+  local right = (w.tells and 26 * s or 0) + 22 * s -- (the room kept free at the end: the tell window's close box, the button)
+  local showSearch = canSearch and w.showSearchButton ~= false
+  local margin = showSearch and 24*s or 0
+  if ui.ChatTabStrip(slot, x + 3 * s, y, width - right - margin - 3 * s, header * s, s,
+      C.text, C.muted, C.accent, C.textShadow, rolled) then T.TakeRightClick() end
+  local overFind = showSearch and find.Button(slot, x + width - right - margin, y + (header-20)*s/2, s, rolled)
+  collapseButton(slot, x + width - right, y, s, rolled, header)
+  if rolled then
+    c.grab, c.sel.dragging = 0, false
+    chatContext(slot, c)
+    return false
+  end
+  ui.DrawLine(x + pad, y + header * s, x + width - pad, y + header * s, C.ink[1], C.ink[2], C.ink[3], 0.06, 1)
+
+  -- the output
+  local oy = y + header * s + 4 * s
+  local oh = height - header * s - INPUT * s - 16 * s
+  local wx, wy = ui.GetWindowPos()
+  local cb = C.chatBg -- (a light palette's: a dark page under the lines, whose colours are the player's user colours)
+  local searching = find.owner == slot and find.visible
+  local pageY = searching and oy + 29*s or oy
+  if cb[4] > 0 then ui.DrawRectFilled(x + pad - 4 * s, pageY - 2 * s, x + width - pad + 4 * s, oy + math.max(oh, 10) + 2 * s, cb[1], cb[2], cb[3], cb[4], 6 * s) end
+  local list = false
+  if searching then
+    c.grab = 0
+    list = find.Draw(slot, x+pad, oy, width-2*pad, oh, s)
+    oy, oh = oy + 29*s, oh - 29*s
+  end
+  local selected = w.tabs[w.tab] or {}
+  local target = find.owner == slot and find.target or nil
+  ui.PushChatFont(font, API.chat.FontFace and API.chat.FontFace(slot) or nil)
+  if not list then target = drawOutput(slot, c, selected, target, x, oy, width, oh, s, pad) end
 
   -- the input: the channel plain text goes to, then the field
   local iy = y + height - INPUT * s - pad
   local ix0, ix1 = x + pad, x + width - pad
-  local chip = selected.tell and "Tell" or (channel or "Say")
+  if target and not list then
+    ix1 = ix1 - 86*s
+    if find.Live(ix1 + 5*s, iy, 81*s, INPUT*s, s) then c.follow = true end
+  end
+  local chip = c.draftChannel or (selected.tell and "Tell" or (channel and channel ~= "" and channel or "Say"))
+  c.channel, c.tabSerial = chip, selected.serial
   ui.PushFont(T.font.small)
   local cw = ui.CalcTextSize(chip) + 14 * s
   ui.PopFont()
@@ -277,9 +330,9 @@ local function body(slot, c, w, x, y, width, height, s)
     end
     typed = c.expanded
   end
-  local taken, replace = API.chat.TakeFocus(slot, typed)
+  local taken, replace = API.chat.TakeFocus(slot, not c.draftSerial and typed or nil)
   if taken then
-    if replace then c.input, c.links = "", {} end
+    if replace then c.input, c.links, c.draftSerial, c.draftChannel = "", {}, nil, nil end
     local offset = #c.input
     c.input = c.input .. collapseLinks(c, taken, offset)
     c.inputError = nil
@@ -313,18 +366,26 @@ local function body(slot, c, w, x, y, width, height, s)
   if c.focus > 0 then c.focus = c.focus - 1 end
   if text ~= c.input then c.inputError = nil end
   c.input = text
-  if text == "" and next(c.links) then c.links = {} end
+  if text == "" then
+    c.draftSerial, c.draftChannel = nil, nil
+    if next(c.links) then c.links = {} end
+  end
   if enter then
     local expanded, reason = chatlinks.ForSubmit(c.links, text)
     if expanded then
-      if expanded ~= "" then API.chat.Submit(slot, expanded) end
-      c.input, c.links, c.inputError = "", {}, nil
-      c.follow = true
+      if c.draftSerial and not API.chat.SubmitDraft(c.draftSerial, expanded) then
+        c.inputError = "The original chat tab closed. Copy your draft before clearing it."
+      else
+        if not c.draftSerial and expanded ~= "" then API.chat.Submit(slot, expanded) end
+        c.input, c.links, c.inputError, c.draftSerial, c.draftChannel = "", {}, nil, nil, nil
+        c.follow = true
+      end
     else c.inputError = reason end
   end
   if c.inputError then ui.SetTooltip(c.inputError) end
 
-  if ui.IsWindowHovered(ui.HoveredFlags.ChildWindows) and ui.IsMouseClicked(ui.Mouse.Left) and not active then
+  if not overFind and (editing or not c.searching) and ui.IsWindowHovered(ui.HoveredFlags.ChildWindows)
+      and ui.IsMouseClicked(ui.Mouse.Left) and not active then
     API.chat.Activate(slot)
   end
   chatContext(slot, c)
@@ -332,7 +393,7 @@ local function body(slot, c, w, x, y, width, height, s)
 end
 
 local function inputActive(c)
-  return c.editing or c.sel.dragging or (c.grab or 0) > 0
+  return c.searching or c.editing or c.sel.dragging or (c.grab or 0) > 0
 end
 
 -- The chat windows by slot, asked for once a frame: each of the 32 windows below used to build the whole list
@@ -367,6 +428,7 @@ local function forgetOnCharacterChange()
   local atSelect = gs == 1 or gs == 2
   local name = API.character.Name and API.character.Name()
   if (atSelect and not lastAtSelect) or (name and lastName and name ~= lastName) then
+    find.Reset()
     for k in pairs(chats) do chats[k] = nil end
   end
   lastAtSelect = atSelect
@@ -379,9 +441,17 @@ for slot = 1, 32 do
     forgetOnCharacterChange()
     if not (API.session.UiReady or API.session.InGame)() then return end
     local win = chatWindow(slot)
-    if not win then chats[slot] = nil; return end
+    if not win then
+      if find.owner == slot then find.Reset() end
+      chats[slot] = nil
+      return
+    end
     local c = state(slot)
     local tab = (win.tabs[win.tab] or {}).slot or slot
+    if find.owner == slot and find.target and find.target.tab ~= tab and find.target.frame ~= ui.MemoFrame() then
+      find.Reset()
+    end
+    c.searching = find.owner == slot
     -- Track both arrival sequences so changing the filter itself never counts as a new message.
     -- Text formatting and unread flashes leave both sequences alone.
     local settings = chatFade(slot)
@@ -394,12 +464,19 @@ for slot = 1, 32 do
       c.winOpts.fadeActive = inputActive(c)
       c.lastMessage, c.lastVisibleMessage = win.lastMessage, win.lastVisibleMessage
     end
-    if c.tab ~= tab then c.version, c.tab = -1, tab end
+    if c.tab ~= tab then
+      -- A jump is for reading. An existing tell or channel draft still belongs to the old tab.
+      if find.owner == slot and find.target and find.target.tab == tab and c.input ~= ""
+          and not c.draftSerial and API.chat.SubmitDraft then
+        c.draftSerial, c.draftChannel = c.tabSerial, c.channel
+      end
+      c.version, c.tab = -1, tab
+    end
     update(slot, c)
     local title = win.windowTitle or (win.tells and "Tells" or ("Chat " .. slot))
     -- Keep the original two-second background dim only without manager fading.
     local clock = ui.Clock or ui.GetTime
-    local busy = fade or c.editing
+    local busy = fade or c.editing or c.searching
     if not busy and c.hoverTime then
       local left = c.hoverTime + 2 - clock()
       busy = left > 0
@@ -433,6 +510,7 @@ for slot = 1, 32 do
       -- needs one more draw to start the idle countdown, even with no more chat.
       if c.winOpts.idleFade and c.winOpts.fadeActive ~= inputActive(c) then ui.RedrawIn(0) end
     end
+    if c.searching and find.raise then ui.SetNextWindowFocus(); find.raise = nil end
     hud.Window(window, title, c.winOpts, c.body)
   end)
 end
