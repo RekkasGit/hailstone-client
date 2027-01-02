@@ -68,9 +68,9 @@ ActorEmitters::ActorEmitters(render::VkContext& vk, const GameDir& game, const s
     if (!particles_.empty() && scene) renderer_ = render::make_scene_resource<render::ParticleRenderer>(vk, game, shader_dir, scene);
 }
 
-ActorEmitters::ActorEmitters(render::Renderer& renderer, const GameDir& game) : ActorEmitters(game, true) {
+ActorEmitters::ActorEmitters(render::Renderer& renderer, const GameDir& game, bool scene) : ActorEmitters(game, scene) {
     portable_renderer_ = &renderer;
-    if (!particles_.empty()) portable_ = std::make_unique<render::PortableParticles>(renderer, game);
+    if (!particles_.empty() && scene) portable_ = std::make_unique<render::PortableParticles>(renderer, game);
 }
 
 void ActorEmitters::set_texture_reader(TextureReader reader, bool any_thread) {

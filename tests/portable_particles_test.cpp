@@ -299,6 +299,20 @@ TEST_CASE("Portable particles: with a module that draws them, a layer's stream i
     CHECK(vertices[0].texture == (1u | render::kParticleAdditiveBit));
     CHECK(vertices[0].shade.r == doctest::Approx(render::kParticleGlow));
 
+    // The same spark within two units of the camera is hidden in the world but visible in an item preview.
+    frame.clear();
+    p.position.z = -1;
+    system.set_still(1, a, std::vector<game::Particle>{p});
+    layer.append(draws, projection(), glm::mat4(1), system, false, {}, &frame);
+    frame.prepare();
+    CHECK_FALSE(frame.build(nullptr, 1.0f, nullptr, place));
+    const auto* preview = frame.build(nullptr, 1.0f, nullptr, place, true);
+    REQUIRE(preview);
+    REQUIRE(preview->vertex_count == 6);
+    CHECK(preview->streams[0].push[21] == 1.0f);
+    vertices = static_cast<const render::ParticleVertex*>(preview->vertices);
+    CHECK(vertices[0].texture == (1u | render::kParticleAdditiveBit));
+
     // A new frame: nothing deferred, nothing drawn.
     frame.clear();
     CHECK(frame.empty());

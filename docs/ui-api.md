@@ -86,6 +86,27 @@ Tab records expose `unread` (also with flashing off), `flash`, `flashColor` (nil
 highlight this frame). A background message flashes the label every half second for five seconds, then leaves it
 highlighted until selected. Mutations need `commands`. Feature-check with `hs.UI.Supports('chat', 'SplitTab')`.
 
+UI API 1.38 adds chat history search. Test for `hs.UI.Supports("chat", "Search")` on older clients.
+
+- `hs.UI.chat.Search(query[, version, into, first, limit, serial, seq, part])` returns
+  `version, rows, total, position`. It searches retained messages in open tabs without marking them read.
+  Matching is literal with ASCII case ignored. An empty query returns no hits. Results are newest first.
+  `first` starts at 1, and `limit` defaults to 50 and is clamped to 1..128. Pass nil for `version` to force a
+  page read. A matching version returns nil for `rows`. The caller's optional `into` array and records are
+  overwritten on refresh. Rows carry logical tab `slot`, tab name `tab`, `serial`, `seq`, `part`, plain `text`,
+  first match `start` (one-based byte offset), `color` (0xRRGGBB), and local `time` (HH:MM or empty).
+  Pass a previous hit's `serial, seq, part` to get its current one-based result `position`, or nil if absent.
+- `hs.UI.chat.Jump(serial, seq[, part])` selects the tab and expands the group if needed. It returns the current
+  `windowSlot, tabSlot, index, part` or nil if the entry is gone. `index` refers to the full grouped
+  `Text` output, starting at 1. A regular line or group heading has `part = 0`. Children start at 1.
+  The pack places the viewport using its own wrapping. This action requires `commands`.
+- `hs.UI.chat.Locate(serial, seq[, part])` returns the same position without selecting a tab or expanding a group.
+  A hidden group child returns nil. Keep the identity only within the current character session.
+- `hs.UI.chat.SubmitDraft(serial, text)` submits a draft through its original tab after a jump. Save the
+  tab's `draftSerial` from `Windows()` before jumping. Moving the tab keeps this value. Closing or replacing the tab
+  or changing its default channel or recipient invalidates it. A stale draft returns false and stays unsent.
+  This action requires `commands`.
+
 `hs.UI.chat.Text(slot, version, names, timestamps, incremental, groups)` accepts an optional sixth argument.
 When true, a chat group occupies one STML entry. Its coloured heading shows the title and count in both states
 and carries a `WndNotify="1003,id"` disclosure link. An expanded group includes its messages on subsequent lines.
@@ -103,7 +124,7 @@ item and validated achievement links. A change invalidates the cached text. The 
 
 The Chat Window Manager has a separate settings model that reads any open tab without selecting or acknowledging it.
 `ManagerState(revision[, into])` returns the current revision and, when that revision differs, a snapshot with
-`windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `melee`, `spells`,
+`windows`, `tabs`, `categories`, `channels`, `languages`, `fontSizes`, `faces`, `tells`, `fullMenus`, `showSearchButton`, `melee`, `spells`,
 `textAvailable`, `textEnabled`, and `textFilters`. Window and tab records carry a `slot` and `serial`. Window tabs
 are listed in display order and refer to the logical slots in `tabs`. A caller can reuse `into` across reads.
 
@@ -124,6 +145,8 @@ It validates every source, destination and channel before saving a single edit. 
 slot, changed owner, changed joined channel or private tell destination rejects the entire batch.
 
 `ManagerAction("full-menus", 0, 0, enabled)` sets the character's `fullMenus` boolean, initially false.
+`ManagerAction("search-button", 0, 0, enabled)` sets `showSearchButton` for the character, initially true.
+Each window in `hs.UI.chat.Windows()` also carries this boolean. Hiding the button leaves `Search` and `Jump` available.
 `Menu(windowSlot)` opens the full context menu for the selected tab. `Menu(tabSlot, true)` uses the Modern
 menu preference for a logical tab without selecting it. Both open at the pointer.
 
@@ -413,8 +436,8 @@ keeping its text and controls.
 | `turn` | The view's rotation in heading units (0 is north up; the minimap's rotate option) |
 | `center_x`, `center_y` | The map position of the centre, in map units |
 | `player_x`, `player_y` | The player's map position; absent on another zone's map |
-| `zone` | The loaded map's short zone name (`hs.ZoneName`'s second return) |
-| `current_zone` | Whether the loaded map is the player's own zone |
+| `zone` | The short zone name drawn by this view. The minimap always uses the player's zone, even when the map window shows another zone. |
+| `current_zone` | Whether this view shows the player's own zone. Always true for the minimap. |
 
 `options.priority` is an integer from -10,000 to 10,000 (default 0). Callbacks run by ascending priority, ties in
 registration order. At most 16 registrations per owner and 64 per UI VM.

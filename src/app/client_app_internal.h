@@ -1563,6 +1563,20 @@ public:
             conn_->ui_message(left_out.empty() ? "[debug_tile_memory] every part on (parts: " + names + ")"
                                                : "[debug_tile_memory] off: " + left_out + " (/debug_tile_memory on)");
         });
+        // /debug_snowgrass [on|off]: the grass as under settled snow, to look at it in any weather.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_snowgrass", [this](std::string_view args) {
+            const auto first = args.find_first_not_of(" \t");
+            const std::string_view word =
+                first == std::string_view::npos ? std::string_view{} : args.substr(first, args.find_last_not_of(" \t") - first + 1);
+            if (!word.empty() && word != "on" && word != "off") {
+                if (conn_) conn_->ui_message("Usage: /debug_snowgrass [on | off]");
+                return;
+            }
+            debug_snow_grass_ = word.empty() ? !debug_snow_grass_ : word == "on";
+            if (conn_)
+                conn_->ui_message(debug_snow_grass_ ? "[debug_snowgrass] on: the grass is drawn as under settled snow (/debug_snowgrass off)"
+                                                    : "[debug_snowgrass] off: the grass goes by the weather");
+        });
         // /debug_perf_gather [quick|stop]: the steps of app/perf_gather.h, each measured with the card's
         // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
@@ -1597,6 +1611,7 @@ public:
         // The gamepad (app/gamepad.h, docs/gamepad.md; a client extension): hailstone.ini gamepad.*.
         gamepad_ = std::make_unique<Gamepad>(config_, config_path_);
         gamepad_->set_state(&window_.input().pad);
+        gamepad_->set_save_soon([this] { save_config_soon(); });
         gamepad_->set_rumble([this](float low, float high, int ms) { return window_.rumble_gamepad(low, high, ms); });
         ui_host_.gamepad = gamepad_.get();
         if (!opts_.input_script.empty())
@@ -2158,6 +2173,8 @@ private:
     // frame: its mode, and in game mode its key commands (pad_events_, run with the keys' in update_player), its own
     // actions, the camera; in cursor mode the pad's pointer.
     void update_gamepad(float dt);
+    void update_gamepad_alerts();
+    bool pad_tell_ = false;
     void pad_action(const game::PadEvent& e);
     void pad_key(game::KeyCommand c);
     void pad_camera(const platform::GamepadState& pad, float dt);
@@ -2707,7 +2724,7 @@ private:
     void run_display_line(const std::string& line); // one of the display's own, the box sent back
     void run_display_request(const net::box::DisplayRequest& request); // the box's windows ask this display
     bool send_box_call(const UiCall& call);
-    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts)
+    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts); 0: take it (again)
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen
@@ -3293,6 +3310,12 @@ private:
     // Close Grass Length and Far Grass Length (display.grass_length, display.grass_length_far; percent, render::lawn_length).
     int grass_length_ = GrassTweaks{}.length, grass_length_far_ = GrassTweaks{}.length_far;
     int grass_moss_height_ = GrassTweaks{}.moss_height; // display.grass_moss_height, percent (render::moss_grass_height)
+    // Snow Buries Grass (display.grass_snow; render::LawnDensity::snowed), and /debug_snowgrass: the grass as under settled
+    // snow, whatever the weather. Not saved.
+    bool grass_snow_ = GrassTweaks{}.snow != 0;
+    bool debug_snow_grass_ = false;
+    // The densities with the snow lying now, for either renderer's flora.
+    render::LawnDensity lawn_density(bool modern) const;
     render::LawnLook lawn_look_; // the lawn on slopes and from above (render::kLawnLookOptions)
     // Hailstone's Slope Limit (display.grass_slope_limit, degrees), and the limit the loaded zone's grass was grown by:
     // where they differ, Apply (Option "apply_graphics") has the frame loop load the zone again in place.

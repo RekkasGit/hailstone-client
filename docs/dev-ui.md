@@ -71,6 +71,29 @@ while (window.poll_events()) {
 
 ### Modern chat tabs
 
+Use the magnifying glass next to the fold button or right-click the chat output and choose **Search chat...**.
+In **Chat Window Manager → Chat-wide settings**, clear **Show search button** to give the space back to
+the tabs in every window. This setting starts on for each character. The right-click command and an open
+search stay available when the button is hidden. **Undo** restores the previous setting.
+
+The search field is separate from the draft. Type a word, phrase, or speaker name to see matching lines across
+all open tabs, including detached windows, newest first. Results show the tab, time when available, and matching
+text. Searching leaves unread indicators alone. **Ctrl+F** still opens Find.
+
+Click a result or press Enter to select its tab and highlight the line in context. A hit in a collapsed group
+opens it. Up and Down change the selection in the list and step between matches in context. The arrows beside
+the count page through a long list. **Results** returns to the list. **Back to live** resumes following the
+newest line. Closing the search bar while reading a match leaves **Back to live** available.
+
+Search uses the character's retained lines, including restored history, up to 1,000 entries per tab. It skips
+cleared lines and closed tabs and never scans log files. Matching is literal, ignoring ASCII case. The native
+view keeps message identifiers and sends only the requested page to Lua. The chat frame resolves a jump against
+the current tab and the wrapped row heights, so new messages do not change which line a result points to.
+
+For a reproducible preview, use `--ui-demo client-chat-search` for the list, `--ui-demo client-chat-jump` for
+a selected match or `--ui-demo client-chat-settings` to try the checkbox. All three use the Modern pack and
+a sample conversation. Add `--zone skyfire --ui-scale 1` to see the window in a zone.
+
 Open **EQ → UI Managers → Chat Window Manager**, choose it by right-clicking a chat tab or the chat output, or enter
 `/chatmanager`. In the Gamepad pack `/chatmanager` opens its Chat Settings window, which edits the same settings
 ([gamepad.md, Gamepad windows](gamepad.md#gamepad-windows)).
@@ -1910,8 +1933,10 @@ MapViewWnd, MapToolbarWnd and EditLabelWnd (`map.lua`, `maptoolbar.lua`, `editla
 **Map files.** A native `maps/<zone>.hsmap` supplies all four layers in world coordinates (docs/layout.md "Maps"). The text format uses `maps/<zone>.txt` (layer 0) and `<zone>_1.txt`..`_3.txt`, with `L x1, y1, z1,  x2, y2, z2,  r, g, b` and `P x, y, z,  r, g, b,  size,  text_with_underscores` records, named by the zone's short name (EQG zones alike). Map coordinates are (−X, −Y, Z) of the game's spawn axes, i.e. (−world.y, −world.x, z) here.
 
 The file reader finds and parses all four layers together on zone entry, even when the map window is closed, so
-the minimap can use them. A new zone entry, map pack or atlas selection supersedes the previous request. The zone
-name and player marks are available while the layers load. The frame measures label text with the current fonts,
+the minimap can use them. Browsing another zone keeps your layers and any pending read for the minimap.
+Each atlas selection supersedes only the previous browsed map. Returning to your zone reuses its layers.
+A new zone entry or map pack replaces both. The zone name and player marks are available while the layers load.
+The frame measures label text with the current fonts,
 publishes the lines and labels together and refreshes an open search. A late world box changes only the view bounds.
 The editing tools and Save wait for a complete map. If a layer is listed but cannot be read, the other layers stay
 visible. A chat message explains that reopening the map retries the load. A Clear question belongs to the map that

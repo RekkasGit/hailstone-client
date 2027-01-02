@@ -306,6 +306,41 @@ TEST_CASE("loot: /hidecorpses looted mirrors DeleteSpawn to zone_packet_tap when
     CHECK(tapped_deletes == std::vector<std::uint32_t>{corpse});
 }
 
+TEST_CASE("loot: artifact alerts wait for a successful loot reply for this player and corpse") {
+    Rig rig;
+    auto& conn = rig.conn;
+    REQUIRE(rig.to_zone());
+    const auto corpse = add_corpse(conn, 5.0f);
+    REQUIRE(conn.loot(corpse));
+    conn.receive_zone_packet_for_test(money(1));
+    conn.receive_zone_packet_for_test(loot_item_packet(23, "Ordinary"));
+    ItemPacket artifact;
+    artifact.type = kItemPacketLoot;
+    artifact.item.id = 1002;
+    artifact.item.name = "Artifact";
+    artifact.item.slot.type = 0;
+    artifact.item.slot.slot = 24;
+    artifact.item.stack_count = 1;
+    artifact.item.artifact = 1;
+    conn.receive_zone_packet_for_test(encode_item_packet(false, artifact));
+    CHECK_FALSE(conn.take_player_events().artifact_looted);
+    LootItem answer;
+    answer.lootee = corpse;
+    answer.looter = conn.world().player_id;
+    answer.slot = 23;
+    conn.receive_zone_packet_for_test(encode(answer));
+    CHECK_FALSE(conn.take_player_events().artifact_looted);
+    answer.slot = 24;
+    answer.auto_loot = -1;
+    conn.receive_zone_packet_for_test(encode(answer));
+    CHECK_FALSE(conn.take_player_events().artifact_looted);
+    answer.auto_loot = 1;
+    conn.receive_zone_packet_for_test(encode(answer));
+    CHECK(conn.take_player_events().artifact_looted);
+    conn.receive_zone_packet_for_test(encode(answer));
+    CHECK_FALSE(conn.take_player_events().artifact_looted);
+}
+
 TEST_CASE("loot: Loot All waits for every item, then closes the window after the last answer") {
     Rig rig(MockConfig::standard());
     auto& conn = rig.conn;

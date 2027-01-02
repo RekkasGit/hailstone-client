@@ -292,8 +292,9 @@ public:
     ui::TextureNames& texture_names() { return texture_names_; }
     // The display's UI (nullopt: none): the box's Lua UI made with its pack, over the box's UiApi, its fonts built in the
     // box's ImGui context. It draws only the box's windows (app/box_windows.h), on a frame the display asks for
-    // (request_ui_frame) while it is attached; between those it runs no frame. Kept across attaches and connections;
-    // made again when the setup changes. Needs the automation (the UiApi); without it nothing is made.
+    // (request_ui_frame) while it is attached; between those it runs no frame. Kept across attaches; made again
+    // when the setup changes, and with the UiApi at a camp to character select (start_connection). Needs the
+    // automation (the UiApi); without it nothing is made.
     void set_ui(std::optional<BoxUi> ui);
     // Syncs loaded plugins' Lua UI folders (ui/<pack>) into lua_ui_ so add-on windows draw in boxes.
     void sync_plugin_windows();
@@ -351,12 +352,16 @@ private:
     std::uint32_t zone_generation() const { return generation_base_ + (conn_ ? conn_->xtargets().zone : 0); }
     void finish(int code, std::string note);
     void start_automation();
+    void make_lua_ui(); // lua_ui_ from ui_setup_, over the UiApi there is now (set_ui, start_connection)
     void update_ui_host();
     void set_ui_host_hooks(); // (once: what the box's windows call on the client)
     void frame_ui(); // one frame of the box's UI, in its ImGui context
     // The frame just built to the display (attached): the new texture names, ImGui's textures made, changed or let
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
     void send_ui_frame();
+    // What the display wants of this box from now on (its watch, or a camp's detach): the stream's, and on a detach the
+    // body, the windows and their input let go of.
+    void set_watch(net::box::Watch watch);
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
     bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
     // /keypress (AutomationEnv::keypress): a key command by name, tapped (0), held (1) or let go (2); false for a name
@@ -471,6 +476,9 @@ private:
     std::chrono::steady_clock::time_point started_ = std::chrono::steady_clock::now();
     bool play_sent_ = false;
     bool enter_sent_ = false;
+    // Back at character select after a camp, until a character is entered: the display cannot attach (it draws no
+    // character select from a box).
+    bool camped_to_select_ = false;
     // A character to enter once a camp to character select ends (EnterCharacter while in the world); otherwise a camp
     // to character select stays there.
     std::string next_character_;

@@ -53,7 +53,7 @@ float gamepad_option_scale(std::string_view setting) {
         setting == "strafe_threshold")
         return 100.0f;
     if (setting == "camera_speed") return 10.0f;
-    auto names = game::GamepadSettings::names();
+    const auto& names = game::GamepadSettings::names();
     return std::find(names.begin(), names.end(), setting) != names.end() ? 1.0f : 0.0f;
 }
 
@@ -577,7 +577,17 @@ GrassTweaks ClientApp::grass_tweaks() const {
     now.far_end = grass_far_end_;
     now.length = grass_length_;
     now.length_far = grass_length_far_;
+    now.snow = grass_snow_ ? 1 : 0;
     return now;
+}
+
+render::LawnDensity ClientApp::lawn_density(bool modern) const {
+    const auto share = [](int percent) { return static_cast<float>(percent) / 100.0f; };
+    float snowed = 0.0f;
+    // The classic lighting draws no lying snow (shaders/weather.glsl).
+    if (debug_snow_grass_) snowed = 1.0f;
+    else if (grass_snow_ && modern) snowed = render::lawn_snowed(weather_look_.snow);
+    return {share(grass_density_), share(grass_density_far_), snowed};
 }
 
 void ClientApp::apply_grass_tweaks(const GrassTweaks& v) {
@@ -1499,6 +1509,7 @@ void ClientApp::apply_settings() {
     grass_moss_height_ = render::moss_grass_height(config_.get_int("display.grass_moss_height", grass.moss_height));
     grass_length_ = render::grass_length_percent(config_.get_int("display.grass_length", grass.length));
     grass_length_far_ = render::grass_length_percent(config_.get_int("display.grass_length_far", grass.length_far));
+    grass_snow_ = config_.get_int("display.grass_snow", grass.snow) != 0;
     grass_fill_angle_ = render::fill_start_angle(config_.get_int("display.grass_fill_angle", grass.fill_angle));
     grass_full_distance_ = render::grass_full_distance(config_.get_int("display.grass_full_distance", grass.full_distance));
     grass_far_start_ = render::grass_far_start(config_.get_int("display.grass_far_start", grass.far_start));

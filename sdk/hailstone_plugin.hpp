@@ -146,8 +146,8 @@ inline void RemoveAllCommands() {
     commands.clear();
 }
 
-// Whether a typed "/name" would run a command (host->command_exists): HAILSTONE_COMMAND_ADDED,
-// HAILSTONE_COMMAND_GAME or HAILSTONE_COMMAND_NONE. Empty on a client without command_exists.
+// Whether "/name" is a command already (host->command_exists): HAILSTONE_COMMAND_ADDED, HAILSTONE_COMMAND_GAME or
+// HAILSTONE_COMMAND_NONE, which the start of an added command's name is too. Empty on a client without command_exists.
 inline std::optional<int> CommandExists(std::string_view name) {
     if (!HAILSTONE_HOST_HAS(host, command_exists)) return std::nullopt;
     return host->command_exists(host->host, std::string(name).c_str());

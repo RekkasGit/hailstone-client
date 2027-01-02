@@ -404,6 +404,10 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
             scene->set_scene_light(scene_light);
             if (weather_renderer && !waiting) weather.update(seconds, dt, camera);
             const auto& look = weather.look();
+            if (foliage && weather_renderer && opts.modern) {
+                const float density = opts.grass_density / 100.0f;
+                foliage->set_density({density, density, render::lawn_snowed(look.snow)});
+            }
             const auto w = static_cast<int>(width), h = static_cast<int>(height);
             const float phase = opts.moon_phase >= 0.0f ? opts.moon_phase : 0.5f;
             const float blood = std::max(opts.blood_moon, 0.0f);

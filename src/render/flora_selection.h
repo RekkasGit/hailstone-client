@@ -56,7 +56,7 @@ struct FloraPush {
     glm::vec4 time;   // x seconds (wrapped), y the last frame's; the lawn's: z LawnTuning::far_widening, w slope_start
     glm::vec4 lod;    // the lawn's draw: x its blades (LawnLod), y segments, z kLawnCell, w kLawnBladeWidth
     glm::vec4 curve;  // lawn_blades: x kLawnFull, y kLawnNear, z kLawnMid, stretched (curve_); w LawnLook::lean
-    glm::vec4 counts; // lawn_blades: xyz kLawnLods' blades at the grass densities (lawn_lod_blades); w LawnLook::face, and kNativeLawn
+    glm::vec4 counts; // lawn_blades: xyz kLawnLods' blades at the grass densities (lawn_lod_count); w LawnLook::face, and kNativeLawn
 };
 static_assert(sizeof(FloraPush) == 128);
 // Added to FloraPush::counts.w in a native world, for the modern lawn's meadow shading (lawn.vert): past any face (0 to 1).
@@ -101,7 +101,8 @@ public:
     void set_distant(bool show);
     // Helper threads behind the loading screen, and during play while a large backlog catches up (render::FloraHelpers).
     void set_loading(bool loading);
-    // How thick the lawn is, near and far off: kMinGrassDensity .. kMaxGrassDensity (render::LawnDensity).
+    // How thick the lawn is, near and far off: kMinGrassDensity .. kMaxGrassDensity, and the snow lying on it
+    // (render::LawnDensity).
     void set_density(LawnDensity density) { density_ = density; }
     LawnDensity density() const { return density_; }
     // How the lawn looks on slopes and from above.

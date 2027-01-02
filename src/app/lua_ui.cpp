@@ -4425,7 +4425,7 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
                                                       "ChatInfo",        "ChatFontFace",   "ChatFilters",
                                                       "ChatFilterGroups", "ChatTextFilters", "ChatDefaultChannels",
                                                       "ChatTellWindows", "ChatHitModes",    "ChatPage",
-                                                      "ChatTakeFocus",   "ChatLinkColors"};
+                                                      "ChatTakeFocus",   "ChatLinkColors", "ChatSearch", "ChatLocate"};
     for (std::string_view name : kChatReads)
         if (binding == name) return static_cast<Classes>(kGame | kAreaChat);
     if (binding == "ChatManagerState" || binding == "ChatManagerFilters")
@@ -4549,12 +4549,12 @@ std::optional<ui::lua::paint::Classes> hs_read_classes(std::string_view binding)
         "AchievementCompare", "AchievementLink", "AchievementOpen", "AchievementRefresh", "AchievementReward",
         "AddonPolicyAction", "AnswerPluginConsent", "BankSlotClick", "BoxLaunchDo", "BoxSetsDo", "BulkItems",
         "CharacterCreateDo", "CharacterSelectDo", "ChatActivate", "ChatAddTextFilter", "ChatClear", "ChatCloseTab",
-        "ChatCloseWindow", "ChatCombineTabs", "ChatCycleReply", "ChatHistory", "ChatJoinTab", "ChatLink",
+        "ChatCloseWindow", "ChatCombineTabs", "ChatCycleReply", "ChatHistory", "ChatJoinTab", "ChatJump", "ChatLink",
         "ChatManagerAction", "ChatMenu", "ChatNewTab", "ChatNewWindow", "ChatRemoveTextFilter", "ChatReorderTab",
         "ChatSelectTab", "ChatSetAlwaysHere", "ChatSetBubbleSetting", "ChatSetDefault", "ChatSetFilter",
         "ChatSetFont", "ChatSetFontFace", "ChatSetHitMode", "ChatSetTabFlash", "ChatSetTabFlashColor",
         "ChatSetTabScrollbar", "ChatSetTellWindows", "ChatSetTextFiltersOn", "ChatSetTimestamps", "ChatSetTitle",
-        "ChatSetWindowTitle", "ChatSplitTab", "ChatSubmit", "DeleteSpellSet", "EditSpellSet", "EndFind",
+        "ChatSetWindowTitle", "ChatSplitTab", "ChatSubmit", "ChatSubmitDraft", "DeleteSpellSet", "EditSpellSet", "EndFind",
         "ExtensionInvokeAction", "ExtensionRegisterAction", "ExtensionRegisterSection", "ExtensionRemove",
         "FindMapLocation", "FindNpcPath", "FindNpcTarget", "FindNpcWalk", "HotBarMenu", "HotBarSetPaging",
         "HotBarSetSetting", "HotBarSwapActions", "ItemDisplayTransfer", "ItemExpTransferConfirm",

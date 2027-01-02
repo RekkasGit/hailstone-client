@@ -314,6 +314,8 @@ shows the threads' counts and any save still made on the frame's thread.
 
 Modern saves **Full right-click menus** in the character's `UI.ini` under `[ChatManager]`. With
 `FullContextMenus=1`, chat tabs and output offer the full menu. A missing key or `0` gives the short menu.
+The same section stores **Show search button** for Modern and Gamepad. `ShowSearchButton=0` hides it in
+all chat windows. A missing key or `1` shows it.
 
 ### Shared archive memory
 
@@ -368,6 +370,9 @@ and hash counts (mapped bytes are address space, not resident memory). Design an
 
 From entering the world until leaving it (camp, logout, a lost connection), a character plays with its own
 `servers/<profile>/characters/<world>/<character>/hailstone.ini` (`Config::attach_character`).
+
+Controller bindings and [vibration settings](gamepad.md#controller-vibration) follow the character in
+`gamepad.*`. Both interface packs use the same settings. Gameplay alerts start disabled.
 
 Click casting saves `click_cast.enabled` (off by default), `click_cast.group` and `click_cast.raid`
 (both on by default) in that file. `click_cast.bindings` lists comma-separated `button:modifiers:spellID`

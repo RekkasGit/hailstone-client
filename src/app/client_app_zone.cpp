@@ -1085,7 +1085,13 @@ void ClientApp::enter_zone() {
             if (!showing_box()) ui_api_->set_layout_read_only(false); // (a box's changes dropped, not written)
             ui_api_->load_layout(defaults ? *defaults : std::filesystem::path(), files.ui_ini(),
                                  seed ? *seed : std::filesystem::path());
-            if (showing_box()) ui_api_->set_layout_read_only(true);
+            if (showing_box()) {
+                ui_api_->set_layout_read_only(true);
+                // The chat windows too are this copy's now, in place of the box's layout where that came first (a
+                // slow zone load): taken again at the next frame (update_box_windows), which routes the box's lines
+                // and the history just read by it. Without that they stayed in the main window, or in no tab at all.
+                box_chat_layouts_ = 0;
+            }
             // CDisplay::InitGameUI: the story window when there is a new story and Automatic is on, above level 1.
             if (conn_->player_status().level > 1) ui_api_->activate_window("StoryWnd", 0);
             // Hailstone: a character with no layout of its own yet is offered another character's (the layout copy
@@ -1450,6 +1456,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "grass_moss_height") return grass_moss_height_;
     if (name == "grass_length") return grass_length_;
     if (name == "grass_length_far") return grass_length_far_;
+    if (name == "grass_snow") return grass_snow_ ? 1 : 0;
     // The Grass preset the sliders match (option_choices "grass_tweaks"), its size Custom.
     if (name == "grass_tweaks") return static_cast<int>(grass_tweak_preset(grass_tweaks()));
     if (auto look = lawn_look_; const float* share = render::lawn_look_option(name, look).share)
@@ -1675,6 +1682,12 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "grass_moss_height") {
         grass_moss_height_ = render::moss_grass_height(value);
         config_.set_int("display.grass_moss_height", grass_moss_height_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "grass_snow") {
+        grass_snow_ = value != 0;
+        config_.set_int("display.grass_snow", grass_snow_ ? 1 : 0); // a number: follow_default_grass compares it as one
         save_config_soon();
         return true;
     }

@@ -677,7 +677,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
     - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
       object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
-    - [ ] First-person items' particles and glows; 3D item previews.
+    - [ ] First-person items' particles and glows.
+    - [x] 3D equipment, Marketplace and Armor Dye previews on Direct3D 12 and OpenGL.
     - [x] Nameplates hidden by depth, pixel by pixel, with Vulkan's `plate_depth` shaders (`rhi::kDepthTestsPlates`,
       docs/graphics.md "Name plates: hidden by geometry"). Checked in game.
     - [x] The fires in the water's planar reflection (Vulkan's `FireRenderer::draw_reflection`; the module's from
@@ -835,6 +836,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     reports one its Options window set (kept for the run). The plugins' EQ menu entries in the box's menu are the box's
     plugins'. A pack-wide setting a box window sets goes to the display, which saves it (`SetPackSetting`). Box tests.
   - [ ] The forwarding table's opcodes still `unknown` (`tools/data/forwarding_rof2.txt`, 288 of 589): check each one's handler and make it `state`, `presentation`, `local` or `sent`. Unknown is forwarded and kept for the whole login, so each costs bandwidth and catch-up size, not correctness.
+- [ ] **A box saves its character's chat history** (docs/research/headless-boxes.md, "Which windows are the box's (decided 2026-12-20)"): nobody writes `chat_history.txt`
+  while a box plays the character. Settle first: the box's ring and the file overlap when a display shows it (each line
+  once), and a whole write at a camp must not cut a longer file to the box's 1000 lines.
 - [ ] A lock between Hailstone windows the client did not start (two copies opened by hand): each still has its own updater and add-on manager on the same `download/` and `addons/` files.
 - [ ] A release job in CI (packages, manifest, signature, upload).
 - [x] **Crash reports of release builds name functions:** release and nightly builds keep their debug information aside (`HAILSTONE_SEPARATE_SYMBOLS`, `release-symbols/<version>/<platform>/`), Linux reports carry the build ID, and `tools/symbolize_crash.py` names their frames (docs/hardening.md "Crash reports from release builds").
@@ -997,6 +1001,10 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [x] [Controller vibration](gamepad.md#controller-vibration) in Modern and Gamepad, including per-event alerts and a test pulse.
+- [ ] Check physical vibration and controller handoff on DualShock 4, DualSense, Xbox, Steam Deck and ROG Ally devices (docs/unknowns.md "Controller vibration").
+- [x] Search chat history across tabs and jump to matching messages in Modern and Gamepad.
+
 - [x] **Keybinding Diagnostics** in both packs. Remap shared shortcuts and repair broken hotbuttons from Options, Help or `/keydiagnostics`.
 
 - [ ] Verify [Vulkan Streamer Mode](graphics.md#streamer-mode-vulkan-only) in OBS across login, zoning, resize,
@@ -1126,10 +1134,10 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Walks across zones (`/travel <zone>`) over the zone lines and zone points.
 - [x] **The map's World view and zone finder** (docs/navigation.md "Zone atlas"; modern pack). Atlas pages zoomed and panned; zones searched by name; another zone's map; routes over the server script's zone links or the zone points learned per server; the exits on the map and "Walk there" through the next zone line. Not tried live.
 - [x] **The World view in the gamepad pack** (docs/gamepad.md "Map"): the atlas pages panned and zoomed with the pad, a cross picking regions and zones, a zone's map and its route, Find a zone on the keys. UI pack test with stand-in atlas pages; not tried live or with a real game folder's atlas.
+- [x] The minimap keeps showing your zone while you browse another zone's map in Modern and Gamepad.
 - [ ] **Zone atlas, open.**
   - Live against a server with the script and a stock one.
   - The route going on by itself after each zone (with `/travel`).
-  - While another zone's map is shown the minimap draws it too (they share the map state).
 - [x] `/stick` (distance, behind, id; the `Stick` TLO), the `LineOfSight` TLO and `Spawn.LineOfSight` (the abilities' own check). Not tried live.
 - [x] **The Find window** (Hailstone's, in place of FindLocationWnd; docs/navigation.md "Find"): the zone's merchants, bankers, guildmasters, other services and the findable list (OP_SendFindableNPCs), as the modern map's Find page and a gamepad window; search, kinds, target, the find path, NPC marks on the map. Not tried live.
 - [x] **Find: the guide path over the client's own mesh** (`app/guide_path.h`), found again as the player strays or the NPC moves; shared terrain support for both trail styles (`game/path_trail.h`). Not tried live.

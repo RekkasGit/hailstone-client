@@ -1,5 +1,5 @@
 -- Minimap: a frame of this UI's own (no stock window), from the gamepad UI's (ui/gamepad/hud.lua). The zone map in a
--- circle around the player (hs.DrawMinimap: the map window's lines, the group, a /find path; what the stock map shows,
+-- circle around the player (hs.DrawMinimap: the current zone's lines, the group, a /find path; what the stock map shows,
 -- no other players or NPCs), the zone's name above it and the game clock below. A click opens the map window (a click
 -- on an NPC's mark targets it, Shift + click walks there: the QoL tab's map clicks), the wheel or + / - zoom, a right
 -- click turns rotation with the player on or off; Alt+right-click the frame's menu (which also has Auto Z and its

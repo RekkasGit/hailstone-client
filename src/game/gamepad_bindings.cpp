@@ -322,6 +322,29 @@ StickMove stick_move(float lx, float ly, float move, float strafe) {
 
 namespace {
 
+struct AlertKeys {
+    std::string_view enabled, intensity;
+};
+
+constexpr AlertKeys alert_keys[] = {
+    {"rumble_health", "rumble_health_intensity"},
+    {"rumble_low_mana", "rumble_low_mana_intensity"},
+    {"rumble_interrupt", "rumble_interrupt_intensity"},
+    {"rumble_fizzle", "rumble_fizzle_intensity"},
+    {"rumble_crowd_control", "rumble_crowd_control_intensity"},
+    {"rumble_attacked", "rumble_attacked_intensity"},
+    {"rumble_group_invite", "rumble_group_invite_intensity"},
+    {"rumble_raid_invite", "rumble_raid_invite_intensity"},
+    {"rumble_tell", "rumble_tell_intensity"},
+    {"rumble_resurrection", "rumble_resurrection_intensity"},
+    {"rumble_level", "rumble_level_intensity"},
+    {"rumble_achievement", "rumble_achievement_intensity"},
+    {"rumble_rare_loot", "rumble_rare_loot_intensity"},
+    {"rumble_group_health", "rumble_group_health_intensity"},
+    {"rumble_fishing", "rumble_fishing_intensity"},
+};
+static_assert(std::size(alert_keys) == kPadAlerts);
+
 struct SettingField {
     std::string_view name;
     float GamepadSettings::* number = nullptr;
@@ -355,12 +378,29 @@ const SettingField* setting_field(std::string_view name) {
 
 void GamepadSettings::load(const Config& config) {
     *this = GamepadSettings{};
+    alerts.intensity = std::clamp(config.get_int("gamepad.rumble_intensity", 100), 0, 100);
+    alerts.hp = std::clamp(config.get_int("gamepad.rumble_hp", 25), 5, 90);
+    alerts.mana = std::clamp(config.get_int("gamepad.rumble_mana", 20), 5, 90);
+    const int preset = config.get_int("gamepad.rumble_preset", 0);
+    if (preset >= 0 && preset <= static_cast<int>(PadPreset::Custom)) alerts.preset = static_cast<PadPreset>(preset);
+    for (std::size_t i = 0; i < kPadAlerts; ++i) {
+        alerts.custom[i] = config.get_bool(std::format("gamepad.{}", alert_keys[i].enabled), alerts.custom[i]);
+        alerts.strengths[i] = std::clamp(config.get_int(std::format("gamepad.{}", alert_keys[i].intensity), 100), 0, 100);
+    }
     for (const auto& f : setting_fields())
         if (auto v = config.get(std::string("gamepad.") + std::string(f.name)))
             if (auto n = parse_float(*v)) set(f.name, *n);
 }
 
 void GamepadSettings::save(Config& config) const {
+    config.set_int("gamepad.rumble_intensity", alerts.intensity);
+    config.set_int("gamepad.rumble_hp", alerts.hp);
+    config.set_int("gamepad.rumble_mana", alerts.mana);
+    config.set_int("gamepad.rumble_preset", static_cast<int>(alerts.preset));
+    for (std::size_t i = 0; i < kPadAlerts; ++i) {
+        config.set_bool(std::format("gamepad.{}", alert_keys[i].enabled), alerts.custom[i]);
+        config.set_int(std::format("gamepad.{}", alert_keys[i].intensity), alerts.strengths[i]);
+    }
     for (const auto& f : setting_fields()) {
         std::string key = std::string("gamepad.") + std::string(f.name);
         if (f.flag) config.set_bool(key, this->*f.flag);
@@ -370,14 +410,49 @@ void GamepadSettings::save(Config& config) const {
 
 std::optional<float> GamepadSettings::get(std::string_view name) const {
     const SettingField* f = setting_field(name);
-    if (!f) return std::nullopt;
+    if (!f) {
+        if (name.starts_with("gamepad.")) name.remove_prefix(8);
+        if (name == "rumble_intensity") return static_cast<float>(alerts.intensity);
+        if (name == "rumble_hp") return static_cast<float>(alerts.hp);
+        if (name == "rumble_mana") return static_cast<float>(alerts.mana);
+        if (name == "rumble_preset") return static_cast<float>(alerts.preset);
+        for (std::size_t i = 0; i < kPadAlerts; ++i) {
+            if (name == alert_keys[i].enabled) return alerts.enabled(i) ? 1.0f : 0.0f;
+            if (name == alert_keys[i].intensity) return static_cast<float>(alerts.strengths[i]);
+        }
+        return std::nullopt;
+    }
     return f->flag ? (this->*f->flag ? 1.0f : 0.0f) : this->*f->number;
 }
 
 bool GamepadSettings::set(std::string_view name, float value) {
     const SettingField* f = setting_field(name);
     // NaN would pass std::clamp and be saved to hailstone.ini; an infinity is no setting either.
-    if (!f || !std::isfinite(value)) return false;
+    if (!std::isfinite(value)) return false;
+    if (!f) {
+        if (name.starts_with("gamepad.")) name.remove_prefix(8);
+        const int percent = static_cast<int>(std::round(std::clamp(value, 0.0f, 100.0f)));
+        if (name == "rumble_reset" && value == 1) {
+            rumble = true;
+            alerts = {};
+        } else if (name == "rumble_intensity") alerts.intensity = percent;
+        else if (name == "rumble_hp") alerts.hp = std::clamp(percent, 5, 90);
+        else if (name == "rumble_mana") alerts.mana = std::clamp(percent, 5, 90);
+        else if (name == "rumble_preset") {
+            if (value < 0 || value > static_cast<float>(PadPreset::Custom) || value != std::round(value)) return false;
+            alerts.preset = static_cast<PadPreset>(percent);
+        } else {
+            for (std::size_t i = 0; i < kPadAlerts; ++i) {
+                if (name != alert_keys[i].enabled && name != alert_keys[i].intensity) continue;
+                alerts.customize();
+                if (name == alert_keys[i].enabled) alerts.custom[i] = value != 0;
+                else alerts.strengths[i] = percent;
+                return true;
+            }
+            return false;
+        }
+        return true;
+    }
     if (f->flag) this->*f->flag = value != 0.0f;
     else this->*f->number = std::clamp(value, f->lo, f->hi);
     return true;
@@ -387,6 +462,11 @@ const std::vector<std::string_view>& GamepadSettings::names() {
     static const std::vector<std::string_view> n = [] {
         std::vector<std::string_view> v;
         for (const auto& f : setting_fields()) v.push_back(f.name);
+        v.insert(v.end(), {"rumble_intensity", "rumble_hp", "rumble_mana", "rumble_preset"});
+        for (const auto& keys : alert_keys) {
+            v.push_back(keys.enabled);
+            v.push_back(keys.intensity);
+        }
         return v;
     }();
     return n;

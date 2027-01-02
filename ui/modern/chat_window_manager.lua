@@ -222,6 +222,7 @@ local function setting(action, value, before, description)
   local inverse = action == "text-add" and "text-remove" or action == "text-remove" and "text-add" or action
   remember(description, function()
     if action == "full-menus" and state.fullMenus ~= value then return false end
+    if action == "search-button" and state.showSearchButton ~= value then return false end
     if action == "text-enabled" and state.textEnabled ~= value then return false end
     if action == "tells" and state.tells ~= value then return false end
     return API.chat.ManagerAction(inverse, 0, 0, before)
@@ -777,19 +778,29 @@ end
 
 local function globalPage(x, y, w)
   local s = scale
-  rect(x, y, w, 104 * s, panel, 4)
-  outline(x, y, w, 104 * s, border, 4)
+  rect(x, y, w, 130 * s, panel, 4)
+  outline(x, y, w, 130 * s, border, 4)
   local group = OptionContributions.Collect()["setting:use_tell_windows"]
   local tells = check("Use Tell Windows", state.tells, x + 12 * s, y + 12 * s, group and group.disabled)
   if tells ~= nil then setting("tells", tells, state.tells, tells and "Tell windows on" or "Tell windows off") end
   local width, right = (w - 36 * s) / 2, x + w / 2 + 6 * s
+  if state.showSearchButton ~= nil then
+    local show = check("Show search button", state.showSearchButton, right, y + 12 * s)
+    if ui.IsItemHovered() then ui.SetTooltip("You can still right-click the chat output and choose Search chat...") end
+    if show ~= nil then
+      setting("search-button", show, state.showSearchButton, show and "Search button shown" or "Search button hidden")
+    end
+  end
   label(x + 12 * s, y + 47 * s, "Melee hit reports")
   label(right, y + 47 * s, "Spell hit reports")
   local melee = combo("##melee reports", (state.melee or 0) + 1, hitModes, nil, x + 12 * s, y + 65 * s, width)
   if melee then changeReports("melee", melee - 1) end
   local spell = combo("##spell reports", (state.spells or 0) + 1, hitModes, nil, right, y + 65 * s, width)
   if spell then changeReports("spells", spell - 1) end
-  y = y + 116 * s
+  local note = state.fullMenus and "Right-click a chat tab for filters, hit modes and fonts."
+    or "Turn on Full right-click menus below for filters, hit modes and fonts."
+  clippedLabel(x + 12 * s, y + 102 * s, w - 24 * s, 22 * s, note, muted)
+  y = y + 142 * s
   if group then
     at(x + 12 * s, y)
     ui.PushTextWrapPos()
@@ -900,11 +911,6 @@ local function content(x, y, w, h)
         bottom = textFilters(dx+18*s,dy+52*s,dw)
       else
         bottom = drawDetail(dx+18*s,dy+14*s,dw)
-        if selectedKind == "global" then
-          local note = state.fullMenus and "Right-click a chat tab for filters, hit modes and fonts."
-              or "Turn on Full right-click menus below for filters, hit modes and fonts."
-          clippedLabel(dx+200*s,dy+66*s,dw-200*s,22*s,note,muted)
-        end
       end
       at(dx,bottom+11*s)
       ui.Dummy(1,1)

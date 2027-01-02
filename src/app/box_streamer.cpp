@@ -161,6 +161,12 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     flush(now, own);
 }
 
+void BoxStreamer::clear_chat() {
+    // The stream epoch survives a camp, so keep numbering lines across characters.
+    for (auto& ring : chat_ring_) ring.clear();
+    chat_pending_.clear();
+}
+
 void BoxStreamer::chat(net::ChatEvent line) {
     const std::uint64_t number = ++chat_number_;
     auto& ring = chat_ring_[static_cast<std::size_t>(line.kind)];
@@ -224,6 +230,14 @@ void BoxStreamer::request_attach() {
     h.epoch = opt_.epoch;
     h.zone_generation = generation_;
     opt_.send(net::box::encode_attach_request(h)); // (no sequence of the stream's spent: it is not one of its messages)
+}
+
+void BoxStreamer::request_detach() {
+    if (!opt_.send) return;
+    net::box::Header h;
+    h.epoch = opt_.epoch;
+    h.zone_generation = generation_;
+    opt_.send(net::box::encode_detach_request(h)); // (as the attach request: no sequence spent)
 }
 
 void BoxStreamer::flush(Clock::time_point now, const net::box::OwnState& own) {

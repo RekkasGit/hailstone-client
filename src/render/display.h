@@ -42,6 +42,8 @@ struct FrameTarget {
     const rhi::Particles* particles = nullptr; // the particle layers' streams (render/particle_build.h), borrowed
     rhi::Hud hud{}; // the HUD kept between repaints (ui::ImGuiLayer::render), with a module that caches it
     float clear[4]{0, 0, 0, 1};
+    std::array<rhi::Preview, rhi::Preview::kMax> previews{};
+    std::uint32_t preview_count = 0;
 };
 
 // One device for the lifetime of the window. A restart preserves this object

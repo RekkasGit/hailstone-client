@@ -589,6 +589,7 @@ add_library(hailstone_engine STATIC
   src/game/spell_display.cpp
   src/game/spell_slot_colors.cpp
   src/game/targeting.cpp
+  src/game/gamepad_alerts.cpp
   src/game/gamepad_bindings.cpp
   src/game/clicks.cpp
   src/game/zoning.cpp
@@ -972,6 +973,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_gamepad.cpp
   src/app/lua_ui_exchange.cpp
   src/app/gamepad.cpp
+  src/app/gamepad_alerts.cpp
   src/game/mechanics/hit_by_spell.cpp
   src/game/mechanics/cast_spell.cpp
   src/game/mechanics/switches.cpp
@@ -2441,7 +2443,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/click_intent_test.cpp
     tests/iso_occlusion_test.cpp
     tests/gamepad_advinv_test.cpp
+    tests/gamepad_alerts_test.cpp
     tests/gamepad_bindings_test.cpp
+    tests/gamepad_device_test.cpp
+    tests/gamepad_events_test.cpp
     tests/gamepad_chat_test.cpp
     tests/gamepad_options_test.cpp
     tests/gamepad_alpha_test.cpp

@@ -53,6 +53,7 @@ struct Resource {
     rhi::BufferKind kind = rhi::BufferKind::Vertex;
     std::uint64_t native = 0;
     bool material = false;
+    bool preview = false;
     std::uint32_t lowest = 0, highest = 0;
     assets::Image image; // Renderer::image's, its levels in place of `data`
 };
@@ -222,7 +223,10 @@ struct Renderer::State {
     }
 
     static void upload(rhi::Device& target, Resource& r, rhi::Error& error) {
-        if (!r.image.mips.empty()) {
+        if (r.preview) {
+            if (!target.preview_texture) throw std::runtime_error("Renderer has no preview targets");
+            r.native = target.preview_texture(target.self, r.width, r.height, error).id;
+        } else if (!r.image.mips.empty()) {
             upload_image(target, r, error);
         } else if (r.material && target.mipped_texture && (r.width > 1 || r.height > 1)) {
             // Use the same linear-light filter and cutout coverage as full Vulkan.
@@ -346,11 +350,21 @@ struct Renderer::State {
     }
 
     // The characters' parts and textures, as the device names them, after the checks present made.
-    rhi::Actors actor_commands{};
-    std::vector<rhi::ActorPart> actor_parts;
-    std::vector<rhi::Texture> actor_textures;
-    const rhi::Actors* record(const rhi::Actors* actors) {
+    struct View {
+        rhi::Actors actors{};
+        std::vector<rhi::ActorPart> parts;
+        std::vector<rhi::Texture> actor_textures;
+        rhi::Particles particles{};
+        std::vector<rhi::Texture> particle_textures;
+    };
+    View world;
+    std::array<View, rhi::Preview::kMax> preview_views;
+    std::array<rhi::Preview, rhi::Preview::kMax> preview_commands;
+    const rhi::Actors* record(View& view, const rhi::Actors* actors) {
         if (!actors || !actors->part_count) return nullptr;
+        auto& actor_commands = view.actors;
+        auto& actor_parts = view.parts;
+        auto& actor_textures = view.actor_textures;
         actor_commands = *actors;
         actor_parts.assign(actors->parts, actors->parts + actors->part_count);
         for (auto& part : actor_parts) {
@@ -409,7 +423,7 @@ struct Renderer::State {
         }
         for (std::uint32_t i = 0; i < a.texture_count; ++i) {
             const auto it = resources.find(a.textures[i].id);
-            if (it == resources.end() || !it->second.width) return false;
+            if (it == resources.end() || !it->second.width || it->second.preview) return false;
         }
         for (std::uint32_t i = 0; i < a.part_count; ++i) {
             const auto& part = a.parts[i];
@@ -543,10 +557,10 @@ struct Renderer::State {
 
     // The objects' parts, buffers and textures, as the device names them, after the checks present made.
     // The particles' textures, as the device names them (the vertices and runs go as they are).
-    rhi::Particles particle_commands{};
-    std::vector<rhi::Texture> particle_textures;
-    const rhi::Particles* record(const rhi::Particles* particles) {
+    const rhi::Particles* record(View& view, const rhi::Particles* particles) {
         if (!particles || !particles->stream_count) return nullptr;
+        auto& particle_commands = view.particles;
+        auto& particle_textures = view.particle_textures;
         particle_commands = *particles;
         particle_textures.assign(particles->textures, particles->textures + particles->texture_count);
         for (auto& texture : particle_textures) texture.id = resources.at(texture.id).native;
@@ -580,7 +594,7 @@ struct Renderer::State {
         }
         for (std::uint32_t i = 0; i < p.texture_count; ++i) {
             const auto it = resources.find(p.textures[i].id);
-            if (it == resources.end() || !it->second.width) return false;
+            if (it == resources.end() || !it->second.width || it->second.preview) return false;
         }
         return valid_slots(p);
     }
@@ -861,6 +875,16 @@ rhi::Texture Renderer::texture(std::uint32_t width, std::uint32_t height, std::s
     r.data.assign(rgba.begin(), rgba.end());
     return {state_->add(std::move(r))};
 }
+rhi::Texture Renderer::preview_texture(std::uint32_t width, std::uint32_t height) {
+    using P = rhi::Preview;
+    if (width < P::kMinSize || height < P::kMinSize || width > P::kMaxSize || height > P::kMaxSize)
+        throw std::invalid_argument("Invalid preview size");
+    Resource r;
+    r.width = width;
+    r.height = height;
+    r.preview = true;
+    return {state_->add(std::move(r))};
+}
 rhi::Texture Renderer::material_texture(std::uint32_t width, std::uint32_t height, std::span<const std::byte> rgba) {
     if (rgba.size() != image_bytes(width, height)) throw std::invalid_argument("Invalid renderer material size");
     Resource r;
@@ -914,7 +938,7 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
                        const float (&clear)[4], std::span<std::uint8_t> capture, const rhi::Effects* effects,
                        const rhi::Rings* rings, const rhi::Flora* flora, const rhi::Actors* actors,
                        const rhi::Zone* zone, const rhi::Objects* objects, const rhi::Particles* particles,
-                       const rhi::Hud& hud) {
+                       const rhi::Hud& hud, std::span<const rhi::Preview> previews) {
     auto& s = *state_;
     // A frame that was not drawn (no surface, refused, lost) leaves the atlas without what the host planned for it.
     struct Drawn {
@@ -997,6 +1021,18 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         throw std::invalid_argument("Invalid renderer objects");
     if (particles && particles->stream_count && (!draws_particles() || !s.valid(*particles, draws.size())))
         throw std::invalid_argument("Invalid renderer particles");
+    if (previews.size() > rhi::Preview::kMax) throw std::invalid_argument("Too many renderer previews");
+    for (std::size_t i = 0; i < previews.size(); ++i) {
+        const auto& p = previews[i];
+        const auto it = s.resources.find(p.target.id);
+        if (it == s.resources.end() || !it->second.preview || p.width != it->second.width ||
+            p.height != it->second.height ||
+            (p.actors && (!draws_actors() || !s.valid(*p.actors, 0, nullptr))) ||
+            (p.particles && (!draws_particles() || !s.valid(*p.particles, 0))))
+            throw std::invalid_argument("Invalid renderer preview");
+        for (std::size_t j = 0; j < i; ++j)
+            if (previews[j].target.id == p.target.id) throw std::invalid_argument("Duplicate preview target");
+    }
     if (hud.mode != rhi::kHudDirect) {
         // The HUD's draws are UI overlays, and so is everything after them (the live foreground).
         bool valid = caches_hud() && hud.mode <= rhi::kHudReuse && hud.first <= draws.size() &&
@@ -1077,10 +1113,21 @@ bool Renderer::present(std::uint32_t width, std::uint32_t height, std::span<cons
         s.record(draws);
         frame.draws = s.commands.data();
         frame.flora = s.record(flora);
-        frame.actors = s.record(actors);
+        frame.actors = s.record(s.world, actors);
         frame.zone = s.record(zone);
         frame.objects = s.record(objects);
-        frame.particles = s.record(particles);
+        frame.particles = s.record(s.world, particles);
+        // Translate on every attempt. Restart preserves the UI handles, but replaces all native resources.
+        for (std::size_t i = 0; i < previews.size(); ++i) {
+            auto& view = s.preview_views[i];
+            auto& p = s.preview_commands[i];
+            p = previews[i];
+            p.target.id = s.resources.at(p.target.id).native;
+            p.actors = s.record(view, p.actors);
+            p.particles = s.record(view, p.particles);
+        }
+        frame.preview_count = static_cast<std::uint32_t>(previews.size());
+        if (!previews.empty()) frame.previews = s.preview_commands.data();
         // The lamp cache asked for (ask_lamp_read), this present's alone, and a read the module gives back.
         rhi::LampRead lamp_read{};
         if (s.lamp_ask) {

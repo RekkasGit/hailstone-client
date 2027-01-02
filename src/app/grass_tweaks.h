@@ -47,6 +47,7 @@ struct GrassTweaks {
     int slope_fade_length = 120;// units
     int fill_size = 100;       // percent
     int fill_zoom = 16;        // units
+    int snow = 1;              // 0 off: lying snow leaves the grass as it is
     bool operator==(const GrassTweaks&) const = default;
 };
 
@@ -55,7 +56,7 @@ struct GrassTweakField {
     int GrassTweaks::* value;
 };
 // Every slider, in the order grass_tweaks_text writes them: a new one goes last.
-inline constexpr std::array<GrassTweakField, 27> kGrassTweakFields{{
+inline constexpr std::array<GrassTweakField, 28> kGrassTweakFields{{
     {"grass_density", &GrassTweaks::density},
     {"grass_full_distance", &GrassTweaks::full_distance},
     {"grass_slope_limit", &GrassTweaks::slope_limit},
@@ -83,6 +84,7 @@ inline constexpr std::array<GrassTweakField, 27> kGrassTweakFields{{
     {"grass_slope_fade_length", &GrassTweaks::slope_fade_length},
     {"grass_fill_size", &GrassTweaks::fill_size},
     {"grass_fill_zoom", &GrassTweaks::fill_zoom},
+    {"grass_snow", &GrassTweaks::snow},
 }};
 
 // The finer ones among them, which reach the renderer together (lawn_tuning), each with the least and most it takes.
@@ -126,7 +128,7 @@ struct GrassTweakPreset {
 inline constexpr std::array<GrassTweakPreset, 2> kGrassTweakPresets{{
     {"Default", GrassTweaks{}},
     {"Old", GrassTweaks{100, 40, 45, 0, 130, 0, 0, 45, 0, 100, 100, 20, 100, 90, 400, 100, 100,
-                        1, 280, 1, 250, 100, 100, 20, 120, 100, 16}},
+                        1, 280, 1, 250, 100, 100, 20, 120, 100, 16, 1}},
 }};
 
 // The dropdown's entry for `values`: the first preset they match, else kGrassTweakPresets.size() (Custom).

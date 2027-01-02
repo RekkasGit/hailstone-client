@@ -190,6 +190,8 @@ local function drawPieces(p, onLink, sel, line)
   end
   local m, hovered, hoverColor = 0, nil, nil
   local track = sel and sel.active
+  local mark = sel and sel.match
+  if mark and line ~= mark.line then mark = nil end
   local backgrounds = p.backgrounds
   for i = 1, n, 6 do
     if i > 1 and not p[i + 3] then ui.SameLine(0, 0) end
@@ -199,6 +201,23 @@ local function drawPieces(p, onLink, sel, line)
       local x, y = ui.GetCursorScreenPos()
       local h = sel and sel.lineH or select(2, ui.CalcTextSize(piece))
       ui.DrawRectFilled(x, y, x + p[i + 5], y + h, bg[1], bg[2], bg[3], 1, 2)
+    end
+    if mark then
+      local off, w = p[i + 4], p[i + 5]
+      if off < mark.last and off + #piece > mark.first then
+        local x, y = ui.GetCursorScreenPos()
+        local bottom = y + sel.lineH
+        if i == 1 or p[i + 3] then
+          ui.DrawRectFilled(x, y, x + mark.width, bottom, 1, 0.72, 0.23, 0.15)
+          ui.DrawRectFilled(x, y, x + 2, bottom, 1, 0.76, 0.30, 1)
+        end
+        local a, b = mark.lo - off, mark.hi - off
+        if b > 0 and a < #piece then
+          local x0 = a > 0 and x + measure(piece:sub(1, a)) or x
+          local x1 = b < #piece and x + measure(piece:sub(1, b)) or x + w
+          ui.DrawRectFilled(x0, y, x1, bottom, 1, 0.68, 0.10, 0.38, 2)
+        end
+      end
     end
     if track then
       local px, py = ui.GetCursorScreenPos()
@@ -325,6 +344,45 @@ local function rowStep(key)
   return stepH
 end
 
+-- The search target is a logical message. A group is one parsed line with hard breaks,
+-- and a long message may wrap over more rows than the viewport can show.
+function stml.ChatMatch(view, index, hit, query, width, key)
+  local l = view.lines[index]
+  if not l then return nil end
+  local text, first = textselect.LineText(l), 0
+  for _ = 1, hit.part do
+    first = text:find("\n", first + 1, true)
+    if not first then return nil end
+  end
+  local group = false
+  for _, seg in ipairs(l) do
+    if type(seg[3]) == "table" and seg[3][1] == CHAT_GROUP_LINK then group = true; break end
+  end
+  local last = group and text:find("\n", first + 1, true) or #text + 1
+  -- The original hit excludes the optional timestamp. Match the message first
+  -- so that a search for a number doesn't end up highlighting the clock.
+  local start = text:find(hit.text, math.max(first + 1, last - #hit.text), true)
+  local lo, hi
+  if start and start < last then
+    lo = start + hit.start - 1
+    hi = lo + #query - 1
+  else
+    lo, hi = text:lower():find(query:lower(), first + 1, true)
+  end
+  if not lo or lo >= last then lo, hi = first + 1, first end
+  if l.wrapKey ~= key or l.wrapWidth ~= width then
+    l.wrap = wrap(l, width, l.wrap or {})
+    l.wrapKey, l.wrapWidth = key, width
+  end
+  local row = 0
+  for i = 7, #l.wrap, 6 do
+    if l.wrap[i + 4] >= lo then break end
+    if l.wrap[i + 3] then row = row + 1 end
+  end
+  return { line = index + (view.dropped or 0), first = first, last = last - 1,
+    lo = lo - 1, hi = hi, width = width, offset = (row + 0.5) * (rowStep(key) or view.sel.lineH) }
+end
+
 -- The total height of view's lines, as far as known: a line not measured for key counts one row, the row step when
 -- rowStep knows it for key, else rowH (the caller's estimate). chat.lua decides its scroll bar with it before the child
 -- begins.
@@ -381,6 +439,9 @@ function stml.DrawLines(view, width, viewH, key, onLink, sel)
     end
     local i = lo
     if i > 1 then ui.SetCursorPos(x0, y0 + cum[i]) end
+    -- Switching from a scrolled long tab can leave every row above the viewport
+    -- until ImGui applies the new scroll. Submit the end of the short tab too.
+    if i > n then ui.Dummy(0, 0); return end
     local y = y0 + cum[i]
     while i <= n and y <= top + viewH + 40 do
       local l = lines[i]

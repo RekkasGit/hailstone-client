@@ -908,6 +908,8 @@ update. On a profile with no saved choice, use `/autosplit on` or `/autosplit of
 
 `move_money` (32-bit wrapping):
 
+- Hailstone rejects negative amounts before touching balances, the cursor or the UI. The original can
+  change local balances without sending a packet for these inputs. Recorded negative cases check rejection.
 - Conversion (int)10^|dcoin| only with the bank window up.
 - Onto the cursor: it must be free; sound 0x8a plays.
 - To smaller coins the destination gets amount x factor if it stays within 10^9.

@@ -636,6 +636,7 @@ void GameConnection::handle_group(Op op, const AppPacket& p) {
                 send_zone(encode(c));
             } else {
                 group_.inviter = st.pending_inviter;
+                if (!group_.inviter.empty()) presentation_.player_events.group_invite = true;
                 group_.invite_cookie = st.pending_word_148;
                 group_.invite_via_first_opcode = st.follow_with_group_follow;
             }
