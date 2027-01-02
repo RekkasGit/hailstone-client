@@ -19,7 +19,7 @@
 #include <string>
 
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 #include "net/spell_packets.h"
 #include "net/zone_packets.h"

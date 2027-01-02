@@ -29,7 +29,7 @@
 #include "game/server_ext.h"
 #include "game/tradeskill.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/trade_packets.h"
 
 namespace hailstone::app {

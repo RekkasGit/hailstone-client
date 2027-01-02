@@ -1301,6 +1301,7 @@ int lua_managed_frame_open(lua_State* L) {
     });
     if (requested) {
         for (auto& [key, candidate] : ui.managed_frames) candidate.open_requested = &candidate == frame;
+        core::ui_revision::bump(core::ui_revision::Source::Ui);
         frame->arrange_requested = lua_type(L, 2) == LUA_TSTRING && std::string_view(lua_tostring(L, 2)) == "Arrange";
     }
     lua_pushboolean(L, requested);

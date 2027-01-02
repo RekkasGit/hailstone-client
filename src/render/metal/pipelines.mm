@@ -273,7 +273,11 @@ VkResult create_pipelines(VkDevice device, VkPipelineCache, std::uint32_t count,
         VkResult result;
         if constexpr (std::is_same_v<Info, VkComputePipelineCreateInfo>) result = compute(device, infos[i], out + i);
         else result = graphics(device, infos[i], out + i);
-        if (result != VK_SUCCESS) return result;
+        if (result != VK_SUCCESS) {
+            for (std::uint32_t j = 0; j < i; ++j) delete out[j];
+            std::fill_n(out, count, VK_NULL_HANDLE);
+            return result;
+        }
     }
     return VK_SUCCESS;
 }

@@ -92,14 +92,6 @@ bool is_kept_character_file(std::string_view name);
 CharacterFiles character_files(std::string_view profile, std::string_view world, std::string_view character,
                                const std::filesystem::path& servers = platform::servers_dir());
 
-// Builds before the files were kept per world wrote them to servers/<profile>/characters/<character>/. When no
-// world's folder of a character of that name exists yet (the first world it enters) and that older folder holds any
-// of the character's files, they are copied to this world's folder (character_files()), once: the world's folder
-// exists from then on. They are copied into a sibling folder and renamed into place, so a failed copy leaves nothing
-// and is tried again at the next entry. The older folder is left as it was. Returns the number of files copied.
-int adopt_unsorted_character_files(std::string_view profile, std::string_view world, std::string_view character,
-                                   const std::filesystem::path& servers = platform::servers_dir());
-
 // A character's chat settings: chat.ini over the shared defaults. An
 // empty `chat_ini` reads the defaults alone.
 IniFile load_chat_settings(const GameDir& game, const std::filesystem::path& chat_ini);

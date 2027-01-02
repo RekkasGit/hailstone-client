@@ -32,7 +32,7 @@
 //   LocalPlayer_ApplyEnvironmentRegionDamage @0x459860
 //
 // Float math: the functions that follow the original exactly take the x87
-// precision (game/mechanics/fpu.h; in game 24-bit, the default) and round where
+// precision (core/fpu.h; in game 24-bit, the default) and round where
 // the original stores a float; the recorded vectors cover both precisions. The
 // controller runs at 24-bit precision.
 
@@ -46,7 +46,7 @@
 #include <glm/glm.hpp>
 
 #include "game/mechanics/controls.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/mechanics/physics.h"
 
 namespace hailstone::assets {
@@ -370,11 +370,6 @@ FallDamage apply_fall_damage(const FallDamageInput& in, const Fpu& fpu = Fpu{});
 // spawn with a PcClient; a player spawn (type 0) then plays sound 0x73 when
 // it returned 1 or more, else 0x72 (nullopt: no sound).
 std::optional<std::int32_t> fall_sound(bool has_pc, std::uint8_t spawn_type, std::int32_t damage_result);
-
-// A float copied through the FPU: the value a float becomes when the original passes it
-// through the FPU (IHaveFallen's damage argument, SetAccel's immediate
-// target): a signalling NaN comes out quiet.
-float through_fpu(float v);
 
 // LocalPlayer_ApplyEnvironmentRegionDamage @0x459860, once a second: lava
 // (BodyWet 3 or 7) does the zone's lava damage (0xddfc60) less FR / 3, at

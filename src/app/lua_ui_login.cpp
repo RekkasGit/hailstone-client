@@ -18,8 +18,8 @@
 #include "app/ui_input.h"
 #include "game/char_create_look.h"
 #include "game/eq_names.h"
-#include "game/zone_names.h"
-#include "net/game_connection.h"
+#include "assets/zone_names.h"
+#include "connection/game_connection.h"
 #include "net/world_packets.h"
 #include "ui/dev_screens.h"
 

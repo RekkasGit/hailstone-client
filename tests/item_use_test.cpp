@@ -1,4 +1,4 @@
-// Using items (net/game_connection_item_use.cpp): CInvSlot::HandleRButtonUp's request, Handle_OP_ItemVerifyReply's
+// Using items (connection/game_connection_item_use.cpp): CInvSlot::HandleRButtonUp's request, Handle_OP_ItemVerifyReply's
 // eating and casting and Cmd_useitem's arguments, against the mock EQEmu. (The NMS plugin's scribe path is tested in
 // its own repository.)
 

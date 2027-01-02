@@ -6,7 +6,7 @@
 #include "game/spells.h"
 #include "net/aa_packets.h"
 #include "net/forwarding.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/notice_packets.h"
 #include "net/opcodes.h"
 #include "net/spell_packets.h"

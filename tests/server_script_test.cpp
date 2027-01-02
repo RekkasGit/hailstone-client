@@ -640,6 +640,42 @@ assert(logged, "the owner is told why")
 )lua");
 }
 
+TEST_CASE("Server script: zone links release both DB connections and each statement on success and failure") {
+    check_run(R"lua(
+local connections, statements, prepared = 0, 0, 0
+local fail = true
+eq.get_rule = function() return -1 end
+Database = setmetatable({Content=1}, {__call=function()
+  assert(connections == 0)
+  connections = connections + 1
+  return {
+    prepare = function()
+      assert(statements == 0)
+      statements, prepared = statements + 1, prepared + 1
+      return {
+        execute = function() end,
+        fetch_hash = function() if fail then error("fetch failed") end end,
+        close = function() statements = statements - 1 end
+      }
+    end,
+    close = function() assert(statements == 0); connections = connections - 1 end
+  }
+end})
+load_script()
+local c = client(1, "Alpha")
+local p = Packet(0x1438, 6)
+p:WriteInt32(0, 0x4c5a5348)
+p:WriteInt16(4, 1)
+local function request() T.handlers[Event.unhandled_opcode]({ self = c, packet = p }) end
+assert(not pcall(request))
+assert(statements == 0 and connections == 0 and prepared == 1)
+fail = false
+request()
+assert(statements == 0 and connections == 0 and prepared == 4)
+assert(c.sent[#c.sent]:GetProtocolOpcode() == 0x1439)
+)lua");
+}
+
 TEST_CASE("Server script: clients fetching different files keep each open, a few at a time") {
     check_run(R"lua(
 add_files(10, 40000)
@@ -661,6 +697,8 @@ for i = 0, 9 do chunk_request(a, id, i, 0) end
 assert(T.open_max == 8, "at most 8 files open: " .. T.open_max)
 chunk_request(a, id, 0, 0)
 assert(T.opens["client_files/f01.bin"] == 2, "the one used longest ago was closed")
+event_encounter_unload({})
+assert(T.open_now == 0, "unload closes all cached client files")
 )lua");
 }
 
@@ -1578,6 +1616,9 @@ T.fail_chmod = nil
 T.fail_replace = true
 management_save(gm, token, 4, { "assets", "player", "off" })
 T.fail_replace = nil
+for path in pairs(T.files) do
+  assert(not path:match("^client_files/%.hailstone%-admin%-.*%.tmp$"), "failed save left " .. path)
+end
 assert(T.files[management_cfg] == original and not T.dirs[management_lock])
 
 local _, changed = management_save(gm, token, 0,

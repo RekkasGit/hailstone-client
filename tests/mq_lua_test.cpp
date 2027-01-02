@@ -619,6 +619,10 @@ missing('eqstr', hs.eqstr(99999999))
     SUBCASE("in game") {
         script += R"lua(
 assert(hs.spawn(10).id == 10 and hs.spell(11).id == 11)
+for _, read in ipairs({hs.spawns, hs.raid, hs.autoskill_list, hs.alt_abilities}) do
+    local first = read()
+    assert(type(first) == 'table' and first ~= read())
+end
 assert(hs.item(24, 0).id == 5001 and hs.buff(1).spell_id == 11)
 )lua";
     }
@@ -1663,7 +1667,9 @@ TEST_CASE("MQ Lua: mq.pickle writes under the config directory and dofile reads 
     h.write("cfg.lua", R"(
 local mq = require('mq')
 mq.pickle('settings/test.lua', {a = 1, b = {'x', 'y'}, name = 'bob'})
-local t = dofile('settings/test.lua')
+local t = dofile([[settings\test.lua]])
+assert(not pcall(mq.pickle, [[..\outside.lua]], {}))
+assert(not loadfile([[..\outside.lua]]))
 print(t.a, t.b[2], t.name)
 print(pcall(mq.pickle, '../outside.lua', {}))
 print(load, io, os.remove, os.exit, os.getenv)
@@ -2363,6 +2369,50 @@ TEST_CASE("MQ commands: /nomodkey, /shiftkey and /ctrlkey parse the line they ru
     CHECK(h.sent.back() == "/tell Groupie x${Me.PctHPs}");
 }
 
+TEST_CASE("MQ commands: /timed cancels an ended caller, changed permissions and old sessions") {
+    Host h;
+    h.write("delay.lua", "local mq = require('mq'); mq.cmd('/timed 2 /who queued'); mq.delay(1000)");
+    REQUIRE(h.scripts->run("delay", {}));
+    h.pulses(1);
+    h.run("/timed 2 /who player");
+    std::vector<std::string> expected{"/who player"};
+    SUBCASE("the caller is still running") { expected.insert(expected.begin(), "/who queued"); }
+    SUBCASE("stop and restart the same script") {
+        REQUIRE(h.scripts->stop("delay"));
+        REQUIRE(h.scripts->run("delay", {}));
+    }
+    SUBCASE("remove and restore permissions") {
+        h.allow_unlisted(plugin::kCapRead);
+        h.scripts->policy_changed({});
+        h.allow_unlisted(plugin::kCapAll);
+        h.scripts->policy_changed({});
+    }
+    SUBCASE("disconnect") { h.hooks.game_state(plugin::kGameStatePreCharSelect); }
+    SUBCASE("server changes without a game state transition") { h.commands->cancel_addon_timers(); }
+    h.clock = 200;
+    h.hooks.pulse();
+    CHECK(h.sent == expected);
+}
+
+TEST_CASE("MQ commands: nested /timed retains the original lifetime and a remote caller cannot defer") {
+    Host h;
+    auto owner = std::make_shared<plugin::CommandLifetime>();
+    {
+        plugin::CallerScope scope(plugin::kCapAll, "local", {}, owner);
+        h.run("/timed 1 /timed 1 /who later");
+    }
+    {
+        plugin::CallerScope scope(plugin::kCapAll, "remote");
+        h.run("/timed 1 /who remote");
+    }
+    h.clock = 100;
+    h.hooks.pulse();
+    owner.reset();
+    h.clock = 200;
+    h.hooks.pulse();
+    CHECK(h.sent.empty());
+}
+
 TEST_CASE("MQ commands: /timed runs its line that many tenths of a second later, expanded then, as its sender") {
     Host h;
     auto tick = [&](std::int64_t ms) {
@@ -2408,10 +2458,11 @@ TEST_CASE("MQ commands: /timed runs its line that many tenths of a second later,
     CHECK(h.printed.back() == "Usage: /timed <deciseconds> <command>");
     tick(1000);
     CHECK(h.sent.size() == 1u);
-    // A script's line runs with the script's permissions, not the player's, however late it runs.
+    // The line runs with the live sender's permissions, even when deferred.
     h.sent.clear();
+    auto owner = std::make_shared<plugin::CommandLifetime>();
     {
-        plugin::CallerScope scope(plugin::kCapRead | plugin::kCapCommands, "probe");
+        plugin::CallerScope scope(plugin::kCapRead | plugin::kCapCommands, "probe", {}, owner);
         h.run("/timed 1 /sit");
         h.run("/timed 1 /who allowed");
     }
@@ -3745,6 +3796,9 @@ print('bind', pcall(mq.bind, '/drybind', function() end))
 print('event', pcall(mq.event, 'e', '#*#', function() end))
 print('window', pcall(mq.imgui.init, 'w', function() end))
 print('pickle', pcall(mq.pickle, 'dry.lua', {a = 1}))
+local actors = require('actors')
+print('register', pcall(actors.register, 'dry', function() end))
+print('send', pcall(actors.send, 'dry'))
 print('ability', pcall(hailstone.use_ability, 'skill', 'Taunt'))
 print('read', mq.TLO.Me.Level())
 )"));
@@ -3754,7 +3808,7 @@ print('read', mq.TLO.Me.Level())
     CHECK(d.lines[1] == "/invoke NULL");
     CHECK(window_actions == 0);
     CHECK(h.sent.empty());
-    for (const char* what : {"bind false", "event false", "window false", "pickle false", "ability false"}) {
+    for (const char* what : {"bind false", "event false", "window false", "pickle false", "ability false", "register false", "send false"}) {
         INFO(what);
         bool refused = false;
         for (const auto& l : h.printed)

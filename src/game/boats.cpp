@@ -6,7 +6,7 @@
 
 #include "game/mechanics/remote_spawns.h"
 #include "game/picking.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/world_state.h"
 
 namespace hailstone::game {

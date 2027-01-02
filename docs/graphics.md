@@ -10,6 +10,9 @@ multi-pass light details are not planned unless a feature needs them. The classi
 On Vulkan devices that support `maintenance4`, the client enables it so shared vertex shaders can supply outputs
 that only some fragment shaders read.
 
+Frame generation and upscaling release partially built GPU resources on failure. Device recovery drops
+outstanding frame recordings, and ray lighting skips surfaces without a usable normal.
+
 ## Windows overlays and capture tools
 
 Before the first frame, Hailstone checks its own process for known 64-bit DLLs from AMD Radeon, Discord,

@@ -1808,7 +1808,11 @@ TEST_CASE("native plugins: another window's answer in the file settles the quest
     REQUIRE(h.plugins->consent());
     h.plugins->recheck_consent();
     REQUIRE(h.plugins->consent()); // nothing answered yet
-    REQUIRE(test::answer_server_plugin(profile, h.file)); // a box set's other Hailstone said yes
+    // A different process writes the answer without changing this process's generation.
+    const auto generation = plugin::plugin_approvals_generation();
+    std::ofstream(profile / plugin::kApprovalsName) << "hailstone-plugin-approvals 1\nallow " << to_hex(h.hash())
+                                                    << " MQ2Example\n";
+    CHECK(plugin::plugin_approvals_generation() == generation);
     h.plugins->recheck_consent();
     CHECK_FALSE(h.plugins->consent());
     CHECK(h.plugins->loaded("MQ2Example"));

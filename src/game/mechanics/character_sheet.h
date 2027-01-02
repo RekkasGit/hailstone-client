@@ -18,7 +18,7 @@
 #include <optional>
 #include <vector>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/server_ext.h"
 #include "net/item_packets.h"
 

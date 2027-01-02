@@ -1,13 +1,15 @@
 #include "platform/private_file.h"
 
+#include "platform/durable_file.h"
+
 #include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <thread>
 #include <system_error>
 
 #if defined(_WIN32)
-#ifndef NOMINMAX
-#define NOMINMAX
-#endif
-#include <windows.h>
+#include "platform/user_security.h"
 #else
 #include <cerrno>
 #include <fcntl.h>
@@ -22,7 +24,9 @@ bool write_private_file(const std::filesystem::path& path, std::string_view text
 #if defined(_WIN32)
     // CREATE_NEW: made here or not at all, never over what is there (no look first and open after, which another
     // process could slip a file or a link in between, as std::filesystem::exists and then std::ofstream did).
-    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
+    detail::UserSecurity user;
+    if (!user.initialize()) return false;
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, &user.attributes, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h == INVALID_HANDLE_VALUE) return false;
     ok = true;
     std::size_t done = 0;
@@ -59,10 +63,31 @@ bool write_private_file(const std::filesystem::path& path, std::string_view text
     return ok;
 }
 
+bool replace_private_file(const std::filesystem::path& path, std::string_view text) {
+    // A status or session file must be private from its first byte, including during replacement.
+    static std::atomic<unsigned> serial{0};
+    auto tmp = path;
+    tmp += ".tmp-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + "-" +
+           std::to_string(serial++);
+    if (!write_private_file(tmp, text)) return false;
+    std::error_code ec;
+    replace_file_synced(tmp, path, ec);
+#ifdef _WIN32
+    // Brief sharing violations while another client reads its peer's status.
+    for (int attempt = 0; ec && attempt < 5; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20 << attempt));
+        replace_file_synced(tmp, path, ec);
+    }
+#endif
+    if (!ec) return true;
+    std::filesystem::remove(tmp, ec);
+    return false;
+}
+
 bool make_private_dir(const std::filesystem::path& path) {
 #if defined(_WIN32)
-    std::error_code ec;
-    return std::filesystem::create_directory(path, ec) && !ec;
+    detail::UserSecurity user;
+    return user.initialize() && CreateDirectoryW(path.c_str(), &user.attributes);
 #else
     return ::mkdir(path.c_str(), S_IRWXU) == 0;
 #endif

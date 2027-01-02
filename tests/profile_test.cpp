@@ -19,7 +19,7 @@
 #include "core/frame_sections.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 #include "render/gpu_timer.h"
 

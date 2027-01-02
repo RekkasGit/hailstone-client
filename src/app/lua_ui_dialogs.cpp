@@ -33,7 +33,7 @@
 #include "game/spell_display.h"
 #include "game/spells.h"
 #include "game/target_indicator.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/spell_packets.h"
 #include "platform/open_folder.h"
 #include "ui/lua/lua_host.h"

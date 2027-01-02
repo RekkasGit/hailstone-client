@@ -16,11 +16,11 @@
 
 #include "assets/regions.h"
 #include "game/collision_callbacks.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/coords.h"
 #include "game/inventory.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/item_packets.h"
 #include "net/zone_packets.h"
 

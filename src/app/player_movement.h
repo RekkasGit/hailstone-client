@@ -43,7 +43,7 @@ struct MovementKeys {
     bool turn_left = false, turn_right = false;
     bool strafe_left = false, strafe_right = false;
     bool jump = false;        // went down this frame
-    bool mouse_look = false;  // __MouseLook (game/mouse_look.h): turn keys strafe
+    bool mouse_look = false;  // __MouseLook (core/mouse_look.h): turn keys strafe
     bool move_down = false;   // CMD_MOVE_DOWN held: sinks while levitating (ProcessControls' 0xddfd78)
     bool both_buttons = false; // 0xddf673: both mouse buttons in mouse look move forward
     std::int32_t camera_index = 0; // CDisplay::cameraType: 0 first person, 6 the wheel-follow (chase) camera

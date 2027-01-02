@@ -20,8 +20,6 @@ std::uint32_t deity_eqstr(std::uint32_t deity);
 
 // Race name, or "Race <id>" for ids not in the table.
 std::string race_name(std::uint32_t race_id);
-// True for the 16 races a player can create (1-12, 128, 130, 330, 522).
-bool is_playable_race(std::uint32_t race_id);
 
 // Class name ("Shadow Knight"), or "Class <id>" for unknown ids. A player class (1-16) and its guildmaster
 // (20-35, "<name> Guildmaster") show the server's name for it where one is set (set_class_name_override), and a

@@ -1,7 +1,7 @@
 #include "app/box_options.h"
 
 #include "game/client_options.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

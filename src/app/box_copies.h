@@ -44,7 +44,7 @@
 #include "net/box_receiver.h"
 #include "app/box_remote_ui.h"
 #include "net/box_stream.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/mirror_session.h"
 
 

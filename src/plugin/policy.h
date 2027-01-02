@@ -102,15 +102,25 @@ using WeakTloCaller = std::weak_ptr<const VerifiedTloCaller>;
 std::optional<WeakTloCaller> caller_tlo_proof();
 bool may_inherit_tlo_proof(const TloCaller& proof);
 
+// A script or plugin owns one token per run and capability set. Delayed commands hold only weak
+// references, including the parent callers that narrowed the command's permissions.
+struct CommandLifetime {};
+using CommandOwners = std::vector<std::weak_ptr<const CommandLifetime>>;
+CommandOwners caller_command_owners();
+
 class CallerScope {
 public:
-    CallerScope(std::uint32_t caps, std::string_view name, WeakTloCaller tlo = {});
+    CallerScope(std::uint32_t caps, std::string_view name, WeakTloCaller tlo = {},
+                std::weak_ptr<const CommandLifetime> owner = {}, std::span<const std::weak_ptr<const CommandLifetime>> inherited = {});
     ~CallerScope();
     CallerScope(const CallerScope&) = delete;
     CallerScope& operator=(const CallerScope&) = delete;
 
 private:
     friend std::optional<WeakTloCaller> caller_tlo_proof();
+    friend CommandOwners caller_command_owners();
+    std::weak_ptr<const CommandLifetime> owner_;
+    std::span<const std::weak_ptr<const CommandLifetime>> inherited_;
     bool active_ = false;
     std::uint32_t prev_caps_ = 0;
     std::string prev_name_;
@@ -132,6 +142,7 @@ private:
     bool active_ = false;
     std::uint32_t prev_caps_ = 0;
     std::string prev_name_;
+    const CallerScope* prev_tlo_scope_ = nullptr;
 };
 // Whether this is the client's thread: the one the program runs on (core/program_thread.h), or a plugin's
 // thread the client's thread is lent to for one host call (ThreadLent).
@@ -300,7 +311,7 @@ inline constexpr QolRuleKey kQolRuleKeys[] = {
 struct Rules {
     bool configured = false; // false: no hailstone.cfg, no rules
     // Before the zone-in's check of the server's files (world login, character select): the rules as the last login
-    // left them (net/server_files.h cached_server_rules). Only files whose capabilities include kCapLogin run; the
+    // left them (connection/server_files.h cached_server_rules). Only files whose capabilities include kCapLogin run; the
     // zone-in's rules replace these.
     bool provisional = false;
     std::filesystem::path dir; // servers/<profile>/ (empty: a login without one)

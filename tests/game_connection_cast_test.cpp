@@ -1,4 +1,4 @@
-// CastSpell over the live adapter (net/game_connection_cast.cpp), against the mock EQEmu: the client's own state
+// CastSpell over the live adapter (connection/game_connection_cast.cpp), against the mock EQEmu: the client's own state
 // answers CastSpell's queries, and only a cast that passes them goes out as OP_CastSpell.
 
 #include <doctest/doctest.h>

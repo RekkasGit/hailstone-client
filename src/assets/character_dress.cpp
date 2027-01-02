@@ -28,10 +28,10 @@
 #include "assets/object_animation.h"
 #include "assets/texture_overrides.h"
 #include "core/log.h"
-#include "game/actor_look.h"
-#include "game/appearance.h"
-#include "game/appearance_data.h"
-#include "game/race_models.h"
+#include "assets/actor_look.h"
+#include "assets/model_appearance.h"
+#include "assets/appearance_data.h"
+#include "assets/race_models.h"
 
 namespace hailstone::assets {
 

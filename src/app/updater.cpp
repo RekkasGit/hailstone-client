@@ -13,6 +13,7 @@
 #include "core/atomic_file.h"
 #include "core/config.h"
 #include "core/log.h"
+#include "core/path_utf8.h"
 #include "core/version.h"
 #include "platform/crash_log.h"
 #include "platform/thread_name.h"
@@ -304,11 +305,12 @@ void Updater::run_download() {
     for (const auto& p : wanted) {
         const fs::path file = dir / p.file;
         if (!package_file_ok(file, p)) {
-            const fs::path part = dir / (p.file + ".part");
+            DownloadPart staging(file);
+            const auto& part = staging.path();
             std::ofstream out(part, std::ios::binary | std::ios::trunc);
             if (!out) {
                 s.state = UpdateState::Failed;
-                s.error = "cannot write " + part.string();
+                s.error = "cannot write " + path_utf8(part);
                 set(s);
                 return;
             }
@@ -338,8 +340,7 @@ void Updater::run_download() {
                 [this] { return cancel_.load(); });
             out.close();
             if (cancel_) return;
-            if (!got.ok || !package_file_ok(part, p)) {
-                fs::remove(part, ec);
+            if (!out || !got.ok || !package_file_ok(part, p)) {
                 s.state = UpdateState::Failed;
                 s.error = got.ok      ? p.file + " did not match the manifest"
                           : too_large ? p.file + " is larger than the manifest says"
@@ -348,10 +349,9 @@ void Updater::run_download() {
                 set(s);
                 return;
             }
-            fs::rename(part, file, ec);
-            if (ec) {
+            if (!staging.publish(ec)) {
                 s.state = UpdateState::Failed;
-                s.error = "cannot keep " + file.string() + ": " + ec.message();
+                s.error = "cannot keep " + path_utf8(file) + ": " + ec.message();
                 set(s);
                 return;
             }

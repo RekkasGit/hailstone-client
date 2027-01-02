@@ -1058,7 +1058,7 @@ void BoxLogin::update() {
     if (streamer_) {
         const auto now = BoxStreamer::Clock::now();
         const net::box::OwnState own = own_state(); // (once a pass)
-        if (std::exchange(resync_pending_, false)) {
+        if (catchup_.complete() && std::exchange(resync_pending_, false)) {
             // The catch-up: the log, then what only the live state gives right (app/box_streamer.h).
             std::vector<net::box::StreamPacket> packets = catchup_.packets();
             if (conn_) {
@@ -2406,8 +2406,8 @@ void BoxLogin::update_connection() {
         if (!enter_sent_ && !character_.empty()) {
             enter_sent_ = true;
             const auto& chars = conn_->characters();
-            const bool here = std::any_of(chars.begin(), chars.end(), [&](const auto& c) { return c.name == character_; });
-            if (here) conn_->enter_world(character_);
+            const auto here = std::find_if(chars.begin(), chars.end(), [&](const auto& c) { return iequals(c.name, character_); });
+            if (here != chars.end()) conn_->enter_world(here->name);
             else note_ = character_ + " is not on this account.";
         }
         break;

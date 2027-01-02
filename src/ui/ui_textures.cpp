@@ -227,6 +227,10 @@ template <typename Map> void scan_grids(const std::string& text, Map& out) {
                     f.y = to_int(tag_text(*loc, "Y", 0, loc->size()));
                     f.w = to_int(tag_text(*size, "CX", 0, size->size()));
                     f.h = to_int(tag_text(*size, "CY", 0, size->size()));
+                    f.valid_metadata = frame_integer(tag_text(*loc, "X", 0, loc->size())) &&
+                        frame_integer(tag_text(*loc, "Y", 0, loc->size())) &&
+                        frame_integer(tag_text(*size, "CX", 0, size->size())) &&
+                        frame_integer(tag_text(*size, "CY", 0, size->size()));
                     g.frames.push_back(std::move(f));
                 }
                 frames = fend;
@@ -716,14 +720,10 @@ std::optional<UiTextures::AnimationImage> UiTextures::animation_cell(std::string
         const Frame& f = g.frames[static_cast<std::size_t>(c->sheet - 1)];
         if (!valid_animation_reference(f)) return std::nullopt;
         const Texture* t = game_file("uifiles/default/" + f.file);
-        if (!t || t->width <= 0 || t->height <= 0) return std::nullopt;
-        Cell out;
-        out.id = t->id;
-        out.u0 = static_cast<float>((static_cast<double>(f.x) + c->x) / t->width);
-        out.v0 = static_cast<float>((static_cast<double>(f.y) + c->y) / t->height);
-        out.u1 = static_cast<float>((static_cast<double>(f.x) + c->x + g.cell_w) / t->width);
-        out.v1 = static_cast<float>((static_cast<double>(f.y) + c->y + g.cell_h) / t->height);
-        return AnimationImage{out, g.cell_w, g.cell_h};
+        if (!t || c->x < 0 || c->y < 0 || c->x > f.w - g.cell_w || c->y > f.h - g.cell_h ||
+            f.x > t->width - g.cell_w || c->x > t->width - g.cell_w - f.x ||
+            f.y > t->height - g.cell_h || c->y > t->height - g.cell_h - f.y) return std::nullopt;
+        return ui_animation_crop(*t, {f.file, f.x + c->x, f.y + c->y, g.cell_w, g.cell_h});
     }
     if (cell >= 0) {
         if (name == "A_DragItem") {

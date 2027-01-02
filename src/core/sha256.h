@@ -1,6 +1,6 @@
 #pragma once
 
-// SHA-256 (FIPS 180-4): the server's client files are listed and checked by it (net/server_files.h), and its own
+// SHA-256 (FIPS 180-4): the server's client files are listed and checked by it (connection/server_files.h), and its own
 // plugins and scripts known by it (plugin/policy.h). The shared asset cache names its files by it
 // (core/shared_file_cache.h), which hashes a login's character files.
 

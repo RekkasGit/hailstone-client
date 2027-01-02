@@ -8,7 +8,7 @@
 #include "core/ini_file.h"
 #include "core/log.h"
 #include "game/appearance.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/spawn_heights.h"
 
 namespace hailstone::app {

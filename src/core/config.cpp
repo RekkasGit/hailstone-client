@@ -7,6 +7,7 @@
 
 #include "core/atomic_file.h"
 #include "core/file_writer.h"
+#include "core/float_chars.h"
 #include "platform/paths.h"
 
 namespace hailstone {
@@ -136,13 +137,14 @@ bool Config::save_on(core::FileWriter& writer, const std::filesystem::path& path
     changes.reserve(changed_.size());
     for (const std::string& key : changed_) changes.emplace_back(key, stored(key));
     std::string text = to_string();
-    if (!disk_state_ || path != disk_path_) disk_state_ = std::make_shared<DiskState>(path != disk_path_);
+    auto state = disk_state_;
+    if (!state || path != disk_path_) state = std::make_shared<DiskState>(path != disk_path_);
     {
-        std::lock_guard lock(disk_state_->mutex);
-        ++disk_state_->pending;
+        std::lock_guard lock(state->mutex);
+        ++state->pending;
     }
-    writer.post(path, [state = disk_state_, &writer, path, text, base = std::move(disk_text_),
-                       changes = std::move(changes)]() mutable {
+    const bool accepted = writer.post(path, [state, &writer, path, text, base = disk_text_,
+                                             changes = std::move(changes)]() mutable {
         std::string out;
         auto finish = [&](bool ok) {
             std::lock_guard lock(state->mutex);
@@ -180,6 +182,12 @@ bool Config::save_on(core::FileWriter& writer, const std::filesystem::path& path
         }
         finish(saved);
     });
+    if (!accepted) {
+        std::lock_guard lock(state->mutex);
+        --state->pending;
+        return false;
+    }
+    disk_state_ = std::move(state);
     disk_path_ = path;
     disk_text_ = std::move(text);
     changed_.clear();
@@ -326,9 +334,7 @@ int Config::get_int(std::string_view key, int fallback) const {
 float Config::get_float(std::string_view key, float fallback) const {
     auto v = get(key);
     if (!v || v->empty()) return fallback;
-    char* end = nullptr;
-    const float f = std::strtof(v->c_str(), &end);
-    return end != v->c_str() && std::isfinite(f) ? f : fallback;
+    return finite_float_from_text<float>(*v).value_or(fallback);
 }
 
 bool Config::get_bool(std::string_view key, bool fallback) const {

@@ -42,14 +42,19 @@ bool guarded_copy(void* to, const void* from, std::size_t n) noexcept {
 #else
 namespace {
 // Where the calling thread's guarded copy jumps back to, or null outside one. A pointer, so the handler only loads it.
-thread_local sigjmp_buf* t_guard = nullptr;
+// The shared runtime is loaded at startup. On ELF avoid a lazy TLS resolver inside the signal handler.
+#if defined(__ELF__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((tls_model("initial-exec")))
+#endif
+thread_local constinit std::atomic<sigjmp_buf*> t_guard{nullptr};
+static_assert(std::atomic<sigjmp_buf*>::is_always_lock_free);
 struct sigaction g_previous{};         // SIGBUS's action before the guard's handler took it
 std::atomic<bool> g_passed_on{false}; // an unguarded SIGBUS was handed to g_previous once already
 std::mutex g_install;
 
 void on_bus(int sig, siginfo_t* info, void* context) {
     (void)context;
-    if (sigjmp_buf* back = t_guard) siglongjmp(*back, 1);
+    if (sigjmp_buf* back = t_guard.load(std::memory_order_relaxed)) siglongjmp(*back, 1);
     // Not a guarded copy: the earlier action is put back. A fault the kernel raised (si_code > 0) happens again when
     // the handler returns and goes to it with its real details; a signal sent by kill is raised again. Should the
     // earlier handler hand it back here (it put this one back as its own predecessor), the default ends it.

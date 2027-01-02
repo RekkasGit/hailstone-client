@@ -1,6 +1,6 @@
 // The buff flow over a live GameConnection: a curse's counters (BuffSlot::slot_data) must survive the landing of a
 // weaker cure and the server's zeroed OP_Buff refresh, so the buff window keeps drawing them
-// (game/hit_landing.cpp, net/game_connection_spells.cpp, game/buff_overlays.cpp).
+// (game/hit_landing.cpp, connection/game_connection_spells.cpp, game/buff_overlays.cpp).
 
 #include <doctest/doctest.h>
 

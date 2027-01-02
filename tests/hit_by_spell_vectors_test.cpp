@@ -1384,7 +1384,7 @@ TEST_CASE("HitBySpell vectors: buffs") { run_file("HitBySpell_Buff.jsonl", Set::
 #include "assets/regions.h"
 #include "game/collision.h"
 #include "game/hit_landing.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/spells.h"
 #include "game/world_state.h"
 

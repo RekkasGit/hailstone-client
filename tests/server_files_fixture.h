@@ -1,6 +1,6 @@
 #pragma once
 
-// The server's client files (net/server_files.h) as Hailstone's server script serves them, in memory, and the wiring
+// The server's client files (connection/server_files.h) as Hailstone's server script serves them, in memory, and the wiring
 // that answers a connection's requests from the mock server's zone stream.
 
 #include <doctest/doctest.h>

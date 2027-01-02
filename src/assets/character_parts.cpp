@@ -1,6 +1,6 @@
 // Luclin-style models (the SoL player models and the player Froglok) and new
 // (EQG) models of the classic races (Drakkin), dressed by the original's
-// ActorClient functions (game/actor_look.h): body materials by SwapBodyMaterial, hair, beard,
+// ActorClient functions (assets/actor_look.h): body materials by SwapBodyMaterial, hair, beard,
 // Drakkin tattoo and facial attachment by ApplyFacialFeatures, armour IT
 // parts, helms and hero's forge pieces by ApplyArmorTexture /
 // UpdateNewArmorSlot. DressEnv stands for the graphics DLL's model: it
@@ -21,10 +21,10 @@
 #include "assets/character.h"
 #include "assets/eqg_character.h"
 #include "core/log.h"
-#include "game/actor_look.h"
-#include "game/appearance.h"
-#include "game/appearance_data.h"
-#include "game/race_models.h"
+#include "assets/actor_look.h"
+#include "assets/model_appearance.h"
+#include "assets/appearance_data.h"
+#include "assets/race_models.h"
 
 namespace hailstone::assets {
 

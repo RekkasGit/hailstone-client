@@ -45,7 +45,7 @@
 #include "game/hotbuttons.h"
 #include "game/mechanics/abilities.h"
 #include "game/mechanics/character.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 
 namespace hailstone::app {

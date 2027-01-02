@@ -21,22 +21,20 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
-- [ ] **Remove the `nmsc` compatibility layer.**
+- [x] **Remove the `nmsc` compatibility layer.**
   - [x] Remove the old plugin headers, exports and loader fallback (docs/plugins.md).
-  - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
-  - The saved window names renamed at start (`core/old_ui_settings`).
-  - The rule about them in AGENTS.md.
+  - [x] Drop old environment and CMake aliases and startup window ID rewrites. See [migration steps](layout.md).
 - [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
-- [ ] **Remove the older builds' fallbacks.**
+- [x] **Remove the older builds' fallbacks.**
   - [x] Capture chat filters and colours once and read `chat.ini` over Hailstone's saved defaults.
-  - Unsorted character folders adopted per world (docs/layout.md).
+  - [x] Leave unsorted character folders untouched. See [moving old settings](layout.md).
 - [x] **Add-on safety** ("Add-ons" and "Code health").
   - Wrap the plugin functions and tables passed to pack functions.
   - The arming delay on the client's own consent prompt.
   - The pack's consent window guarded from before its first draw.
   - `server_file_destination` refusing `.so.N` as `make_addon.py` does.
-- [ ] Layer order: `net` and `assets` stop including `game/` headers ("Code health").
-- [ ] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
+- [x] Layer order: `net` and `assets` stop including `game/` headers ("Code health").
+- [x] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
 
 ### 0.9, platforms and releases
 
@@ -1112,9 +1110,7 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] **Scripts' and plugins' pages, open.**
   - A public host name whose DNS answer is a private address is not refused (it would need the helper to check the address it connects to).
   - Whether CEF hands WebSocket handshakes to `OnBeforeResourceLoad` was not checked.
-- [ ] **The other local-time calls outside `src/platform/` go through `platform::local_time`.** Bug reports already do.
-  - `localtime_r` / `localtime_s` in `net/game_connection_social.cpp` and `mq/tlo_game.cpp`.
-  - `std::localtime`, which shares one buffer between threads, in several `app/lua_ui_*.cpp`, `market_ui.cpp`, `client_app_info.cpp` and `net/game_connection_market.cpp`.
+- [x] Local calendar calls outside `src/platform/` use `platform::local_time`. Checked by `tests/test_local_time.py`.
 
 ## Navigation (docs/navigation.md)
 - [x] Navigation meshes built from the zone's collision on worker threads, cached per server and zone; areas from the regions (water, lava, zone lines, PvP).
@@ -1413,16 +1409,10 @@ The lists below name only what is still missing (checked against the registered 
   - Driver recovery during loading and repeated resets during a rebuild require hardware verification.
   - Driver restart times per vendor, and whether the external upscaler provider can be started again (its `create` is called once).
 
-- [ ] **The layer order does not hold for `net`, `assets` and `platform`: they include headers from above.**
-  - The documented order: `app` -> `game` / ... -> `assets` / `net` / `web` -> `core` / `platform` (docs/plan.md and AGENTS.md).
-  - In `net`: every `game_connection*.cpp` (GameConnection keeps the game state); the packet codecs `zone_packets.cpp` (`game/mechanics/remote_spawns.h`: the bit-packed positions), `spell_packets.h` (`game::mechanics::cast::Packet`), `task_packets.h` (`game::Task`), `training_packets.h` (`game::kTrainSkills`, `kTrainLanguages`), `aa_packets.h` (`game/alt_adv.h`) and `ability_packets.h` (`game/mechanics/abilities.h`).
-  - In `assets`: `wld_zone.cpp` (`game/zone_names.h`), `model_points.cpp` (`game/sine_table.h`); `eqg_character.cpp` (`game/mechanics/anim_select.h`, `game/race_models.h`); `character.cpp`, `character_parts.cpp` and `character_dress.cpp` (`game/appearance*.h`, `game/actor_look.h`, `game/race_models.h`).
-  - `net` also includes `plugin/` (`plugin/hooks.h` in `game_connection.cpp` and `game_connection_social.cpp`, `plugin/policy.h` in `game_connection.h` and `server_files.*`), and `platform/window.cpp` includes `game/mouse_look.h`.
-  - All of it builds into the one `hailstone_engine` library, so nothing fails to link.
-  - [x] A check: `tools/check_layers.py` (CI's `layers` job) fails on any new upward include and on a listed one that is fixed. The 235 above are listed in `tools/data/layer_exceptions.txt`; remove each line as it is fixed.
-  - Fix, one of:
-    - move the shared pieces down: the position unpacking, race and appearance tables, zone names and the sine table into `core/` or the layer that reads them, and the packet structs out of `game::` types;
-    - or write the real order into docs/plan.md and AGENTS.md: GameConnection above `game`; the tables `assets` reads as a lower part of `game`.
+- [x] **Enforce the [layer order](plan.md#2-architecture) with no upward includes.**
+  - `connection/` owns game dispatch and server file policy. The codecs in `net/` share record definitions with gameplay.
+  - `assets/` owns the shared model and lookup tables. Mouse look and shared math live in `core/`.
+  - `tools/check_layers.py` and `tests/test_debt_checks.py` check the include order and the empty exception list.
 - [ ] Far shadow cascades are redrawn every frame; reusing them needs per-cascade tracking of moving casters first.
 - [x] Queue first-seen world race models and sweep unused appearance meshes from the zone and shared caches together.
 - [x] Prioritize player, target and in-range models. Retire stale appearances, poses and motion on spawn id reuse.

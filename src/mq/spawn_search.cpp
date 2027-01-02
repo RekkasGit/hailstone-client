@@ -17,7 +17,7 @@
 #include "game/targeting.h"
 #include "game/world_state.h"
 #include "mq/tlo.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::mq {
 

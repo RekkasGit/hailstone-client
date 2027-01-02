@@ -10,12 +10,16 @@
 namespace hailstone::platform {
 
 // Creates `path` (failing if anything is there already) and writes `text` to it. On POSIX the file is made 0600;
-// on Windows it takes its folder's permissions, as any new file there does (a user's own folder is private).
+// on Windows a protected DACL grants the current user alone access.
 // False when it cannot be made or written; a partly written file is removed.
 bool write_private_file(const std::filesystem::path& path, std::string_view text);
 
-// Creates the folder `path` (failing if anything is there already, a link included): 0700 on POSIX; on Windows it
-// takes its parent's permissions. For a tool's scratch folder in the shared temp folder that will hold a secret.
+// Publish through a private temporary file beside the destination, replacing any previous file atomically.
+// For transient state such as box status and IPC sessions. The parent must already exist.
+bool replace_private_file(const std::filesystem::path& path, std::string_view text);
+
+// Creates the folder `path` (failing if anything is there already, a link included): 0700 on POSIX;
+// on Windows the same user-only DACL as write_private_file, inherited by its children.
 bool make_private_dir(const std::filesystem::path& path);
 
 } // namespace hailstone::platform

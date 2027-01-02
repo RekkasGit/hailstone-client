@@ -170,7 +170,7 @@ std::int32_t coin_factor(std::int32_t exponent) {
 MoneyMoveResult move_money(MoneyState& s, const MoneyEnv& env, std::int32_t from, std::int32_t to,
                            std::uint32_t from_coin, std::uint32_t to_coin, std::int32_t amount, std::uint8_t quiet) {
     MoneyMoveResult r;
-    if (amount == 0 || !env.has_local_pc) return r;
+    if (amount <= 0 || !env.has_local_pc) return r;
     std::int32_t diff = wrap(to_coin - from_coin);
     std::int32_t factor = coin_factor(diff < 0 ? wrap(0u - u(diff)) : diff);
     if (factor != 1) {

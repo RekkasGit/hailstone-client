@@ -20,7 +20,7 @@
 #include "game/icon_selection.h"
 #include "game/keymap.h"
 #include "game/quantity_dialog.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 #include "ui/lua/lua_host.h"
 #include "ui/settings_revision.h"

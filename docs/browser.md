@@ -91,6 +91,8 @@ those patches' default.
     it;
   - `/web`, OP_Weblink and `/survey` open in the system's browser under it, since its window cannot show the player's
     tabs. Its tabs close when an interface Hailstone ships is loaded again.
+- The system browser receives only HTTP and HTTPS addresses with a host, including when a player types a link.
+  The file manager has a separate path for local folders.
 - Addresses a script, plugin or the server opens are `http://` or `https://` with a host and no spaces or control
   characters. `file:`, `data:`, `javascript:` and the rest are refused.
   - A `\` ends the host as `/` does (browsers read it so: `https://evil.example\@good.org/` is evil.example).

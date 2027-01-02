@@ -19,7 +19,7 @@
 #include "game/eq_names.h"
 #include "game/spa_ids.h"
 #include "game/spells.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 
 namespace hailstone::game {
 

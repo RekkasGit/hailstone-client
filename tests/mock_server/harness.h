@@ -16,7 +16,7 @@
 #include "core/game_dir.h"
 #include "manual_clock.h"
 #include "mock_server/mock_eqemu.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::test {
 

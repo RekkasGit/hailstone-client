@@ -16,7 +16,7 @@
 #include "game/mechanics/character.h"
 #include "game/mechanics/sheet_builder.h"
 #include "game/mechanics/tables.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/text_color.h"
 
 namespace hailstone::app {

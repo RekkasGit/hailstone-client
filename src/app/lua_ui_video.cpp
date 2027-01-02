@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "app/lua_ui_windows.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

@@ -2,11 +2,11 @@
 
 #include "core/log.h"
 #include "game/anim_layers.h"
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/appearance.h"
 #include "game/coords.h"
 #include "game/eq_names.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/world_state.h"
 #include "render/actor_packs.h"
 #include "render/corpse_pose.h"

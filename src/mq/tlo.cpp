@@ -10,7 +10,7 @@
 #include "core/float_chars.h"
 #include "game/item_links.h"
 #include "mq/calc.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/policy.h"
 
 namespace hailstone::mq {

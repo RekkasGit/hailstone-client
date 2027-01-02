@@ -21,7 +21,7 @@
 #include "mock_server/profile_builder.h"
 #include "mq_test_world.h"
 #include "net/aggro_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/group_packets.h"
 #include "net/opcodes.h"
 #include "net/spell_packets.h"

@@ -24,7 +24,7 @@
 
 #include <glm/glm.hpp>
 
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 
 namespace hailstone::assets {
 struct AnimationClip;

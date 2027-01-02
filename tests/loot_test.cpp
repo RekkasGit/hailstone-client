@@ -1,4 +1,4 @@
-// Looting a corpse (net/game_connection_items.cpp): CEverQuest::LootCorpse's checks, Handle_OP_MoneyOnCorpse's
+// Looting a corpse (connection/game_connection_items.cpp): CEverQuest::LootCorpse's checks, Handle_OP_MoneyOnCorpse's
 // answers and coin text (FormatCoinAmountsText), Handle_OP_LootItem's refusal and Loot All's close, and
 // unk_CLootWnd_ResetLootSession, against the mock EQEmu (whose string table prints "[id] args").
 

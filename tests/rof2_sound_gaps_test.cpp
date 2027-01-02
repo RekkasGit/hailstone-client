@@ -22,7 +22,7 @@
 #include "core/game_dir.h"
 #include "mq_test_world.h"
 #include "net/aa_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/item_packets.h"
 #include "net/packet_io.h"
 #include "net/player_packets.h"

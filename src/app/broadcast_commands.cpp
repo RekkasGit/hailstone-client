@@ -11,7 +11,7 @@
 #include "game/mq_colors.h"
 #include "mq/typed_escapes.h"
 #include "net/actor_mesh.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/policy.h"
 
 namespace hailstone::app {
@@ -139,6 +139,7 @@ void BroadcastCommands::send(const Scope& scope, std::string_view args) {
         m.restricted = true;
         m.caps = plugin::caller_caps();
         m.caller = plugin::caller_name();
+        if (env_.origin) m.origin = env_.origin(m.caller);
     }
 
     bool others = true, me = scope.me;
@@ -194,15 +195,18 @@ void BroadcastCommands::send(const Scope& scope, std::string_view args) {
     if (scope.zone) audience += " in zone";
     // Text is shown to the sender as the others see it, below, so only a command is reported.
     const bool command = what.front() == '/';
-    if (command) say(std::format("\at[hsbc]\ax => \ay{}\ax: {}", plain(audience), plain(m.line)));
     // Under /noparse the ${...} are still as typed, and each client that runs the command reads its own. Marked here,
     // where that is known: any other "${" in the line is a value's text, which no client may read. Text stays as
     // typed, as in E3.
-    if (command && env_.unparsed && env_.unparsed()) m.line = game::delay_macros(m.line);
-    if (m.line.size() > net::broadcast::kMaxLine) {
+    const bool delay = command && env_.unparsed && env_.unparsed();
+    std::string delayed;
+    if (delay) delayed = game::delay_macros(m.line);
+    if ((delay ? delayed : m.line).size() > net::broadcast::kMaxLine) {
         say(std::format("{}: the line is too long.", scope.name));
         return;
     }
+    if (command) say(std::format("\at[hsbc]\ax => \ay{}\ax: {}", plain(audience), plain(m.line)));
+    if (delay) m.line = std::move(delayed);
     if (others) env_.send(net::broadcast::encode(m));
     if (me || !command) {
         // The sender's own runs next frame, as the others' do, not inside the command that sent it.
@@ -267,7 +271,13 @@ void BroadcastCommands::run(const Message& m) {
         for (const std::string& f : line.filters) text += " \"" + f + "\"";
 
     std::optional<plugin::CallerScope> scope;
-    if (m.restricted) scope.emplace(m.caps, std::format("{} ({})", m.caller.empty() ? "script" : m.caller, m.sender));
+    if (m.restricted) {
+        // A message queued across zoning can outlive the policy it was sent under.
+        const auto ceiling = env_.allowed_caps ? env_.allowed_caps(m.origin) : 0u;
+        const auto caps = m.caps & ceiling & plugin::kCapAll;
+        if (!(caps & plugin::kCapCommands) || (!command && !(caps & plugin::kCapChat))) return;
+        scope.emplace(caps, std::format("{} ({})", m.caller.empty() ? "script" : m.caller, m.sender));
+    }
     if (text.find("$\\{") != std::string::npos) {
         if ((plugin::caller_caps() & plugin::kCapRead) == 0) {
             say(std::format("[hsbc] {}: $\\{{...}} needs the server's 'read' permission", plain(std::string(plugin::caller_name()))));

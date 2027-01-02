@@ -18,7 +18,7 @@
 #include "mock_server/harness.h"
 #include "mq/commands.h"
 #include "mq/tlo.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/social_packets.h"
 #include "plugin/hooks.h"
 #include "scratch_dir.h"

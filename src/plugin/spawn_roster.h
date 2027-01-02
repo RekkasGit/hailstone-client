@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "core/process_serial.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::plugin {
 

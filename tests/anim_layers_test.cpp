@@ -10,7 +10,7 @@
 #include "assets/character.h"
 #include "core/worker_pool.h"
 #include "game/anim_layers.h"
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/world_state.h"
 #include "render/actor_layers.h"
 #include "render/actor_palette.h"

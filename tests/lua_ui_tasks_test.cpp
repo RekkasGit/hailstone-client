@@ -13,7 +13,7 @@
 #include "app/lua_ui_caps.h"
 #include "core/byte_io.h"
 #include "core/game_dir.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/task_packets.h"
 #include "plugin/policy.h"
 #include "scratch_dir.h"

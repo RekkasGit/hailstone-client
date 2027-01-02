@@ -113,7 +113,7 @@ class ReleaseOptionsTests(unittest.TestCase):
             args = result.stdout.split("\n")
             for want in ("-DHAILSTONE_UPDATE_KEY=" + "12" * 32, "-DCMAKE_BUILD_TYPE=Release", "-DHAILSTONE_SANITIZE=OFF",
                          "-DHAILSTONE_LIBFUZZER=OFF", "-DHAILSTONE_ALLOW_IN_EQ_FOLDER=OFF", "-UHAILSTONE_UPDATE_FEED",
-                         "-UHAILSTONE_ADDON_INDEX", "-UHAILSTONE_PROJECT_PAGE"):
+                         "-UHAILSTONE_ADDON_INDEX", "-UHAILSTONE_SERVER_INDEX", "-UHAILSTONE_PROJECT_PAGE"):
                 self.assertIn(want, args)
 
     def test_no_key_stops_the_build(self):

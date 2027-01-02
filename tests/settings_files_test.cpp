@@ -33,8 +33,8 @@ using namespace hailstone;
 
 namespace hailstone {
 struct ConfigTestAccess {
-    static void queue(Config& config, core::FileWriter& writer, const fs::path& path) {
-        config.save_on(writer, path);
+    static bool queue(Config& config, core::FileWriter& writer, const fs::path& path) {
+        return config.save_on(writer, path);
     }
 };
 } // namespace hailstone
@@ -60,6 +60,30 @@ int entries(const fs::path& dir) {
     return static_cast<int>(std::distance(fs::directory_iterator(dir), fs::directory_iterator()));
 }
 } // namespace
+
+TEST_CASE("Settings files: a refused save retains edits and can merge after ownership changes") {
+    test::ScratchDir dir("settings_refused");
+    const auto file = dir.path() / "hailstone.ini";
+    REQUIRE(write_file_atomic(file, "first=1\n"));
+    Config c;
+    REQUIRE(c.load(file));
+    core::FileWriter writer;
+    writer.set_read_only_folder(dir.path());
+    c.set("first", "2");
+    CHECK_FALSE(ConfigTestAccess::queue(c, writer, file));
+    CHECK(read(file) == "first=1\n");
+    REQUIRE(write_file_atomic(file, "first=1\nother=3\n"));
+    writer.set_read_only_folder({});
+    REQUIRE(ConfigTestAccess::queue(c, writer, file));
+    writer.flush();
+    CHECK(c.get_int("first", 0) == 2);
+    c.refresh(); // a fast writer may have supplied the merge before queue returned
+    CHECK(c.get_int("other", 0) == 3);
+    Config saved;
+    REQUIRE(saved.load(file));
+    CHECK(saved.get_int("first", 0) == 2);
+    CHECK(saved.get_int("other", 0) == 3);
+}
 
 TEST_CASE("Settings files: a number setting that is NaN or an infinity reads as its default") {
     Config c;

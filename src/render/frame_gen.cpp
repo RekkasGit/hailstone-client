@@ -52,7 +52,7 @@ VkShaderModule load(VkDevice device, const std::filesystem::path& path) {
 
 FrameGen::FrameGen(VkDevice device, VmaAllocator allocator, VkPipelineCache cache,
                    const std::filesystem::path& shader_dir)
-    : device_(device), allocator_(allocator) {
+    : FrameGen(device, allocator) {
     VkDescriptorSetLayoutBinding b[kBindings];
     for (std::uint32_t i = 0; i < kBindings; ++i) {
         const bool storage = (i >= 2 && i <= 4) || i == 9;
@@ -148,7 +148,12 @@ FrameGen::Image FrameGen::make_image(VkFormat format, VkImageUsageFlags usage) {
     ai.usage = VMA_MEMORY_USAGE_AUTO;
     Image out;
     vk_check(vmaCreateImage(allocator_, &ii, &ai, &out.image, &out.alloc, nullptr), "create frame generation image");
-    out.view = create_image_view(device_, out.image, format, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    try {
+        out.view = create_image_view(device_, out.image, format, VK_IMAGE_ASPECT_COLOR_BIT, 1);
+    } catch (...) {
+        free_image(out);
+        throw;
+    }
     return out;
 }
 
@@ -159,7 +164,7 @@ void FrameGen::free_image(Image& image) {
 }
 
 void FrameGen::resize(VkExtent2D scene) {
-    if (scene.width == scene_.width && scene.height == scene_.height && key_.image) return;
+    if (scene.width == scene_.width && scene.height == scene_.height && motion_t_.image) return;
     free_image(key_);
     free_image(prev_key_);
     free_image(field_);

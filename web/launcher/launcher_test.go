@@ -24,6 +24,27 @@ import (
 	"time"
 )
 
+func TestBrowserEntry(t *testing.T) {
+	address := "http://127.0.0.1:8080/open?key=example"
+	entry, clean, err := browserEntry(address)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer clean()
+	u, err := url.Parse(entry)
+	if err != nil || u.Scheme != "file" || strings.Contains(entry, "example") {
+		t.Fatal("expected a file URL without the key")
+	}
+	path := u.Path
+	if runtime.GOOS == "windows" {
+		path = strings.TrimPrefix(path, "/")
+	}
+	b, err := os.ReadFile(filepath.FromSlash(path))
+	if err != nil || !strings.Contains(string(b), address) {
+		t.Fatal("missing redirect", err)
+	}
+}
+
 type rig struct {
 	*testing.T
 	s         *server

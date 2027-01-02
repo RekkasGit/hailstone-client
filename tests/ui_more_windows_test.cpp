@@ -21,7 +21,7 @@
 #include "core/game_dir.h"
 #include "core/ini_file.h"
 #include "game_files.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 #include "platform/window.h"
 #include "ui/dev_screens.h"

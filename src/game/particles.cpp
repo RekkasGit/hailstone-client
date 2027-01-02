@@ -6,7 +6,7 @@
 
 #include "core/worker_pool.h"
 #include "game/light_list.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
 namespace hailstone::game {
 

@@ -27,7 +27,7 @@
 #include "assets/texture_overrides.h"
 #include "core/worker_pool.h"
 #include "game/appearance.h"
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 #include "game/spawn_heights.h"
 #include "render/actor_dress_queue.h"
 #include "render/actor_renderer.h"

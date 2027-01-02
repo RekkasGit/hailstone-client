@@ -15,7 +15,7 @@
 #include "game/slash_commands.h"
 #include "game/xtarget.h"
 #include "mq/chat_text_filter.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

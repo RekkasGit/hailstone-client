@@ -20,7 +20,7 @@
 #include <string>
 
 #include "game/item_links.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/item_packets.h"
 #include "net/opcodes.h"
 #include "ui/item_windows.h"

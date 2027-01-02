@@ -340,21 +340,24 @@ void Bus::process() {
         }
         // Calls to a post office that is gone: ConnectionClosed (MQ's, when its pipe closes).
         const auto peers = network_->peers();
-        for (auto it = calls_.begin(); it != calls_.end();) {
-            const std::string& to = it->second.to_uuid;
+        // Snapshot only the keys. A callback can cancel another call, or queue new ones to process later.
+        std::vector<std::uint32_t> closed;
+        for (const auto& [sequence, call] : calls_) {
+            const std::string& to = call.to_uuid;
             const bool gone = !to.empty() && std::none_of(peers.begin(), peers.end(),
                                                           [&](const Identity& p) { return p.uuid == to; });
-            if (!gone) {
-                ++it;
-                continue;
-            }
+            if (gone) closed.push_back(sequence);
+        }
+        for (const auto sequence : closed) {
+            auto it = calls_.find(sequence);
+            if (it == calls_.end()) continue;
             Envelope r;
             r.mode = Mode::Reply;
             r.status = kConnectionClosed;
             r.sequence = it->first;
-            r.from.uuid = to;
+            r.from.uuid = it->second.to_uuid;
             ReplyFn fn = std::move(it->second.fn);
-            it = calls_.erase(it);
+            calls_.erase(it);
             fn(kConnectionClosed, r);
         }
     }

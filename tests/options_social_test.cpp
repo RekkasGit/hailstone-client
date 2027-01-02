@@ -1,5 +1,5 @@
 // The Options window's social options acting as the original's COptionsWnd::GeneralPageWndNotification @0x702640
-// and DisplayPageWndNotification @0x7090f0 do (game/client_options.h, net/game_connection_social.cpp): the
+// and DisplayPageWndNotification @0x7090f0 do (game/client_options.h, connection/game_connection_social.cpp): the
 // anonymity rules of /anonymous and /roleplay, how loadOptions reads the confirmation keys, and, against the mock
 // EQEmu, the spawn appearances, the guild invitation declined at once and the raid invitation's confirmation.
 

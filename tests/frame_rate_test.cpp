@@ -22,7 +22,7 @@
 #include "game/world_state.h"
 #include "game/mechanics/collision_movement.h"
 #include "mock_server/harness.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/zone_packets.h"
 #include "scratch_dir.h"
 

@@ -1,7 +1,7 @@
 // The player windows: InspectWnd (CInspectWnd), ConfirmationDialogBox (CConfirmationDialogBoxWnd), BookWindow
 // (CBookWnd), NoteWindow (CNoteWnd), BandolierWnd (CBandolierWnd), TextEntryWnd (CTextEntryWnd),
 // LargeDialogWindow (CLargeDialogWnd) and TipWindow (CTipWnd, the context tips) over GameConnection's duel, inspect, book, bandolier and popup state
-// (net/game_connection_player.cpp). Each window's rules are its original's (addresses at each
+// (connection/game_connection_player.cpp). Each window's rules are its original's (addresses at each
 // class); what is not known is in docs/unknowns.md.
 
 #include <algorithm>
@@ -31,7 +31,7 @@
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "ui/ui_ini.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

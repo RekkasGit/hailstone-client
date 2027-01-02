@@ -12,7 +12,7 @@
 #include "game/mechanics/abilities.h"
 #include "game/mechanics/melee.h"
 #include "game/swept_sphere.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

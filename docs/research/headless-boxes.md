@@ -1471,8 +1471,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        it (a connection keeps its files; a copy follows with `observe_zone_change`); a copy pays it when it is made,
        and so on a watch and on every resync, which builds its connection again.
      - Decided (2026-12-19): the memory, not the third of a second, is what matters. Within one process the files are
-       shared now (`net::GameFiles` in `net/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 6's.
-     - `net::GameFiles` (`net/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
+       shared now (`net::GameFiles` in `connection/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 6's.
+     - `net::GameFiles` (`connection/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
        heights, the property sets, npct's tint count and UseLuclinElementals, loaded once and read-only. A connection
        given one (`ConnectionOptions::files`) reads it; one given none loads its own, as before;
        `reload_game_files` always reads the folder again, for that connection alone. A server's spell definitions go
@@ -1768,7 +1768,7 @@ Details from their code, for porting:
 
 - Files: the box's host and loop `src/app/headless_app.{h,cpp}`, `headless_main.cpp`; the box's side of the stream
   `src/app/drive_observe.{h,cpp}`; the display's side `src/app/drive_client.{h,cpp}`; the snapshot, actions and
-  forward filter `src/net/drive_snapshot.{h,cpp}`; the seams in `src/net/game_connection.{h,cpp}`; UI-less window
+  forward filter `src/net/drive_snapshot.{h,cpp}`; the seams in `src/connection/game_connection.{h,cpp}`; UI-less window
   actions `src/app/window_notify_run.cpp`; remote ImGui `src/ui/remote_imgui.h`, `ImGuiLayer`'s `RemoteState` in
   `src/ui/imgui_layer.cpp` and `HeadlessImGui` in `headless_app.cpp`; the transport `src/platform/local_pipe.*`;
   tests `tests/headless_app_test.cpp`, `tests/drive_*_test.cpp`, `tests/zone_change_request_test.cpp`.

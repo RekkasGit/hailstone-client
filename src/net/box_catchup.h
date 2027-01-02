@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "net/box_stream.h"
@@ -22,6 +23,10 @@ namespace hailstone::net::box {
 
 class CatchupLog {
 public:
+    // Independent login and zone limits. Never pass a partial snapshot to a display.
+    static constexpr std::size_t kMaxEntries = 131072;
+    static constexpr std::size_t kMaxBytes = 64 * 1024 * 1024;
+    bool complete() const { return !login_.full && !zone_.full; }
     // A packet a session received, in the zone generation it came in. A new generation clears the zone's entries.
     void record(Stream stream, const AppPacket& p, std::uint32_t zone_generation);
     // The log in the order received, the login's and the zone's together.
@@ -41,6 +46,14 @@ private:
     void erase(std::size_t i);
     void compact();
 
+    struct Budget {
+        std::size_t entries = 0, bytes = 0;
+        bool full = false;
+    };
+    Budget login_, zone_;
+    Budget& budget(LogScope scope) { return scope == LogScope::Zone ? zone_ : login_; }
+    // Keys survive compaction even when the indices move.
+    std::unordered_map<std::uint32_t, std::unordered_set<std::uint64_t>> spawn_keys_;
     std::vector<Entry> entries_;
     std::unordered_map<std::uint64_t, std::size_t> latest_; // key -> entry
     std::size_t live_ = 0;

@@ -8,7 +8,7 @@
 // came on the current zone session while world granted capability bit 3 (GameConnection::resume_granted()); a stock
 // EQEmu server never sends one, so this never arms there and every link death is the stock one.
 //
-// Pure decisions, no sessions: GameConnection (net/game_connection_resume.cpp) makes the attempt sessions, sends the
+// Pure decisions, no sessions: GameConnection (connection/game_connection_resume.cpp) makes the attempt sessions, sends the
 // hello, reads the answers and switches sessions as this says.
 //
 // The numbers (client-resume.md 3.4): silence before resuming from the offer (2000 ms, kept within 1000-10000 ms);

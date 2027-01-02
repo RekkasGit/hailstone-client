@@ -2,6 +2,7 @@
 
 #include <array>
 #include <system_error>
+#include <utility>
 
 #include "core/ascii_case.h"
 #include "core/atomic_file.h"
@@ -10,6 +11,7 @@
 #include "core/server_profile.h"
 #include "platform/paths.h"
 #include "platform/process.h"
+#include "platform/private_file.h"
 
 namespace hailstone {
 
@@ -24,6 +26,16 @@ std::filesystem::path file_for(const std::filesystem::path& dir, std::string_vie
     std::string name = sanitize_file_name(username);
     for (char& c : name) c = ascii_lower(c);
     return dir / (name + ext);
+}
+
+bool save_private(const std::filesystem::path& path, std::string_view text) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    return !ec && platform::replace_private_file(path, text);
+}
+
+void save_private_later(const std::filesystem::path& path, std::string text) {
+    core::file_writer().post(path, [path, text = std::move(text)] { save_private(path, text); });
 }
 
 std::string one_line(std::string_view s) {
@@ -123,7 +135,7 @@ std::optional<BoxStatus> parse_box_status(std::string_view text) {
 }
 
 bool write_box_status(const std::filesystem::path& dir, std::string_view username, const BoxStatus& status) {
-    return write_file_atomic(file_for(dir, username, ".status"), box_status_text(status));
+    return save_private(file_for(dir, username, ".status"), box_status_text(status));
 }
 
 std::optional<BoxStatus> read_box_status(const std::filesystem::path& dir, std::string_view username) {
@@ -163,11 +175,11 @@ std::string display_stream_text(std::uint16_t port) {
 } // namespace
 
 bool write_display_stream(const std::filesystem::path& dir, std::uint16_t port) {
-    return write_file_atomic(dir / "display.stream", display_stream_text(port));
+    return save_private(dir / "display.stream", display_stream_text(port));
 }
 
 void save_display_stream_later(const std::filesystem::path& dir, std::uint16_t port) {
-    core::file_writer().replace(dir / "display.stream", display_stream_text(port));
+    save_private_later(dir / "display.stream", display_stream_text(port));
 }
 
 void remove_display_stream_later(const std::filesystem::path& dir) {
@@ -193,11 +205,11 @@ void remove_display_stream(const std::filesystem::path& dir) {
 }
 
 bool write_box_command(const std::filesystem::path& dir, std::string_view username, std::string_view command) {
-    return write_file_atomic(file_for(dir, username, ".cmd"), one_line(command) + "\n");
+    return save_private(file_for(dir, username, ".cmd"), one_line(command) + "\n");
 }
 
 void save_box_status_later(const std::filesystem::path& dir, std::string_view username, const BoxStatus& status) {
-    core::file_writer().replace(file_for(dir, username, ".status"), box_status_text(status));
+    save_private_later(file_for(dir, username, ".status"), box_status_text(status));
 }
 
 void remove_box_status_later(const std::filesystem::path& dir, std::string_view username) {
@@ -209,7 +221,7 @@ void remove_box_status_later(const std::filesystem::path& dir, std::string_view 
 }
 
 void send_box_command_later(const std::filesystem::path& dir, std::string_view username, std::string_view command) {
-    core::file_writer().replace(file_for(dir, username, ".cmd"), one_line(command) + "\n");
+    save_private_later(file_for(dir, username, ".cmd"), one_line(command) + "\n");
 }
 
 void clear_box_commands(const std::filesystem::path& dir, std::string_view username) {

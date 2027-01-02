@@ -7,7 +7,7 @@
 
 using namespace hailstone;
 
-TEST_CASE("core::env: HAILSTONE_<name>, else NMSC_<name> as it was called up to 0.6") {
+TEST_CASE("core::env reads only HAILSTONE_<name>, even when the old variable is set") {
     std::map<std::string, std::string> vars;
     auto get = [&](const char* n) -> const char* {
         auto it = vars.find(n);
@@ -15,11 +15,10 @@ TEST_CASE("core::env: HAILSTONE_<name>, else NMSC_<name> as it was called up to 
     };
     CHECK(core::env("VECTORS_DIR", get) == nullptr);
     vars["NMSC_VECTORS_DIR"] = "/old";
-    REQUIRE(core::env("VECTORS_DIR", get) != nullptr);
-    CHECK(std::string(core::env("VECTORS_DIR", get)) == "/old");
+    CHECK(core::env("VECTORS_DIR", get) == nullptr);
     vars["HAILSTONE_VECTORS_DIR"] = "/new";
+    REQUIRE(core::env("VECTORS_DIR", get) != nullptr);
     CHECK(std::string(core::env("VECTORS_DIR", get)) == "/new");
-    vars.erase("NMSC_VECTORS_DIR");
     vars["HAILSTONE_VECTORS_DIR"] = "";
     REQUIRE(core::env("VECTORS_DIR", get) != nullptr); // set but empty is still set, as getenv says
     CHECK(std::string(core::env("VECTORS_DIR", get)).empty());

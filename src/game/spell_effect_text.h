@@ -12,7 +12,7 @@
 //   - spell names from the client's SpellTable ("Unknown Spell" when it has none);
 //   - skill and faction names from the callbacks below (the game folder's string tables), "Unknown[n]" and
 //     "Unknown Faction[n]" without one;
-//   - race names from game::race_name, zone names from game/zone_names.h ("UNKNOWN_ZONE" for an unknown short name),
+//   - race names from game::race_name, zone names from assets/zone_names.h ("UNKNOWN_ZONE" for an unknown short name),
 //     class short names from game::class_short_name;
 //   - item names never: the client holds no item database, so a summoned item reads "[  id]" as MacroQuest's text
 //     does for an item missing from its own.

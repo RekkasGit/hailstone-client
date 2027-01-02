@@ -26,7 +26,7 @@
 #include "core/game_dir.h"
 #include "core/log.h"
 #include "core/worker_pool.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 
 namespace hailstone::assets {
 

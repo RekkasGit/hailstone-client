@@ -3,6 +3,12 @@
 Hailstone keeps everything in one folder, the one that holds the binary. It is portable: copy the folder and the
 settings, servers and characters' files go with it.
 
+Local messaging keeps per-publisher session files and liveness locks under `cache/ipc-v1/`. The keys belong
+to the current OS user. Box status and display files are replaced through private temporary files. Leave these
+files out of shared folders and backups. A linked drive or directory can prevent private cache creation.
+Under Wine, if the install lives on the mapped Z: drive, set `HAILSTONE_DATA_DIR` to a private folder on
+the prefix's C: drive for all participating clients.
+
 The game install the player picks (RoF2 or a current one) is read-only. On the first start with an asset folder,
 Hailstone copies supported settings from the base folder's `eqclient.ini` into its own `hailstone.ini`.
 The shared keys use `initial.<section>.<key>`. The marker `initial.complete=1` is saved even if the file is absent.
@@ -106,7 +112,7 @@ hailstone/
     plugin-config/<plugin>/  a plugin's own files for this server (server_config_dir; the NMS plugin's nms.ini)
     plugin_approvals.txt     the player's answers to the server's compiled plugins, by SHA-256 (plugin/consent.h;
                              docs/plugins.md "The server's compiled plugins ask first"); never the server's to write
-    server_files.txt         the files downloaded from the server: SHA-256, size, path (net/server_files.h)
+    server_files.txt         the files downloaded from the server: SHA-256, size, path (connection/server_files.h)
     boxsets.ini              the server's box sets, their options and characters (core/box_sets.h; "Box sets" below)
     copy-backups/<stamp>/    what each copy of a character's settings replaced, for its Undo (core/character_copy.h)
     .download/               a download that has not finished; moved into place when every file has come
@@ -839,7 +845,7 @@ needed.
 #### The download
 
 At a login's first zone-in the client asks the zone for the list (path, size, SHA-256) and, before asking for spawns
-(`OP_ReqClientSpawn`), downloads what `servers/<profile>/` lacks (`net/server_files.h`). The loading screen shows
+(`OP_ReqClientSpawn`), downloads what `servers/<profile>/` lacks (`connection/server_files.h`). The loading screen shows
 **Downloading server files** with progress and speed.
 
 A file of `assets/` that the asset folder already has, the same size and SHA-256, is not downloaded:
@@ -1166,12 +1172,19 @@ A new install's graphics settings are fitted to the computer's GPU and CPU tier 
 
 #### Older builds' files
 
+From 0.8, use `HAILSTONE_*` for environment variables and CMake options. Rename any `NMSC_*` entries in
+shell profiles and build scripts. Older builds may have copied those values into the CMake cache already.
+Startup no longer rewrites pre-0.7 window IDs in `hailstone-windows.ini`. To keep those positions, close
+the client, back up the file and change `##nmsc` to `##hailstone` in the affected `[Window]` headings.
+
 Older builds' per-user folder (`~/.config/hailstone`, earlier `~/.config/nms-client`) is no longer read or copied
 from; it can be deleted.
 
-Files in the older `servers/<profile>/characters/<name>/` are copied once, atomically, to
-`characters/<world>/<name>/` for the first world a character of that name enters while no `characters/*/<name>/`
-exists (`adopt_unsorted_character_files`); the older folder is left as it was.
+Starting in 0.8, Hailstone leaves files in the older `servers/<profile>/characters/<name>/` folder untouched.
+A name alone cannot identify a character across worlds. To bring settings forward, close all clients, back up
+both folders and copy the files you want into `servers/<profile>/characters/<world>/<name>/` for the correct
+world. The old files are `UI.ini`, `hotbuttons.ini`, `BZR.ini`, `AddressBook.txt` and `chat.ini`. Keep any files
+you already use in the destination. If your files are already under the world folder, no action is needed.
 
 Chat filters and colours are read from the character's `chat.ini` over the shared defaults saved at first start.
 

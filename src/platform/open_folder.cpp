@@ -8,6 +8,7 @@
 
 #include "core/log.h"
 #include "core/path_utf8.h"
+#include "core/web_url.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten/em_asm.h>
@@ -55,6 +56,7 @@ bool open_folder(const std::filesystem::path& folder) {
 }
 
 bool open_url(const std::string& url) {
+    if (web::web_host(url).empty()) return false;
 #ifdef __EMSCRIPTEN__ // SDL's opens it on the calling thread, which has no window
     MAIN_THREAD_EM_ASM({ window.open(UTF8ToString($0), "_blank", "noopener"); }, url.c_str());
     return true;

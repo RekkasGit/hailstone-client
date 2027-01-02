@@ -2,7 +2,8 @@
 
 // One ZeroMQ publisher and one subscriber, for the actors' mesh (net/actor_mesh.h): the publisher is bound to a port
 // the system picks on the loopback address, and the subscriber connects to the other clients' publishers. Every
-// message is two frames, a topic (what a subscriber filters on, by prefix) and a body. Built only with libzmq
+// message is one frame. Its topic (what a subscriber filters on, by prefix) is authenticated, its body also
+// encrypted. Only clients sharing the user's private IPC folder have the session keys. Built only with libzmq
 // (HAILSTONE_ACTORS_ZMQ, cmake/Dependencies.cmake); without it open() fails and nothing else does anything.
 //
 // One thread uses it (the mesh's network thread): ZeroMQ's sockets are not to be shared. The exception is wake(),
@@ -39,7 +40,7 @@ public:
     // Whether this build has ZeroMQ at all.
     static bool available();
 
-    // Makes the sockets and binds the publisher on `host` (an IPv4 address, "127.0.0.1"), port 0 for any free one.
+    // Makes the sockets and binds the publisher on loopback ("127.0.0.1"), port 0 for any free one.
     // A body larger than max_body is refused by the subscriber (the connection that sent it is dropped).
     bool open(const std::string& host, std::uint16_t port, std::size_t max_body, std::string& error);
     // On the thread that used the sockets, or once it has ended.
@@ -55,10 +56,6 @@ public:
 
     // False when it was dropped (not open, or no room).
     bool publish(std::string_view topic, std::span<const std::byte> body);
-    // The same, the body handed over rather than copied when it is at least kHandOverAt bytes (ZeroMQ frees it once
-    // sent, on its own thread). The caller's vector is not to be read after.
-    static constexpr std::size_t kHandOverAt = 256;
-    bool publish(std::string_view topic, std::vector<std::byte>&& body);
     // Up to `max` messages that arrived, waiting at most wait_ms for the first or for a wake() (0: not at all).
     std::vector<Message> receive(std::size_t max, int wait_ms = 0);
 

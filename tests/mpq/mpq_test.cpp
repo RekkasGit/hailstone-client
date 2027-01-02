@@ -192,6 +192,10 @@ TEST_CASE("MPQ: version 2 headers, user data and junk before the header") {
     f.encrypted = f.fix_key = true;
     MpqTestOptions v2;
     v2.format_version = 1;
+    auto broken = make_mpq({f}, v2);
+    mpq_patch_u32(broken, 32, 0xffffffffu);
+    mpq_patch_u32(broken, 36, 0xffffffffu);
+    CHECK(contains(error_of([&] { (void)MpqArchive::from_memory(broken); }), "hi-block"));
     MpqTestOptions user;
     user.user_data = true;
     MpqTestOptions junk;

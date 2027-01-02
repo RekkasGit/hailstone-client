@@ -23,7 +23,7 @@
 
 #include "game/combat.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/group_packets.h"
 #include "net/opcodes.h"
 #include "net/pet_packets.h"

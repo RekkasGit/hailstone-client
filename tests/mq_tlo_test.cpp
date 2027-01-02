@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <fstream>
+#include <limits>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -18,6 +20,7 @@
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "plugin/hooks.h"
+#include "platform/local_time.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
 #include "mq_test_world.h"
@@ -957,6 +960,28 @@ TEST_CASE("TLO: numbers from text out of range, NaN or infinite are no id, loc o
     const double huge = std::stod("1e300");
     CHECK(mq::in_range<float>(huge) == std::nullopt);
     CHECK(mq::in_range<float>(std::numeric_limits<double>::quiet_NaN()) == std::nullopt);
+}
+
+TEST_CASE("TLO: Time uses local calendar fields and omits an unrepresentable date") {
+    Fixture f;
+    const auto& type = f.reg.type("time");
+    constexpr std::time_t epoch = 1700000000;
+    const auto local = platform::local_time(epoch);
+    REQUIRE(local);
+    const auto sample = Value::object(&type, epoch);
+    CHECK(f.reg.member(f.ctx, sample, "Hour").i == local->tm_hour);
+    CHECK(f.reg.member(f.ctx, sample, "Year").i == local->tm_year + 1900);
+    CHECK(f.reg.member(f.ctx, sample, "Night").b == (local->tm_hour < 6 || local->tm_hour >= 19));
+    CHECK(f.reg.text(f.ctx, sample) == f.reg.member(f.ctx, sample, "Time24").s);
+
+    // A 32-bit time_t can have a perfectly valid final day.
+    constexpr auto last = std::numeric_limits<std::time_t>::max();
+    if (!platform::local_time(last)) {
+        const auto invalid = Value::object(&type, static_cast<std::int64_t>(last));
+        CHECK(f.reg.plain(f.ctx, invalid).is_nil());
+        CHECK(f.reg.member(f.ctx, invalid, "Night").is_nil());
+        CHECK(f.reg.member(f.ctx, invalid, "Date").is_nil());
+    }
 }
 
 TEST_CASE("TLO: GameTime advances between packets and carries the game calendar") {

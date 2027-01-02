@@ -10,7 +10,7 @@
 #include <thread>
 
 #include "mock_server/harness.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/session.h"
 #include "net/session_codec.h"
 #include "platform/udp_socket.h"

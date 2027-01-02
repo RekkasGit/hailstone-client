@@ -84,6 +84,10 @@ std::vector<std::byte> inflate_all(std::span<const std::byte> in) {
     std::vector<std::byte> out(std::min(std::max<std::size_t>(in.size() * 4, 256), kMaxInflated));
     z_stream z{};
     need(inflateInit(&z) == Z_OK, "zlib init");
+    struct EndInflate {
+        z_stream& stream;
+        ~EndInflate() { inflateEnd(&stream); }
+    } cleanup{z};
     z.next_in = reinterpret_cast<Bytef*>(const_cast<std::byte*>(in.data()));
     z.avail_in = static_cast<uInt>(in.size());
     int rc = Z_OK;
@@ -97,7 +101,6 @@ std::vector<std::byte> inflate_all(std::span<const std::byte> in) {
         rc = inflate(&z, Z_NO_FLUSH);
     }
     std::size_t produced = z.total_out;
-    inflateEnd(&z);
     need(rc == Z_STREAM_END, "bad zlib data in a login reply");
     out.resize(produced);
     return out;

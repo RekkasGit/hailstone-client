@@ -2,7 +2,7 @@
 
 #include <cmath>
 
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
 // Ladder_MountClickedLadder (game/mechanics/ladder.h) on the player's body.
 

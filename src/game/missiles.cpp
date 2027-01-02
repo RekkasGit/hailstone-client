@@ -11,7 +11,7 @@
 #include "game/follow.h"
 #include "game/mechanics/anim_select.h"
 #include "game/mechanics/remote_spawns.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/spells.h"
 
 namespace hailstone::game {

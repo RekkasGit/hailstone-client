@@ -32,10 +32,11 @@
 #include "game/guild_notes.h"
 #include "game/guild_ranks.h"
 #include "game/quantity_dialog.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "mq/commands.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/social_packets.h"
+#include "platform/local_time.h"
 #include "plugin/lua_keep.h"
 #include "ui/ui_ini.h"
 
@@ -951,7 +952,7 @@ private:
     static std::string last_on(std::uint32_t t) {
         if (t == 0) return {};
         std::time_t tt = static_cast<std::time_t>(t);
-        std::tm* tm = std::localtime(&tt);
+        const auto tm = platform::local_time(tt);
         if (!tm) return {};
         return std::format("{:02d}/{:02d}/{:02d}", tm->tm_mon + 1, tm->tm_mday, tm->tm_year % 100);
     }
@@ -1633,7 +1634,8 @@ private:
         if (!on || !when) return {};
         std::time_t t = static_cast<std::time_t>(when);
         char buf[32];
-        std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", std::localtime(&t));
+        const auto tm = platform::local_time(t);
+        if (!tm || !std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M", &*tm)) return {};
         return std::string("Posted ") + buf;
     }
 
@@ -1647,7 +1649,7 @@ private:
 };
 
 // GuildBankWnd (CGuildBankWnd) over the connection's guild bank
-// (net/game_connection_guild_bank.cpp). The two lists show the items you may see (permission 15, else your own),
+// (connection/game_connection_guild_bank.cpp). The two lists show the items you may see (permission 15, else your own),
 // the main list through the filter; one selection across both. The buttons follow CGuildBankWnd_UpdateButtons and
 // WndNotification: Withdraw and Split ask how many in the quantity dialog, an item's permission Single Member and
 // Change Member ask for the member's name in the text entry window, and an Alt click on a row views its item.

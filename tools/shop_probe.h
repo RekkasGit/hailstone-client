@@ -44,7 +44,7 @@
 #include "game/item_links.h"
 #include "game/merchant.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/opcodes.h"
 #include "net/zone_packets.h"
 #include "market_probe_checks.h"

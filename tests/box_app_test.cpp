@@ -69,12 +69,13 @@
 #include "app/vehicle_hulls.h"
 #include "core/byte_io.h"
 #include "assets/character.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "fuzz_support.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
 #include "platform/process.h"
 #include "platform/zmq_pubsub.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/log.h"
@@ -334,7 +335,7 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
 }
 
 TEST_CASE("box: a key, a target and a hot button from the display run in the box, attached, in their zone") {
-    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {}, {}, true);
+    BoxRig rig("gEnNrO", MockConfig::standard(), nullptr, nullptr, {}, {}, true); // use the roster spelling
     rig.box.set_stream_sink([](std::vector<std::byte>) {});
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
@@ -2429,6 +2430,41 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     CHECK(ui.shown("InventoryWindow") == before);
 }
 
+TEST_CASE("box: remote texture storage counts full display sizes and releases destroyed IDs") {
+    app::BoxRemoteUi remote;
+    net::box::UiTexture t;
+    t.id = 1;
+    t.width = t.height = net::box::kMaxUiTextureSide;
+    t.format = net::box::UiTextureFormat::Alpha8;
+    t.w = t.h = 1;
+    t.pixels = {std::byte{1}};
+    remote.texture(t);
+    CHECK_FALSE(remote.texture(1));
+
+    t.width = t.height = 1;
+    for (t.id = 1; t.id <= app::BoxRemoteUi::kMaxTextures + 1; ++t.id) remote.texture(t);
+    REQUIRE(remote.textures().size() == app::BoxRemoteUi::kMaxTextures);
+    t.id = 1;
+    const auto first = remote.texture(t.id)->revision;
+    t.op = net::box::UiTextureOp::Destroy;
+    remote.texture(t);
+    t.op = net::box::UiTextureOp::Create;
+    remote.texture(t);
+    REQUIRE(remote.texture(1));
+    CHECK(remote.texture(1)->revision > first);
+
+    const net::box::UiName n{2, std::string(1024, 'a')};
+    std::vector<net::box::UiName> batch(app::BoxRemoteUi::kMaxNameBytes / n.name.size() + 1, n);
+    for (std::size_t i = 0; i < batch.size(); ++i) batch[i].id = i;
+    remote.names(batch);
+    CHECK(remote.name(0));
+    CHECK_FALSE(remote.name(batch.back().id));
+    remote.reset();
+    remote.names(std::span(batch).last(1));
+    CHECK(remote.name(batch.back().id));
+    CHECK(remote.textures().empty());
+}
+
 TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {
     test::ScratchDir scratch("hailstone_box_ui_stream");
     const std::filesystem::path data = scratch.path();
@@ -2663,6 +2699,7 @@ TEST_CASE("box: the display draws the shown box's windows: its UI told, frames a
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_remote_draw");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3039,6 +3076,7 @@ TEST_CASE("box: over the stream link a watch builds the copy, a lost message is 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     using Clock = net::box::DisplayLink::Clock;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
@@ -3228,6 +3266,7 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3308,6 +3347,7 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3432,6 +3472,7 @@ TEST_CASE("box: the shown connection: its zone to load again, let go of before d
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3525,6 +3566,7 @@ TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3571,6 +3613,7 @@ TEST_CASE("box: the character's one chat server session is the box's; the displa
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     MockConfig config = MockConfig::standard();
     config.send_chat_server = true;
     BoxRig rig("Gennro", std::move(config));
@@ -3607,6 +3650,7 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_chat");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3706,6 +3750,7 @@ TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.For
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_foreground");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -4266,6 +4311,7 @@ namespace {
 // the stream costs the frame: BoxCopies::update timed once a frame. `print`: frames 60 a second and each tick a real
 // 100 ms, with EQ_GAME_DIR's game files when set; otherwise a frame each pass, as fast as it goes.
 void run_attached_busy_zone(const BusyZone& z, bool print) {
+    test::IpcDataDir ipc_data;
     using Clock = std::chrono::steady_clock;
     const auto ms_since = [](Clock::time_point t0) {
         return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

@@ -59,6 +59,9 @@ struct BroadcastEnv {
     std::function<void(const std::string& line)> run;       // a line whose ${...} were read (mq::Commands::run_expanded)
     std::function<std::string(std::string_view)> expand;    // "${...}" read here
     std::function<bool()> unparsed; // /noparse runs the line being sent (mq::Commands::unparsed); null: never
+    // The sender identifies the kind of caller. The receiver supplies the ceiling in force when the line runs.
+    std::function<net::broadcast::Origin(std::string_view)> origin;
+    std::function<std::uint32_t(net::broadcast::Origin)> allowed_caps;
     // The other clients. Null `send`: broadcast commands are off or this build has no mesh, and the commands say so.
     std::function<void(std::vector<std::byte>)> send;
     std::function<std::vector<std::vector<std::byte>>()> receive;

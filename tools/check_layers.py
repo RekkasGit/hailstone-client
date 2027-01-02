@@ -7,7 +7,7 @@ The layers (docs/plan.md "Architecture", AGENTS.md): a folder of src/ may includ
 row below, never of a row above.
 
   app
-  nav, plugin, mq
+  nav, plugin, mq, connection
   game, ui, render, audio, texpack
   assets, net, web
   core, platform
@@ -32,7 +32,7 @@ ROWS = (
     ("core", "platform"),
     ("assets", "net", "web"),
     ("game", "ui", "render", "audio", "texpack"),
-    ("nav", "plugin", "mq"),
+    ("nav", "plugin", "mq", "connection"),
     ("app",),
 )
 LEVEL = {folder: level for level, row in enumerate(ROWS) for folder in row}

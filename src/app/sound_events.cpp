@@ -15,7 +15,7 @@
 #include "game/mechanics/anim_select.h"
 #include "game/weather.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

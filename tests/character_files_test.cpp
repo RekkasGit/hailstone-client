@@ -16,10 +16,6 @@
 #include "core/ini_file.h"
 #include "ui/ui_ini.h"
 
-#ifndef _WIN32
-#include <unistd.h>
-#endif
-
 namespace fs = std::filesystem;
 using namespace hailstone;
 
@@ -187,80 +183,6 @@ TEST_CASE("Character files: a test login never writes into a saved profile of an
     CHECK(character_files("_transient-nms-test", "NMS Test", "Bob", servers).ui_ini() ==
           servers / "_transient-nms-test" / "characters" / "NMS Test" / "Bob" / "UI.ini");
 }
-
-TEST_CASE("Character files: an earlier build's characters/<name>/ is copied once to the world's folder") {
-    TempDir tmp("adopt");
-    const fs::path servers = tmp.path / "servers";
-    const fs::path unsorted = servers / "p" / "characters" / "Bob";
-    write(unsorted / "UI.ini", "[ChatWindow]\n");
-    write(unsorted / "hotbuttons.ini", "buttons");
-    write(unsorted / "chat.ini", "[Options]\n");
-    write(unsorted / "notes.txt", "not the character's");
-    const auto before = snapshot(unsorted);
-
-    // The first entry into a world copies the character's files; the old folder stays as it was.
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Bob", servers) == 3);
-    CharacterFiles alpha = character_files("p", "Alpha", "Bob", servers);
-    CHECK(snapshot(alpha.dir) ==
-          std::map<std::string, std::string>{{"UI.ini", "[ChatWindow]\n"}, {"chat.ini", "[Options]\n"},
-                                             {"hotbuttons.ini", "buttons"}});
-    CHECK(snapshot(unsorted) == before);
-
-    // Once: the world's folder exists now, and what the character changed there is kept.
-    write(alpha.hot_buttons(), "changed");
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Bob", servers) == 0);
-    CHECK(snapshot(alpha.dir).at("hotbuttons.ini") == "changed");
-
-    // A world whose folder of Bob exists already takes nothing.
-    write(character_files("p", "Beta", "Bob", servers).ui_ini(), "beta's own");
-    CHECK(adopt_unsorted_character_files("p", "Beta", "Bob", servers) == 0);
-    CHECK(snapshot(servers / "p" / "characters" / "Beta" / "Bob").size() == 1);
-
-    // No old folder (or one without the character's files, such as another world's folder): nothing is made.
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Carol", servers) == 0);
-    CHECK_FALSE(fs::exists(servers / "p" / "characters" / "Alpha" / "Carol"));
-    CHECK(adopt_unsorted_character_files("p", "Gamma", "Alpha", servers) == 0);
-    CHECK_FALSE(fs::exists(servers / "p" / "characters" / "Gamma"));
-    CHECK(adopt_unsorted_character_files("", "Alpha", "Bob", servers) == 0);
-}
-
-TEST_CASE("Character files: only the first world a character of that name enters takes the earlier build's files") {
-    TempDir tmp("adopt_first");
-    const fs::path servers = tmp.path / "servers";
-    const fs::path unsorted = servers / "p" / "characters" / "Bob";
-    write(unsorted / "BZR.ini", "prices");
-    write(unsorted / "hotbuttons.ini", "buttons");
-
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Bob", servers) == 2);
-    // Another world's Bob is someone else: no folder, no copies (he starts with the defaults).
-    CHECK(adopt_unsorted_character_files("p", "Gamma", "Bob", servers) == 0);
-    CHECK_FALSE(fs::exists(servers / "p" / "characters" / "Gamma"));
-    // Another character still takes its own.
-    write(servers / "p" / "characters" / "Carol" / "UI.ini", "carol");
-    CHECK(adopt_unsorted_character_files("p", "Gamma", "Carol", servers) == 1);
-}
-
-#ifndef _WIN32
-TEST_CASE("Character files: a copy that fails leaves no world folder, and the next entry tries again") {
-    if (::geteuid() == 0) return; // root reads any file
-    TempDir tmp("adopt_retry");
-    const fs::path servers = tmp.path / "servers";
-    const fs::path unsorted = servers / "p" / "characters" / "Bob";
-    write(unsorted / "UI.ini", "windows");
-    write(unsorted / "hotbuttons.ini", "buttons");
-    fs::permissions(unsorted / "hotbuttons.ini", fs::perms::none);
-
-    const CharacterFiles alpha = character_files("p", "Alpha", "Bob", servers);
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Bob", servers) == 0);
-    CHECK_FALSE(fs::exists(alpha.dir));
-    CHECK(snapshot(servers / "p" / "characters" / "Alpha").empty()); // nor a half-made sibling
-
-    fs::permissions(unsorted / "hotbuttons.ini", fs::perms::owner_read | fs::perms::owner_write);
-    CHECK(adopt_unsorted_character_files("p", "Alpha", "Bob", servers) == 2);
-    CHECK(snapshot(alpha.dir) ==
-          std::map<std::string, std::string>{{"UI.ini", "windows"}, {"hotbuttons.ini", "buttons"}});
-}
-#endif
 
 TEST_CASE("character files: /outputfile may not take the names of the files kept in the folder") {
     // Every file CharacterFiles names, in any case, and the UI packs' layouts.

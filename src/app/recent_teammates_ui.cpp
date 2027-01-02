@@ -7,8 +7,9 @@
 #include <utility>
 
 #include "core/ascii_case.h"
+#include "assets/race_models.h"
 #include "game/eq_names.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/paint_tracking.h"
 
 namespace hailstone::app {
