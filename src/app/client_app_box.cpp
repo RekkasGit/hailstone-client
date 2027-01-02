@@ -261,24 +261,19 @@ void ClientApp::update_box_launch() {
 std::optional<BoxSet> ClientApp::box_view_set(std::string& server_id) const {
     if (!box_launcher_.empty()) {
         server_id = box_server_id_;
-        return box_launcher_.all_sets();
+        auto set = box_launcher_.all_sets();
+        if (showing_box())
+            box_view_keep_shown(set, login_view_.box.sets, ui::selected_box_set(login_view_), box_shown_account_);
+        return set;
     }
     server_id = ui::selected_profile_id(login_view_);
     if (server_id.empty()) return std::nullopt;
     const BoxSets& all = login_view_.box.sets;
-    const BoxSet* set = nullptr;
-    if (screen_ == Screen::InGame) {
-        // the Box Set window's (refresh_box_pick's choice): picked there, else the one holding this window's account
-        if (!box_pick_set_.empty()) set = find_box_set(all, box_pick_set_);
-        const std::string self = box_self_account();
-        if (!set && !self.empty())
-            for (const auto& s : all.sets)
-                if (std::ranges::any_of(s.entries, [&](const BoxEntry& e) { return iequals(e.username, self); })) {
-                    set = &s;
-                    break;
-                }
-    }
-    if (!set) set = ui::selected_box_set(login_view_);
+    const BoxSet* set = ui::selected_box_set(login_view_);
+    // the Box Set window's (refresh_box_pick's choice), or the shown box's
+    const std::string shown = showing_box() ? box_shown_account_ : std::string();
+    if (screen_ == Screen::InGame || !shown.empty())
+        set = box_view_pick(all, box_pick_set_, box_self_account(), set, shown);
     if (!set) return std::nullopt;
     return *set;
 }
@@ -387,6 +382,7 @@ void ClientApp::show_box(const net::box::Epoch& epoch) {
     box_shown_ = epoch;
     box_poll_at_ = {}; // (the launch's rows say Hide at once: update_box_launch)
     core::ui_revision::bump(core::ui_revision::Source::Game);
+    box_shown_account_ = box.account;
     box_shown_character_ = box.character;
     box_shown_world_ = box.world;
     box_shown_taken_ = false;
@@ -1083,17 +1079,12 @@ void ClientApp::refresh_box_pick() {
     const std::string self = box_self_account();
     v.sets.clear();
     for (const auto& set : all.sets) v.sets.push_back(set.name);
-    // the set shown: the one picked here before, else the first holding this window's account, else the login
-    // screen's
+    // the set shown: the one picked here before (any: others can be started while a box is shown), else the shown
+    // box's, else the first holding this window's account, else the login screen's
     const BoxSet* set = box_pick_set_.empty() ? nullptr : find_box_set(all, box_pick_set_);
-    if (!set && !self.empty())
-        for (const auto& s : all.sets)
-            if (std::any_of(s.entries.begin(), s.entries.end(),
-                            [&](const BoxEntry& e) { return iequals(e.username, self); })) {
-                set = &s;
-                break;
-            }
-    if (!set) set = ui::selected_box_set(login_view_);
+    if (!set)
+        set = box_view_pick(all, {}, self, ui::selected_box_set(login_view_),
+                            showing_box() ? box_shown_account_ : std::string());
     if (!set && !all.sets.empty()) set = &all.sets.front();
     box_pick_set_ = set ? set->name : std::string();
     v.selected = set ? static_cast<int>(set - all.sets.data()) : -1;

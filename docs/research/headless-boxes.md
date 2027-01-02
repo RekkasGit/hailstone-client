@@ -429,6 +429,8 @@ way, whichever window started them: its own launch's first (`BoxLauncher`: what 
 crash restarts, the only things that need the processes' handles), then the set's other accounts that run, found by
 their status files and locks (`box_view_rows`). The set is the window's launch's, else its Box Set window's in the
 world, else the login screen's (`ClientApp::box_view_set`); its accounts' status files are read every few seconds.
+While a box is shown, the set is always one that holds it (`box_view_pick`, `box_view_keep_shown`): the window's login
+name can be in an earlier set without the box, and the display would close as if the box had gone.
 Listing, attaching, camping, entering the world and closing need nothing more than that: the status says the state,
 the lock that it runs, and the stream link or the command file (`BoxLogin::launcher_command`: `quit`, `camp`,
 `enter <character>`) takes the commands. A window that did not start a box lists it only while it runs, and cannot
