@@ -1370,6 +1370,33 @@ TEST_CASE("TLO: item members E3 reads (ItemReady, Timer, Clicky, stacks, worn sl
     token.no_drop = 255; // EQEmu's tradeable
     inv.put(net::ItemSlot::possessions(net::kSlotGeneral1 + 3), token);
     CHECK(f.p("${FindItem[Trade Token].NoTrade} ${FindItem[Trade Token].Tradeskills}") == "FALSE FALSE");
+    // MQ's NoDrop and NoTrade are both !CanDrop(false, true): an attuned or ornamented item, real estate, and a bag
+    // holding something no trade count, whatever the item's own flag.
+    const auto token_flags = [&](const net::Item& item) {
+        inv.put(net::ItemSlot::possessions(net::kSlotGeneral1 + 3), item);
+        return f.p("${FindItem[Trade Token].NoDrop} ${FindItem[Trade Token].NoTrade}");
+    };
+    CHECK(token_flags(token) == "FALSE FALSE");
+    net::Item changed = token;
+    changed.attuned = 1;
+    CHECK(token_flags(changed) == "TRUE TRUE");
+    changed = token;
+    changed.ornament_icon = 1234;
+    CHECK(token_flags(changed) == "TRUE TRUE");
+    changed = token;
+    changed.unknowna4 = 7; // +0x7c RealEstateID
+    CHECK(token_flags(changed) == "TRUE TRUE");
+    changed = token;
+    changed.item_class = 1;
+    changed.bag_slots = 8;
+    net::Item inside;
+    inside.name = "Bound Pebble";
+    inside.no_drop = 255;
+    changed.contents.push_back({0, inside});
+    CHECK(token_flags(changed) == "FALSE FALSE");
+    changed.contents.back().item.no_drop = 0;
+    CHECK(token_flags(changed) == "TRUE TRUE");
+    CHECK(token_flags(token) == "FALSE FALSE");
     // Augments: two visible sockets, the first holding a stone.
     CHECK(f.p("${FindItem[Wand].Augs}") == "2");
     CHECK(f.p("${FindItem[Wand].AugSlot[1]} ${FindItem[Wand].AugSlot[1].Name} ${FindItem[Wand].AugSlot[1].Type}") ==

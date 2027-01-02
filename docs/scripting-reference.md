@@ -432,7 +432,8 @@ An item in a slot. Its plain value is the item's name.
 |---|---|---|
 | `ID`, `Name`, `Icon` | | |
 | `Lore` | bool | |
-| `NoDrop`, `NoRent` | bool | |
+| `NoDrop` | bool | it cannot be traded, as in MQ: No Trade, attuned, ornamented, real estate, or holding something (in a bag, or an augment) that cannot be |
+| `NoRent` | bool | |
 | `Stack` | int | how many are in the stack |
 | `Stackable` | bool | |
 | `StackSize` | int | the largest stack |
@@ -446,7 +447,7 @@ An item in a slot. Its plain value is the item's name.
 | `Item[n]` | `item` | the item in bag slot n (1-based); only for a bag in a top-level slot |
 | `ItemSlot` | int | the [slot](#inventory-slots) it is in |
 | `ItemSlot2` | int | its place in the bag (0-based); -1 when it is not in a bag |
-| `NoTrade` | bool | |
+| `NoTrade` | bool | the same as `NoDrop` |
 | `Tradeskills` | bool | |
 | `Clicky`, `Proc`, `Worn`, `Focus`, `Scroll`, `Focus2` | `itemspell` | its click, proc, worn, focus, scroll and sixth (bard) effect blocks; `Mount`, `Illusion`, `Familiar` and `Blessing` are the click block, as in MQ's RoF2 build |
 | `CastTime` | `timestamp` | its click effect's cast time (milliseconds); NULL without a click effect |

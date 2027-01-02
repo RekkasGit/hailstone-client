@@ -31,6 +31,7 @@
 #include "game/mechanics/character.h"
 #include "game/mechanics/tables.h"
 #include "game/mercenary.h"
+#include "game/merchant.h"
 #include "game/server_ext.h"
 #include "game/spa_ids.h"
 #include "game/spell_effect_text.h"
@@ -310,6 +311,14 @@ net::ItemSlot unpack_slot(std::int64_t v) {
     s.sub = static_cast<std::int16_t>(static_cast<std::int32_t>(v & 0xffff) - 1);
     s.aug = static_cast<std::int16_t>(static_cast<std::int32_t>((v >> 48) & 0xff) - 1);
     return s;
+}
+
+// MQ2ItemType's NoDrop and NoTrade, both !CanDrop(false, true): the client's own trade rule, so an attuned or
+// ornamented item, real estate, and a bag or item holding something that cannot be traded count too, not the item's
+// flag alone.
+bool cannot_trade(const Context& c, const net::Item& it) {
+    const bool fv_rules = c.conn && c.conn->pvp_rules() == 6;
+    return game::can_drop(it, fv_rules, true, true) != game::CanDropResult::Droppable;
 }
 
 const net::Item* item_of(const Context& c, const Value& v) {
@@ -1190,7 +1199,7 @@ void register_item() {
     });
     m("Icon", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(it.icon); });
     m("Weight", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::number(it.weight / 10.0); });
-    m("NoDrop", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.no_drop == 0); });
+    m("NoDrop", [](const Context& c, const Value&, const net::Item& it, std::string_view) { return V::boolean(cannot_trade(c, it)); });
     m("NoRent", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.no_rent == 0); });
     m("Value", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(it.value); });
     m("Type", [](const Context&, const Value&, const net::Item& it, std::string_view) {
@@ -1965,7 +1974,7 @@ void register_e3_members() {
             return it ? fn(c, v, *it, index) : V::nil();
         });
     };
-    im("NoTrade", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.no_trade()); });
+    im("NoTrade", [](const Context& c, const Value&, const net::Item& it, std::string_view) { return V::boolean(cannot_trade(c, it)); });
     im("Tradeskills", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.tradeskills != 0); });
     im("Clicky", [](const Context& c, const Value&, const net::Item& it, std::string_view) -> V {
         const auto& e = it.effects[net::kEffectClick];
