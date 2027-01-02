@@ -245,6 +245,26 @@ TEST_CASE("TLO: FeetWet and Levitating, the player's from its own movement") {
     CHECK(f.p("${Spawn[id 10].Levitating}") == "FALSE");
 }
 
+TEST_CASE("TLO: Spawn.Height is the AvatarHeight, as MQ2SpawnType gives it, not the server's size") {
+    Fixture f;
+    auto& w = net::GameConnectionTestAccess::world(*f.world.conn);
+    w.set_old_model_scale(false); // in a zone
+    for (const std::uint32_t id : {1u, 10u}) {
+        auto& s = w.spawns[id];
+        s.race = 1; // a human: 6 x 0.2 x the default ROffset 3.125
+        s.gender = 0;
+        s.size = s.heights.height = 6.0f;
+        w.set_heights(s);
+    }
+    CHECK(f.p("${Spawn[id 10].Height}") == "3.75");
+    CHECK(f.p("${Me.Height}") == "3.75");
+    // OP_ChangeSize: the height follows the new size.
+    w.spawns[10].size = 12.0f;
+    w.change_height(w.spawns[10], 12.0f, 0.0f, 1.0f);
+    CHECK(f.p("${Spawn[id 10].Height}") == "7.50");
+    CHECK(f.p("${Me.Height}") == "3.75");
+}
+
 TEST_CASE("TLO: Spawn.Guild is the guild's name, a string, as MQ2SpawnType gives it") {
     Fixture f;
     auto& w = net::GameConnectionTestAccess::world(*f.world.conn);

@@ -188,7 +188,7 @@ the clean name.
 | `Distance3D` | float | distance from the player |
 | `DistanceZ` | float | height difference from the player |
 | `MaxRangeTo` | float | its melee radius, at least 14 |
-| `Height` | float | its size |
+| `Height` | float | its avatar height, as in MacroQuest: how far its position is above its feet, about half as tall as it is |
 | `Moving` | bool | |
 | `FeetWet` | bool | the feet are in water or another liquid |
 | `Levitating` | bool | levitating (MacroQuest's: not flying, nor levitating while running) |
