@@ -2673,8 +2673,6 @@ plant is 40 bytes to the GPU a frame.
 
 #### Radial flora: the lawn under snow
 
-The Vulkan and portable zone viewers use the same settled snow as the game when drawing modern grass.
-
 Hailstone's own (`render::LawnDensity::snowed`, in the modern lighting, which alone draws lying snow). Against white ground every
 blade that grows, shrinks or widens as the player runs shows. So as snow settles the lawn goes over to one state at every
 distance, short and thin enough that the ground shows between the blades:
@@ -2693,7 +2691,7 @@ distance, short and thin enough that the ground shows between the blades:
 
 It goes by the zone's snow, not by cover: grass under a roof is buried too. The wind, feet and Face Camera still move the
 blades. `/debug_snowgrass` draws the lawn so in any weather and lighting, without the white ground; in the zone viewer
-`--weather snow N` does, with Vulkan.
+`--weather snow N` settles snow on modern grass with Vulkan and the portable renderers.
 
 ## Zone flora
 

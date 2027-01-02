@@ -60,7 +60,8 @@ checks the bind pose and samples every clip.
    their first three letters (`cwr,cwr`) the file is an EQG.
 
 Per zone, `zone_character_archives()` adds `<zone>_chr2`, `<zone>2_chr`, `<zone>_chr` and the S3D entries of
-`<zone>_chr.txt`.
+`<zone>_chr.txt`. It then reads `<zone>_assets.txt`, one archive name per line. It accepts existing S3D archives
+with or without the extension, skips paths and keeps the first occurrence of each name.
 
 The first definition of an actor or track name wins. The app keeps the global archives between zones
 (`CharacterArchiveCache`).
