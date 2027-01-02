@@ -1689,8 +1689,12 @@ Measurements are made in the step whose decision they inform, not before any cod
        else a 100 ms keep-alive), `end_box_drive` at rest or when the box takes the body.
      - The box: `BoxBody::apply_motion` (events, then `PlayerStep::report`), its own steps skipped meanwhile; the
        server's placements (respawn, motion correction), which the box did not take before.
-     - Not checked: the box's movers keeping the body (the mock has no group to /follow), mounts and boats while the
-       display moves the body.
+     - Mounts: a box makes no actors, so its mount answers (`BoxBody::MountAnswers`) do not wait for them; the buff
+       tick links rider and mount. `BoxBody::follow_controlled` keeps the riding state and the body's size before each
+       step, the display's too. While the display moves the body the room test is the display's copy's.
+     - Open: a copy that finds no room to mount cannot tell the box, which stays mounted.
+     - Not checked: the box's movers keeping the body (the mock has no group to /follow), boats while the display moves
+       the body.
    - 4e, the UI windows' actions. In part: spawn clicks and the ground's drop are built (`WorldClick`, "World
      clicks while a box is shown" above), and doors and ground objects; placed items and ladders are not.
      Decided 2026-12-20: most of it goes to step 5 instead (the windows where the

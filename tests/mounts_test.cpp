@@ -11,11 +11,12 @@ using namespace hailstone::game;
 namespace {
 
 struct Answers final : MountQueries {
-    bool point = true, fits = false;
+    bool point = true, fits = false, actors = true;
     double room = 1e30;
     bool mount_point(const Spawn&, const Spawn&) override { return point; }
     bool can_i_fit_here() override { return fits; }
     double room_above() override { return room; }
+    bool makes_actors() override { return actors; }
 };
 
 Spawn& add(WorldState& w, std::uint32_t id, const std::string& name, std::uint16_t race, bool npc) {
@@ -149,6 +150,30 @@ TEST_CASE("classic and Luclin player models ride with the illusion option off") 
         CHECK(remote.mount_id == sokokar.id);
         CHECK(sokokar.rider_id == remote.id);
     }
+}
+
+TEST_CASE("where no actors are made (a headless box) the mount buff links the rider at once, and the dismount unlinks it") {
+    WorldState w;
+    w.player_id = 10;
+    Spawn& me = add(w, 10, "Gennro", 130, false);
+    Spawn& horse = add(w, 20, "Gennro`s_Mount00", 216, true);
+    me.actor_made = horse.actor_made = false;
+    Answers q;
+    q.actors = false;
+    MountEvents up;
+    summon_mount_tick(w, q, up);
+    CHECK(up.messages.empty());
+    CHECK_FALSE(up.remove_mount_affect);
+    CHECK(up.took_control);
+    CHECK(me.mount_id == horse.id);
+    CHECK(horse.rider_id == me.id);
+    CHECK(w.controlled_id == horse.id);
+    MountEvents down;
+    dismount(w, me, down);
+    CHECK(down.released_control);
+    CHECK(me.mount_id == 0);
+    CHECK(horse.rider_id == 0);
+    CHECK(w.controlled_id == 0);
 }
 
 TEST_CASE("the mount buff waits for both actors without refusing the rider or removing its buff") {

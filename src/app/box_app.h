@@ -166,6 +166,22 @@ public:
     static constexpr std::chrono::milliseconds kDisplayQuiet{250};
 
 private:
+    // The window's mount answers (app/player_step.h) as a box gives them: it makes no actors to wait for, and while the
+    // display moves the body the room test is the display's (its copy links the same mount). The box's own would take
+    // the ceiling where the display put the body against the floor of its own last step, somewhere else, and a wrong
+    // answer removes the mount's buff.
+    class MountAnswers final : public BodyMountAnswers {
+    public:
+        explicit MountAnswers(const BoxBody& body) : body_(body) {}
+        bool makes_actors() override { return false; }
+        bool can_i_fit_here() override { return !body_.display_drives_ && BodyMountAnswers::can_i_fit_here(); }
+
+    private:
+        const BoxBody& body_;
+    };
+    // The body follows the spawn it controls (the player, or the mount it rides): the riding state and the body's size.
+    // That spawn; null without one. Before each step, the box's or the display's.
+    const game::Spawn* follow_controlled(net::GameConnection& conn);
     void hand_back();
     bool room_to_stand() const;
     void place_by_server(net::GameConnection& conn);
@@ -183,7 +199,7 @@ private:
     std::unique_ptr<ActionsUi> actions_;
     StatsUi stats_;
     PlayerStep step_;
-    BodyMountAnswers mount_answers_;
+    MountAnswers mount_answers_{*this};
     double origin_s_ = 0.0; // the steps' clock origin (update's origin_s)
     Navigator* nav_ = nullptr;
     std::filesystem::path navmesh_dir_;

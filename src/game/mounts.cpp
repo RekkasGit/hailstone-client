@@ -131,7 +131,7 @@ void do_stand(WorldState& w, Spawn& rider, Spawn* mount, MountQueries& q, MountE
     if (!mount) return;
     // The buff tick can run before the frame builds the actors, including after a zone-entry form change.
     // The actor creation pass will try again. Keep the buff until then.
-    if (!rider.actor_made || !mount->actor_made) return;
+    if (q.makes_actors() && (!rider.actor_made || !mount->actor_made)) return;
     if (rider.mount_id) {
         if (rider.mount_id == mount->id) return;
         dismount(w, rider, ev);

@@ -46,6 +46,9 @@ public:
     // the room between the ceiling it found (+0x11b4) and the cached floor (+0x1070).
     virtual bool can_i_fit_here() = 0;
     virtual double room_above() = 0;
+    // Whether this client makes actors at all (WorldState::make_actors). do_stand waits for the rider's and the mount's
+    // where they are coming; a headless box makes none, and waiting would keep its rider on foot for good.
+    virtual bool makes_actors() { return true; }
     // The local player's FloorHeight (+0x28) and the ceiling CanIFitHere last found room under (+0x11b4), for
     // CastSpell's SPA 113 room test; false when neither is known (no zone collision yet).
     virtual bool ceiling_and_floor(float& ceiling, float& floor) {
@@ -70,7 +73,8 @@ struct MountEvents {
     bool close_spell_book = false;
 };
 
-// do_stand @0x593f20 (PlayerClient vtable +0xcc): `rider` mounts `mount` once both actors are ready.
+// do_stand @0x593f20 (PlayerClient vtable +0xcc): `rider` mounts `mount` once both actors are ready (at once where
+// none are made, MountQueries::makes_actors).
 void do_stand(WorldState& w, Spawn& rider, Spawn* mount, MountQueries& q, MountEvents& ev);
 // The dismount @0x590510 (vtable +0x60): `rider` gets off its mount.
 void dismount(WorldState& w, Spawn& rider, MountEvents& ev);

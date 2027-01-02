@@ -487,6 +487,14 @@ void BoxBody::place_by_server(net::GameConnection& conn) {
     }
 }
 
+const game::Spawn* BoxBody::follow_controlled(net::GameConnection& conn) {
+    mount_answers_.conn = &conn;
+    step_.update_riding(conn, mount_answers_);
+    const game::Spawn* me = game::controlled_spawn(conn.world());
+    if (me) step_.fit_body(*me);
+    return me;
+}
+
 void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
                            std::chrono::steady_clock::time_point now) {
     if (!ready_) return;
@@ -508,6 +516,8 @@ void BoxBody::apply_motion(net::GameConnection& conn, const net::box::Motion& m,
     if (!display_drives_) log::info("box: the display moves the body");
     display_drives_ = true;
     ladder_hold_ = m.colliding_type == 6; // (CollidingType 6: on a ladder, PlayerMovement's on_ladder)
+    // (before the place: the display's point is the controlled spawn's, its mount's while riding)
+    (void)follow_controlled(conn);
     step_.feet = glm::vec3(m.x, m.y, m.z) - glm::vec3(0, 0, step_.floor_offset);
     step_.yaw = game::heading_to_yaw(m.heading);
     step_.movement.place(step_.feet); // (where the box's own steps go on from when the body comes back)
@@ -566,7 +576,7 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
         return;
     }
     // The window's step (ClientApp::update_player's run_step) without what only a window has: no keys, camera or
-    // sounds. Not yet: /nav (with the plugins and scripts, step 1a-3), mounts and boats.
+    // sounds.
     MovementKeys keys;
     const game::CollisionMesh* collision = collision_ ? &*collision_ : nullptr;
     const float dt_step = static_cast<float>(st.elapsed_ms) / 1000.0f;
@@ -581,10 +591,7 @@ void BoxBody::run_step(net::GameConnection& conn, const core::StepClock::Step& s
     const auto melee = step_.melee_before(conn, actions_.get(), ch, ready_,
                                           [&] { return step_.ability_view(conn, collision); });
     if (conn.player_status().dead) keys = MovementKeys{}; // dead: no moving until the server moves us to the bind point
-    mount_answers_.conn = &conn;
-    step_.update_riding(conn, mount_answers_);
-    if (const game::Spawn* me = game::controlled_spawn(conn.world())) {
-        step_.fit_body(*me);
+    if (const game::Spawn* me = follow_controlled(conn)) {
         // The switches the body walks into (a trap, a touch-activated door or portal), as the window's.
         step_.movement.set_touch_context(me->heights.height, static_cast<std::int32_t>(conn.zone_id()));
         step_.movement.set_touch_handler(

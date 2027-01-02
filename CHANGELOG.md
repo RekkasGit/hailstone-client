@@ -3,6 +3,7 @@
 ## Unreleased
 - See 0.8.0-beta below for the current candidate's changes.
 - Mounts are ridden as in the original: you stand on a Whirligig, Gnomish Balloon, Gnomish Rocket Pack or Flying Carpet and sit on a Gnomish Hovering Transport. Every mount used the horse's pose before.
+- Headless boxes: mounts work. `/dismount` said "You are not currently on a mount", `${Me.Mount}` was empty and the box moved your character as if on foot.
 - Scripts: `${Me.AltAbility[...]}`, `${AltAbility[...]}`, `${Me.AltAbilityReady[...]}` and `${Me.AltAbilityTimer[...]}` find the 48 AAs whose names have stray spaces in the game's files, such as Destructive Force and Reckless Abandon.
 - Scripts: an item's `NoDrop` and `NoTrade` are TRUE for everything the client will not trade, as in MacroQuest: attuned and ornamented items, real estate, and a bag or item holding something No Trade. They read only the item's own flag before.
 - Browser build, server owners: `web/serve.py` behind a TLS proxy now needs `--https`. Its WebSocket gateway checks the page's scheme as well as its name, and refuses an `http://` page where the proxy serves `https://`. Also fixed in `serve.py`: a page that reconnects no longer races its old connection over the UDP sockets, and a descriptor numbered 1024 or more no longer ends a relay. Its files carry `nosniff`, `X-Frame-Options` and `Referrer-Policy` headers.

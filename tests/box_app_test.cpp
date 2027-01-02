@@ -46,6 +46,7 @@
 #include "game/client_options.h"
 #include "plugin/policy.h"
 #include "game/mechanics/controls.h"
+#include "game/mounts.h"
 #include "app/login_launch.h"
 #include "core/ui_revision.h"
 #include "game/appearance.h"
@@ -591,6 +592,95 @@ TEST_CASE("box: the display moves the body: the box takes its motion, reports it
     rig.step();
     CHECK_FALSE(rig.box.body().display_drives());
     CHECK_FALSE(rig.box.own_state().box_moves); // (no /nav, /stick or /follow on)
+}
+
+TEST_CASE("box: a mount is ridden without actors, whoever moves the body, and /dismount gets off") {
+    constexpr std::uint32_t kMount = 103, kSummonSpell = 1130, kSummonSlot = 2;
+    constexpr std::uint8_t kLevel = 60;
+    constexpr std::uint16_t kVahShir = 130, kHorse = 216;
+    for (const bool display_moves : {false, true}) {
+        CAPTURE(display_moves);
+        MockConfig config = MockConfig::standard();
+        config.characters.front().race = kVahShir;
+        config.characters.front().class_ = 15; // Beastlord
+        config.characters.front().level = kLevel;
+        const std::string rider = config.characters.front().name;
+        config.zones.at(2).spawns.push_back(
+            make_spawn(game::mount_name_for(rider), kMount, 1, kHorse, -285.0f, -148.0f, 3.5f));
+        BoxRig rig(rider, std::move(config));
+        // The buff tick needs the player's BaseData row, and the buff's spell its summon mount effect (SPA 113).
+        std::filesystem::create_directories(rig.dir.path() / "Resources");
+        std::ofstream(rig.dir.path() / "Resources" / "BaseData.txt") << "60^15^500^800^300^3^5^0.75^14^1.25\n";
+        std::ofstream(rig.dir.path() / "spells_us.txt")
+            << mq_test::spell_line(
+                   {{0, std::to_string(kSummonSpell)}, {1, "Fixture Mount"}, {86, "113"}, {16, "1"}, {17, "10"}})
+            << "\n";
+        rig.game.rescan();
+        rig.box.set_stream_sink([](std::vector<std::byte>) {});
+        rig.box.start();
+        REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+        auto& conn = *rig.box.connection();
+        REQUIRE(rig.until([&] { return conn.world().spawns.contains(kMount); }));
+        REQUIRE(conn.spell_table().get(kSummonSpell));
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+        rig.step();
+        REQUIRE(rig.box.attached());
+        std::uint64_t sequence = 0;
+        net::box::Motion m;
+        const auto pass = [&] {
+            if (display_moves) {
+                net::box::Header h;
+                h.sequence = ++sequence;
+                h.zone_generation = conn.xtargets().zone;
+                m.body_resets = rig.box.own_state().body_resets;
+                rig.box.stream_request(net::box::encode_motion(h, m));
+            }
+            rig.step();
+        };
+        const auto passes_until = [&](const std::function<bool()>& done) {
+            return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+        };
+        const glm::vec3 at = conn.player_position();
+        m.x = at.x;
+        m.y = at.y;
+        m.z = at.z;
+        pass();
+        REQUIRE(rig.box.body().display_drives() == display_moves);
+        CHECK(conn.mount_id() == 0);
+
+        net::BuffPacket buff;
+        buff.entity_id = conn.world().player_id;
+        buff.slot = kSummonSlot;
+        buff.buff.effect_type = 2;
+        buff.buff.spell_id = kSummonSpell;
+        buff.buff.level = kLevel;
+        buff.buff.duration = 10;
+        rig.server.zone.send_reliable(net::encode(buff));
+        REQUIRE(passes_until([&] { return conn.spell_state().buffs[kSummonSlot].spell == kSummonSpell; }));
+        conn.passage_of_time_for_test(conn.spell_state().last_buff_tick_ms + 6001);
+        CHECK(conn.mount_id() == kMount);
+        CHECK(conn.controlled_id() == kMount);
+        CHECK_FALSE(conn.world().spawns.at(kMount).actor_made);
+        // The body is the mount's: its height, and its motion is the mount's own.
+        REQUIRE(passes_until([&] { return rig.box.body().step().riding_id == kMount; }));
+        CHECK(rig.box.body().display_drives() == display_moves);
+        CHECK(rig.box.body().step().floor_offset ==
+              doctest::Approx(conn.world().spawns.at(kMount).heights.avatar_height));
+        if (display_moves) {
+            m.x = at.x + 5.0f;
+            pass();
+            CHECK(conn.player_position().x == doctest::Approx(at.x + 5.0f));
+            CHECK(conn.world().spawns.at(kMount).position.x == doctest::Approx(at.x + 5.0f));
+        }
+
+        conn.send_command("/dismount");
+        CHECK(conn.mount_id() == 0);
+        CHECK(conn.controlled_id() == 0);
+        CHECK(conn.world().spawns.at(kMount).rider_id == 0);
+        CHECK(passes_until([&] { return rig.box.body().step().riding_id == 0; }));
+        CHECK(rig.box.body().step().floor_offset ==
+              doctest::Approx(conn.world().player()->heights.avatar_height));
+    }
 }
 
 TEST_CASE("box: /face while the display moves the body turns it, and the display takes the new heading") {
