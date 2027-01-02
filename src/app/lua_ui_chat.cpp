@@ -3060,8 +3060,8 @@ int ChatSubmit(lua_State* L) {
     return 0;
 }
 
-// sent = hs.ChatSubmitDraft(draftSerial, text)   -- keep the original tab's destination across a search jump.
-// A moved tab retains its draftSerial. A closed tab, changed channel or changed recipient returns false.
+// sent = hs.ChatSubmitDraft(serial, text)   -- keep the original tab's destination across a search jump.
+// Pass the tab’s draftSerial from Windows(). A moved tab retains it. A closed tab or a changed destination returns false.
 int ChatSubmitDraft(lua_State* L) {
     auto& h = host(L);
     const auto serial = luaL_checkinteger(L, 1);

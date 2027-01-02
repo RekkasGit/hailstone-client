@@ -102,7 +102,7 @@ UI API 1.38 adds chat history search. Test for `hs.UI.Supports("chat", "Search")
   The pack places the viewport using its own wrapping. This action requires `commands`.
 - `hs.UI.chat.Locate(serial, seq[, part])` returns the same position without selecting a tab or expanding a group.
   A hidden group child returns nil. Keep the identity only within the current character session.
-- `hs.UI.chat.SubmitDraft(draftSerial, text)` submits a draft through its original tab after a jump. Save the
+- `hs.UI.chat.SubmitDraft(serial, text)` submits a draft through its original tab after a jump. Save the
   tab's `draftSerial` from `Windows()` before jumping. Moving the tab keeps this value. Closing or replacing the tab
   or changing its default channel or recipient invalidates it. A stale draft returns false and stays unsent.
   This action requires `commands`.
