@@ -631,7 +631,7 @@ ui.window("Map", function()
     M.packOpen, M.packFocused, M.toggleFocused = false, false, false
     st.kb.open, st.pick, st.edit = false, nil, nil
     if M.open then
-      -- The minimap draws the same map, so your zone goes back until the window opens again (as Modern's).
+      -- Release the browsed layers while closed, keeping the selection and camera for reopening.
       local _, shownZone, own = API.map.ZoneShown()
       if not own then
         M.closedZone = shownZone

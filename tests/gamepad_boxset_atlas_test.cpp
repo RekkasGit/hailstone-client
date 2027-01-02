@@ -436,3 +436,45 @@ TEST_CASE("UI packs (gamepad): the map's World view opens regions, finds zones, 
     CHECK(worldView < zoneView + 2500);
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
 }
+
+TEST_CASE("UI packs: browsing a zone keeps the minimap local through closing and reopening the map") {
+    for (const std::string_view pack : {"modern", "gamepad"}) {
+        CAPTURE(pack);
+        test::ScratchDir scratch("ui_pack_minimap");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(fs::path(__FILE__).parent_path().parent_path() / "ui" / pack, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(), ImGui::DestroyContext);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        Session s(dir, std::string(pack));
+        s.lua.set_entry_scripts({"map.lua", pack == "modern" ? "minimap.lua" : "hud.lua"});
+        s.host.zone_short_name = "qeynos2";
+        s.host.feet_valid = true;
+        s.api.show("MapViewWnd", true);
+        s.frames(2);
+        // Observe the views the pack actually drew, including the frame it restores the browsed map.
+        REQUIRE(s.lua.run_for_test("", R"lua(
+            return hs.UI.map.RegisterOverlay(function(v) views[v.kind] = v.zone end) ~= nil
+        )lua") == "true");
+        auto check_frame = [&](const char* zone) {
+            s.lua.run_for_test("", "views = {}");
+            s.frames(1);
+            CHECK(s.lua.run_for_test("", "return views.minimap") == "qeynos2");
+            CHECK(s.lua.run_for_test("", "return views.zone") == zone);
+            CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+        };
+        check_frame("qeynos2");
+        s.lua.run_for_test("", "hs.UI.map.ShowZone('qeynos')");
+        check_frame("qeynos");
+        s.api.show("MapViewWnd", false);
+        check_frame("nil");
+        s.api.show("MapViewWnd", true);
+        check_frame("qeynos");
+        s.api.show("MapViewWnd", false);
+        check_frame("nil");
+        ++s.host.zone_entry;
+        s.api.show("MapViewWnd", true);
+        check_frame("qeynos2");
+    }
+}

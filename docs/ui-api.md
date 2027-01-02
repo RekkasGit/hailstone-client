@@ -413,8 +413,8 @@ keeping its text and controls.
 | `turn` | The view's rotation in heading units (0 is north up; the minimap's rotate option) |
 | `center_x`, `center_y` | The map position of the centre, in map units |
 | `player_x`, `player_y` | The player's map position; absent on another zone's map |
-| `zone` | The loaded map's short zone name (`hs.ZoneName`'s second return) |
-| `current_zone` | Whether the loaded map is the player's own zone |
+| `zone` | The short zone name drawn by this view. The minimap always uses the player's zone, even when the map window shows another zone. |
+| `current_zone` | Whether this view shows the player's own zone. Always true for the minimap. |
 
 `options.priority` is an integer from -10,000 to 10,000 (default 0). Callbacks run by ascending priority, ties in
 registration order. At most 16 registrations per owner and 64 per UI VM.

@@ -1910,8 +1910,10 @@ MapViewWnd, MapToolbarWnd and EditLabelWnd (`map.lua`, `maptoolbar.lua`, `editla
 **Map files.** A native `maps/<zone>.hsmap` supplies all four layers in world coordinates (docs/layout.md "Maps"). The text format uses `maps/<zone>.txt` (layer 0) and `<zone>_1.txt`..`_3.txt`, with `L x1, y1, z1,  x2, y2, z2,  r, g, b` and `P x, y, z,  r, g, b,  size,  text_with_underscores` records, named by the zone's short name (EQG zones alike). Map coordinates are (−X, −Y, Z) of the game's spawn axes, i.e. (−world.y, −world.x, z) here.
 
 The file reader finds and parses all four layers together on zone entry, even when the map window is closed, so
-the minimap can use them. A new zone entry, map pack or atlas selection supersedes the previous request. The zone
-name and player marks are available while the layers load. The frame measures label text with the current fonts,
+the minimap can use them. Browsing another zone keeps your layers and any pending read for the minimap.
+Each atlas selection supersedes only the previous browsed map. Returning to your zone reuses its layers.
+A new zone entry or map pack replaces both. The zone name and player marks are available while the layers load.
+The frame measures label text with the current fonts,
 publishes the lines and labels together and refreshes an open search. A late world box changes only the view bounds.
 The editing tools and Save wait for a complete map. If a layer is listed but cannot be read, the other layers stay
 visible. A chat message explains that reopening the map retries the load. A Clear question belongs to the map that

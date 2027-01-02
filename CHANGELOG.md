@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- In Modern and Gamepad, the minimap now stays on your zone while you browse another zone's map. Your trail, markers and click-to-walk still work on the minimap.
 - See 0.8.0-beta below for the current candidate's changes.
 - Scripts: `${Spawn[...].Height}` (and `Me`, `Target` and the other spawns) now gives the avatar height, as MacroQuest does, not the size the server sent: 3.75 for a human, not 6. Plugins already got this height from the bulk spawn read.
 - Browser build, server owners: `web/serve.py` behind a TLS proxy now needs `--https`. Its WebSocket gateway checks the page's scheme as well as its name, and refuses an `http://` page where the proxy serves `https://`. Also fixed in `serve.py`: a page that reconnects no longer races its old connection over the UDP sockets, and a descriptor numbered 1024 or more no longer ends a relay. Its files carry `nosniff`, `X-Frame-Options` and `Referrer-Policy` headers.

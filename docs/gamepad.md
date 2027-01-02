@@ -320,11 +320,11 @@ and X up a page. A on a region opens its page; A on a zone lists Its map and Fol
 zones away it is), or Stop following the route. Zones the server does not have are dimmed and cannot be picked. B
 goes back to the zone's map. The row under it: Zone map, Find a zone (its name on the keys, then the atlas turned to
 it), Up, Your zone and Stop route. Its map shows that zone in the map (`hs.ShowZoneMap`) with a banner, without your
-markers, exits or find path; Y goes back to your own. While the window is closed the minimap shows your own zone,
-and reopening shows the browsed map again, as Modern's. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
+markers, exits or find path. Y goes back to your own. The minimap stays on your zone while you browse.
+Reopening the map restores the browsed zone until you zone or log out. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
 Modern's zone finder list beside the atlas is Find a zone's list here.
 
-Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
+The zone map and minimap share layer and height settings and lighten dark line colours.
 Neither shows other players or NPCs, as the game's map does not.
 
 ### Cross hotbar

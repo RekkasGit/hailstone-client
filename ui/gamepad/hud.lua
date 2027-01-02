@@ -714,7 +714,7 @@ ui.window("HUD Compass", function()
 end)
 
 -- ---------------------------------------------------------------- minimap
--- The zone map in a circle around the player (hs.DrawMinimap: the map window's lines, group, /find path and compass
+-- The zone map in a circle around the player (hs.DrawMinimap: the current zone's lines, group, /find path and compass
 -- points), its zone name above and the game clock below. The range and rotation are kept in the pack's settings.
 local RANGES = { 150, 300, 600, 1200, 2400 }
 local mini = {

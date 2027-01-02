@@ -250,32 +250,51 @@ end)
     CHECK(f.run("", "return seen[1] .. '|' .. seen[2]") == "qeynos2:300|qeynos2:300:true");
 }
 
-TEST_CASE("Map overlays: the minimap's turn, and another zone's map has no player") {
+TEST_CASE("Map overlays: browsing keeps the minimap local in either draw order") {
+    int walks = 0;
     OverlayUi f;
     f.host.heading = 128.0f;
+    f.host.get_option = [](std::string_view name) { return name == "qol_map_shift_nav" ? 1 : 0; };
+    f.host.walk_to_point = [&](const glm::vec3&) { ++walks; return std::string(); };
     f.put("ui", R"lua(
-turn, seen = nil, {}
-hs.UI.map.RegisterOverlay(function(v)
-  turn = v.turn
-  seen[#seen+1] = {zone = v.zone, own = v.current_zone, player = v.player_x ~= nil}
-end)
+hs.UI.map.RegisterOverlay(function(v) seen[v.kind] = v end)
+function drawBoth(miniFirst)
+  seen = {}
+  local function mini() hs.UI.map.DrawMinimap(690, 190, 80, 500, true) end
+  if miniFirst then mini() end
+  hs.UI.map.DrawZone(0, 0, 565, 480, 1)
+  if not miniFirst then mini() end
+  local _, zone, own = hs.UI.map.ZoneShown()
+  local full = seen.zone
+  fullMatches = own == (zone == "qeynos2") and full.zone == zone and full.current_zone == own
+    and (full.player_x ~= nil) == own and (full.player_y ~= nil) == own
+  local ok, why = hs.MapWalkTo(690, 160, true)
+  walk = ok and "accepted" or why
+  if not own then remoteWalk = hs.MapWalkTo(280, 240, false) end
+  return zone
+end
 )lua");
     f.idle();
-    f.draw("", "hs.DrawMinimap(300, 250, 100, 500, true)");
-    CHECK(f.run("", "return tostring(turn)") == "128.0");
-    CHECK(f.run("", "return tostring(seen[1].own)") == "true");
-    CHECK(f.run("", "return tostring(seen[1].player)") == "true");
-    // The atlas loads another zone's map: the overlay is told, and gets no player position.
-    f.draw("", "hs.ShowZoneMap('qeynos'); hs.DrawZoneMap(0, 0, 600, 500, 1)");
-    CHECK(f.run("", "return seen[2].zone") == "qeynos");
-    CHECK(f.run("", "return tostring(seen[2].own)") == "false");
-    CHECK(f.run("", "return tostring(seen[2].player)") == "false");
-    // The minimap draws that other zone's map too: no player marker, so no player fields either, though its circle
-    // is still centred on the player.
-    f.draw("", "hs.DrawMinimap(300, 250, 100, 500)");
-    CHECK(f.run("", "return seen[3].zone") == "qeynos");
-    CHECK(f.run("", "return tostring(seen[3].own)") == "false");
-    CHECK(f.run("", "return tostring(seen[3].player)") == "false");
+    auto check_views = [&](const std::string& code, std::string_view zone) {
+        CAPTURE(code);
+        const int before = walks;
+        CHECK(f.draw("", code) == zone);
+        CHECK(f.run("", "return fullMatches") == "true");
+        CHECK(f.run("", "return seen.minimap.zone") == "qeynos2");
+        CHECK(f.run("", "return seen.minimap.current_zone") == "true");
+        CHECK(f.run("", "local v = seen.minimap; return v.turn == 128 and v.player_x == 0 and v.player_y == 0") == "true");
+        CHECK(f.run("", "return walk") == "accepted");
+        if (zone != "qeynos2") CHECK(f.run("", "return remoteWalk") == "false");
+        CHECK(walks == before + 1);
+    };
+    check_views("return drawBoth(false)", "qeynos2");
+    check_views("hs.UI.map.ShowZone('qeynos'); return drawBoth(true)", "qeynos");
+    check_views("return drawBoth(false)", "qeynos");
+    f.run("", "hs.UI.map.ShowZone(nil)");
+    check_views("return drawBoth(false)", "qeynos2");
+    f.run("", "hs.UI.map.ShowZone('qeynos')");
+    ++f.host.zone_entry;
+    check_views("return drawBoth(true)", "qeynos2");
 }
 
 TEST_CASE("Map overlays: loading another zone inside a callback leaves the drawn view's snapshot intact") {

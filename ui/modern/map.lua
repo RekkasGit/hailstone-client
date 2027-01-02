@@ -858,7 +858,7 @@ ui.window("Map", function()
     M.pressAt = nil
     MC.Reset()
     if M.open then
-      -- The minimap draws the same map, so put your zone back until the window opens again.
+      -- Release the browsed layers while closed, keeping the selection and camera for reopening.
       local _, short, own = API.map.ZoneShown()
       if not own then
         M.closedZone = short

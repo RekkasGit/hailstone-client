@@ -282,6 +282,92 @@ TEST_CASE("Map windows: a delayed read publishes only the latest zone and a late
     ImGui::DestroyContext(ctx);
 }
 
+TEST_CASE("Map windows: the minimap loads its own lines while the player browses other zones") {
+    auto* ctx = ImGui::CreateContext();
+    ImGui::GetIO().IniFilename = nullptr;
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().DisplaySize = ImVec2(800, 600);
+    test::ScratchDir scratch("map_delayed_browse");
+    app::ScopedMapFilesForTest map_files;
+    const auto maps = scratch.path() / "maps";
+    fs::create_directories(maps / "alternate");
+    std::ofstream(maps / "qeynos.txt") << "L -40, 0, 0, 40, 0, 0, 0, 255, 0\n";
+    std::ofstream(maps / "alternate" / "qeynos.txt") << "L -40, 0, 0, 40, 0, 0, 255, 255, 0\n";
+    std::ofstream(maps / "qeynos2.txt") << "P 0, 0, 0, 0, 0, 0, 1, North\n";
+    std::ofstream(maps / "freporte.txt") << "P 0, 0, 0, 0, 0, 0, 1, East\n";
+    {
+        MapLua lua(maps, scratch.path() / "character" / "UI.ini");
+        lua.host.feet_valid = true;
+        auto& api = lua.api;
+        auto check_minimap = [&](ImU32 line) {
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(600, 500));
+            ImGui::Begin("map");
+            const auto& vertices = ImGui::GetWindowDrawList()->VtxBuffer;
+            const int first = vertices.Size;
+            CHECK(lua("hs.DrawMinimap(300, 250, 100, 50) return true") == "true");
+            auto drawn = [&](ImU32 rgb) {
+                return std::any_of(vertices.begin() + first, vertices.end(), [rgb](const ImDrawVert& v) {
+                    return (v.col & 0x00ffffffu) == rgb && (v.col & IM_COL32_A_MASK) != 0;
+                });
+            };
+            CHECK(drawn(line));
+            CHECK(drawn(IM_COL32(255, 255, 255, 0))); // the player's dot
+            ImGui::End();
+            ImGui::Render();
+        };
+
+        // Browse before the local read finishes, then let only that read through.
+        auto& reader = app::ScopedMapFilesForTest::current();
+        std::promise<void> local, remote;
+        reader.post_read([gate = local.get_future().share()] { gate.wait(); });
+        api.begin_frame();
+        auto local_done = reader.read([] {});
+        reader.post_read([gate = remote.get_future().share()] { gate.wait(); });
+        CHECK(api.show_window("MapViewWnd", true));
+        lua("hs.ShowZoneMap('qeynos2')");
+        local.set_value();
+        local_done.get();
+        api.begin_frame();
+        CHECK(lua("local _, short, own = hs.MapZoneShown() return not own and short") == "qeynos2");
+        check_minimap(IM_COL32(0, 255, 0, 0));
+
+        lua("hs.ShowZoneMap('freporte')");
+        CHECK(api.click_child("MapViewWnd", "MVW_SearchButton"));
+        CHECK(api.list_texts("MapViewWnd", "MVW_SearchList").empty());
+        check_minimap(IM_COL32(0, 255, 0, 0));
+        remote.set_value();
+        finish_reads(api);
+        CHECK(api.list_texts("MapViewWnd", "MVW_SearchList") == std::vector<std::string>{"East"});
+        check_minimap(IM_COL32(0, 255, 0, 0));
+
+        // Returning home uses the loaded map. A fresh entry, even with the same short name, reloads it.
+        std::ofstream(maps / "qeynos.txt") << "L -40, 0, 0, 40, 0, 0, 0, 255, 255\n";
+        lua("hs.ShowZoneMap()");
+        finish_reads(api);
+        check_minimap(IM_COL32(0, 255, 0, 0));
+        lua("hs.ShowZoneMap('freporte')");
+        ++lua.host.zone_entry;
+        api.begin_frame();
+        finish_reads(api);
+        CHECK(lua("local _, short, own = hs.MapZoneShown() return own and short") == "qeynos");
+        check_minimap(IM_COL32(0, 255, 255, 0));
+
+        // A new atlas selection in the same frame as a pack change must not keep the old pack's map.
+        lua("hs.ShowZoneMap('qeynos2')");
+        REQUIRE(lua.packs() == "Default,alternate|0");
+        REQUIRE(lua("return hs.ComboSelect('MapViewWnd', 'MVW_MapsDirCombobox', 1)") == "true");
+        lua("hs.ShowZoneMap('freporte')");
+        finish_reads(api);
+        CHECK(lua("local _, short, own = hs.MapZoneShown() return not own and short") == "freporte");
+        check_minimap(IM_COL32(255, 255, 0, 0));
+        lua("hs.ShowZoneMap()");
+        check_minimap(IM_COL32(255, 255, 0, 0));
+    }
+    ImGui::DestroyContext(ctx);
+}
+
 TEST_CASE("Map windows: a missing indexed layer keeps the rest read-only until reopening succeeds") {
     auto* ctx = ImGui::CreateContext();
     test::ScratchDir scratch("map_incomplete_read");
