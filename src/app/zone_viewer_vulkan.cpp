@@ -63,7 +63,6 @@
 #include "render/scene_lighting.h"
 #include "render/ambient_probe.h"
 #include "game/view_distance.h"
-#include "core/old_ui_settings.h"
 #include "app/window_icon.h"
 #include "platform/paths.h"
 #include "platform/window.h"
@@ -86,7 +85,7 @@
 #include "app/plate_test.h"
 #include "app/play_stage.h"
 #include "game/collision.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/sky_colours.h"
 #include "game/particles.h"
 #include "assets/spell_effects.h"
@@ -798,6 +797,10 @@ int run_scene_viewer(const render::SceneApi& pipeline, Options& opts, std::uniqu
         }
         float sky_hour = sky_clock.hour(t);
         if (weather_renderer && !crowd_waiting) weather.update(t, dt, camera);
+        if (flora_renderer && weather_renderer && opts.modern) {
+            const float density = opts.grass_density / 100.0f;
+            flora_renderer->set_density({density, density, render::lawn_snowed(weather_look.snow)});
+        }
         const float moon_phase = opts.moon_phase >= 0.0f ? opts.moon_phase : 0.5f;
         const float blood_moon = std::max(opts.blood_moon, 0.0f);
         const auto fog_frame = viewer_environment(scene_fog, sky_hour, opts, zone, camera, camera_region);

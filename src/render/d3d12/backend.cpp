@@ -627,6 +627,12 @@ private:
     std::vector<ComPtr<ID3D12Heap>> heaps_; // by HeapRanges' index; null where released
 };
 
+// These attachments retire at the same fence as the preview texture the HUD reads.
+struct PreviewImages {
+    UINT width = 0, height = 0, samples = 1;
+    ComPtr<ID3D12Resource> depth, msaa, resolved;
+};
+
 struct Resource {
     Allocation storage;
     UINT64 id = 0;
@@ -637,6 +643,7 @@ struct Resource {
     bool mipped = false;
     bool frame = false; // BufferKind::FrameVertex / FrameIndex: drawn from its upload memory, no copy
     TextureHeaps::Place place; // a texture's range in TextureHeaps (heap kNone: committed)
+    std::unique_ptr<PreviewImages> preview;
 };
 
 struct Upload {
@@ -659,6 +666,17 @@ struct Recording {
 // The list a worker records into inside record_parallel's job (else none: the frame's main list).
 thread_local ID3D12GraphicsCommandList* worker_list = nullptr;
 
+// Each preview has its own pose and textures. Its uploads and descriptor tables live as long as the scene's.
+constexpr UINT kModelSlots = kFrames * (1 + Preview::kMax);
+struct ModelSlot {
+    UINT table = 0;
+    bool preview() const { return table >= kFrames; }
+    const Actors* actors = nullptr;
+    const Particles* particles = nullptr;
+    Allocation actor_bones, actor_lighting, actor_lamps, actor_views, actor_lamp_shadows, actor_lamp_constants;
+    Allocation particle_vertices;
+};
+
 struct Slot {
     ComPtr<ID3D12CommandAllocator> allocator;
     ComPtr<ID3D12Resource> color;
@@ -673,13 +691,12 @@ struct Slot {
         Allocation begin;
         FloraCounts asked;
     } lawn_cull;
-    // rhi::Actors' buffers, copied: the bones, lighting, lamp records, view records, lamp shadows and constants.
-    Allocation actor_bones, actor_lighting, actor_lamps, actor_views, actor_lamp_shadows, actor_lamp_constants;
+    ModelSlot models;
+    std::array<ModelSlot, Preview::kMax> previews;
     // rhi::Zone's, copied: the Scene block, the motion rows, the lamp shadows and constants.
     Allocation zone_scene, zone_caster_scene, zone_motions, zone_lamp_shadows, zone_lamp_constants;
     // rhi::Objects', copied: the matrices, the lighting, the lamp shadows and constants.
     Allocation object_matrices, object_lighting, object_lamp_shadows, object_lamp_constants;
-    Allocation particle_vertices; // rhi::Particles' vertices, copied
     // The frame's further command lists (record_parallel): the main list's continuations and the workers' lists, each
     // with its own allocator; reset when the slot is reused, after the frame that recorded them has run.
     std::vector<Recording> recordings;
@@ -730,11 +747,12 @@ constexpr UINT kFloraShadow = kFloraPictures + Flora::kMaxTextures;
 // The characters' views (actor_passes.inc): each slot's buffers and light grid, the shadow maps, each slot's textures.
 constexpr UINT kActorSlotViews = ActorPipelines::kBuffers + ActorPipelines::kGridViews;
 constexpr UINT kActorViews = kFloraShadow + FloraPipelines::kShadowViews;
-constexpr UINT kActorShadow = kActorViews + kActorSlotViews * kFrames;
-constexpr UINT kActorImages = kActorShadow + ActorPipelines::kShadowViews;
+constexpr UINT kActorShadow = kActorViews + kActorSlotViews * kModelSlots;
+constexpr UINT kPreviewShadow = kActorShadow + ActorPipelines::kShadowViews;
+constexpr UINT kActorImages = kPreviewShadow + ActorPipelines::kShadowViews;
 // The zone's views (zone_passes.inc): each slot's grid, copies and shade tables, each slot's textures.
 constexpr UINT kZoneSlotViews = ZonePipelines::kGridViews + ZonePipelines::kCopyViews + ZonePipelines::kShadeViews;
-constexpr UINT kZoneViews = kActorImages + Actors::kMaxTextures * kFrames;
+constexpr UINT kZoneViews = kActorImages + Actors::kMaxTextures * kModelSlots;
 constexpr UINT kZoneImages = kZoneViews + kZoneSlotViews * kFrames;
 // The objects' views (object_passes.inc): each slot's buffers and light grid, the shadow maps, each slot's textures.
 constexpr UINT kObjectSlotViews = ObjectPipelines::kBuffers + ObjectPipelines::kGridViews;
@@ -744,10 +762,13 @@ constexpr UINT kObjectImages = kObjectShadow + ObjectPipelines::kShadowViews;
 // The particles' views (particle_passes.inc): each slot's textures.
 constexpr UINT kParticleImages = kObjectImages + Objects::kMaxTextures * kFrames;
 // The kept HUD's view (rhi::Hud).
-constexpr UINT kHudView = kParticleImages + Particles::kMaxTextures * kFrames;
+constexpr UINT kHudView = kParticleImages + Particles::kMaxTextures * kModelSlots;
 // The clouds' masks (sky_passes.inc): for each mask written, it and the other (t7, t8).
 constexpr UINT kCloudMaskViews = kHudView + 1;
-constexpr UINT kAllViews = kCloudMaskViews + 4;
+constexpr UINT kPreviewViews = kCloudMaskViews + 4;
+constexpr UINT kAllViews = kPreviewViews + Preview::kMax * kFrames;
+constexpr UINT kPreviewRtv = kFrames + 3 + ImageCount + 1; // after the kept HUD
+constexpr UINT kPreviewDsv = 6;
 struct SkyPass {
     ComPtr<ID3D12RootSignature> root;
     // atmosphere: over the whole scene, before it; behind: only where the depth is still the clear's (the far plane),
@@ -784,6 +805,7 @@ public:
     Device api{};
     Buffer buffer(BufferKind kind, const void* data, UINT64 bytes);
     Texture texture(DXGI_FORMAT format, UINT width, UINT height, const std::uint8_t* const* levels, UINT count);
+    Texture preview_texture(UINT width, UINT height);
     void release(UINT64 id, bool texture) noexcept;
     // What the device holds now (rhi::Device::memory): the driver's figures for the card's memory and the system's
     // (DXGI's QueryVideoMemoryInfo), and the parts /debug_perfdump compares with Vulkan's (VkContext::memory_report).
@@ -859,6 +881,8 @@ private:
     UINT64 place(Resource resource);
     void copy_uploads();
     void prepare(const Frame& frame);
+    void prepare_previews(const Frame& frame, Slot& slot);
+    void draw_previews(const Frame& frame, const Slot& slot);
     void draw(const Frame& frame, const Slot& slot, UINT samples);
     void draw_batches(const std::vector<Batch>& batches, const Modes& modes, Phase phase = Phase::Scene);
     // The target rings (rhi::Rings, ring_pipelines.inc): their snapshot target, pipelines and instances before the
@@ -886,9 +910,9 @@ private:
     bool flora_shadow_made_ = false;
     // The characters (rhi::Actors, actor_pipelines.inc): their buffers, views and pipelines before the frame (after
     // the jitter is known), then drawn at their places in the scene's draws, into the sun's cascades and the mirror.
-    void prepare_actors(const Frame& frame, Slot& slot, UINT samples);
-    void bind_actors(const Slot& slot, bool lit);
-    void draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D12PipelineState* pipeline, bool jittered,
+    void prepare_actors(const Frame& frame, ModelSlot& slot, UINT samples);
+    void bind_actors(const ModelSlot& slot, bool lit);
+    void draw_actor_parts(const ModelSlot& slot, const ActorRange& range, ID3D12PipelineState* pipeline, bool jittered,
                           bool modern, UINT samples);
     void draw_actors(const ActorRange& range);
     void draw_actor_shadows(const Slot& slot);
@@ -897,11 +921,10 @@ private:
     ActorPipelines actor_pipelines_;
     const Actors* actors_ = nullptr; // this frame's, until drawn
     bool actors_opaque_drawn_ = false, actors_translucent_drawn_ = false;
-    bool actor_lamps_ = false; // this frame's parts read Character Lamp Light's records (kLampSum)
     // The textures' range (Actors::kMaxTextures images in one table) needs resource binding tier 2.
     bool actor_supported_ = false, actor_refusal_logged_ = false;
-    std::array<std::array<UINT64, Actors::kMaxTextures>, kFrames> actor_images_{}; // each slot's textures' views
-    std::array<UINT, kFrames> actor_image_counts_{};
+    std::array<std::array<UINT64, Actors::kMaxTextures>, kModelSlots> actor_images_{}; // each slot's textures' views
+    std::array<UINT, kModelSlots> actor_image_counts_{};
     ID3D12Resource* actor_shadow_ = nullptr; // the actors' shadow view's image (none: a null view)
     UINT actor_lamp_ = 0; // the lamp map their view shows (lamp_generation_; 0 none)
     bool actor_shadow_made_ = false;
@@ -995,16 +1018,17 @@ private:
     bool object_shadow_made_ = false;
     // The particles (rhi::Particles, particle_pipelines.inc): their vertices and textures before the frame, then each
     // stream drawn at its place in the scene's draws.
-    void prepare_particles(const Frame& frame, Slot& slot, UINT samples);
+    void prepare_particles(const Frame& frame, ModelSlot& slot, UINT samples);
     bool particles_due(UINT index) const;
     void draw_particles(UINT index);
+    void particle_streams(const ModelSlot& slot, bool modern, UINT samples, UINT index, UINT& drawn);
     ParticlePipelines particle_pipelines_;
     const Particles* particles_ = nullptr; // this frame's, until every stream is drawn
     UINT particle_streams_drawn_ = 0;      // a bit each
     bool particle_refusal_logged_ = false;
-    std::array<std::array<UINT64, Particles::kMaxTextures>, kFrames> particle_images_{}; // each slot's textures' views
-    std::array<UINT, kFrames> particle_image_counts_{};
-    std::array<bool, kFrames> particle_tables_made_{};
+    std::array<std::array<UINT64, Particles::kMaxTextures>, kModelSlots> particle_images_{}; // each slot's textures' views
+    std::array<UINT, kModelSlots> particle_image_counts_{};
+    std::array<bool, kModelSlots> particle_tables_made_{};
     // The opaque scene's depth copied this frame (ZoneDepth: the zone's water and the particles read it).
     void ensure_depth_copy(UINT samples);
     void copy_scene_depth();
@@ -1175,6 +1199,7 @@ private:
 #include "zone_passes.inc"
 #include "object_passes.inc"
 #include "particle_passes.inc"
+#include "preview_passes.inc"
 #include "sky_passes.inc"
 
 Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(options.vsync != 0) {
@@ -1240,8 +1265,12 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
             tick_ms_ = 1000.0 / static_cast<double>(frequency);
         }
     }
-    for (auto& slot : slots_)
+    for (auto& slot : slots_) {
+        slot.models.table = static_cast<UINT>(&slot - slots_.data());
+        for (UINT i = 0; i < Preview::kMax; ++i)
+            slot.previews[i].table = slot.models.table + kFrames * (i + 1);
         check(device_->CreateCommandAllocator(queue.Type, IID_PPV_ARGS(&slot.allocator)), "create command allocator");
+    }
     check(device_->CreateCommandList(0, queue.Type, slots_[0].allocator.Get(), nullptr, IID_PPV_ARGS(&commands_)),
           "create command list");
     check(commands_->Close(), "finish initial command list");
@@ -1282,13 +1311,25 @@ Renderer::Renderer(const DeviceOptions& options) : log_(options.log), vsync_(opt
     check(swapchain_->SetMaximumFrameLatency(kFrameLatency), "set frame latency");
     frame_latency_ = platform::OwnedHandle(swapchain_->GetFrameLatencyWaitableObject());
     check(factory->MakeWindowAssociation(window, DXGI_MWA_NO_ALT_ENTER), "set SDL fullscreen ownership");
-    rtv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kFrames + 3 + ImageCount + 1); // the last: the kept HUD's
-    dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 6);
+    rtv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_RTV, kPreviewRtv + 2);
+    dsv_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_DSV, kPreviewDsv + 1);
     views_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, kAllViews);
     stride_ = device_->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     null_depth_ = sample(nullptr, DXGI_FORMAT_R32_FLOAT, kNullDepth);
     null_color_ = sample(nullptr, kHdr, kNullColor);
     null_ao_ = sample(nullptr, DXGI_FORMAT_R32_UINT, kNullAo);
+    // A preview never reads the scene's shadow maps. Its null table stays fixed across atlas changes.
+    D3D12_SHADER_RESOURCE_VIEW_DESC empty_shadow{};
+    empty_shadow.Format = sun_depth_.view;
+    empty_shadow.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2DARRAY;
+    empty_shadow.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    empty_shadow.Texture2DArray.MipLevels = empty_shadow.Texture2DArray.ArraySize = 1;
+    auto shadow = views_->GetCPUDescriptorHandleForHeapStart();
+    shadow.ptr += static_cast<SIZE_T>(kPreviewShadow) * stride_;
+    for (UINT i = 0; i < ActorPipelines::kShadowViews; ++i) {
+        device_->CreateShaderResourceView(nullptr, &empty_shadow, shadow);
+        shadow.ptr += stride_;
+    }
     // Match the Vulkan scene samplers without changing the footprint of
     // fonts, atlases or the procedural effects' small lookup textures.
     samplers_ = heap(D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 2);
@@ -2238,6 +2279,10 @@ void Renderer::draw(const Frame& frame, const Slot& slot, UINT samples) {
     list()->SetDescriptorHeaps(2, heaps);
     // The performance window's passes (gpu_mark): named as the Vulkan renderer's where the work is the same.
     gpu_mark("frame start, uploads");
+    if (frame.preview_count) {
+        draw_previews(frame, slot);
+        gpu_mark("item previews");
+    }
     // The sky's scattering table, then the clouds' march: Vulkan's prepare before the scene. Where the clouds may keep
     // to the sky, their march waits for the zone's depth pre-pass (scene_hooks), as Vulkan's SkyRenderer::march_clouds.
     const bool table = sky_.enabled && !skipped(kSkipSky);
@@ -2939,13 +2984,22 @@ Status Renderer::submit(const Frame& frame) {
         jitter_x_ = 2.0f * frame.effects->jitter[0] / static_cast<float>(width_);
         jitter_y_ = -2.0f * frame.effects->jitter[1] / static_cast<float>(height_);
     }
-    prepare_actors(frame, slot, samples); // after the jitter: the scene's views are jittered as its draws
+    if (frame.preview_count) {
+        prepare_previews(frame, slot);
+        step("item previews");
+    }
+    prepare_actors(frame, slot.models, samples); // after the jitter: the scene's views are jittered as its draws
+    actors_ = slot.models.actors;
+    actors_opaque_drawn_ = actors_translucent_drawn_ = false;
     step("actors");
     prepare_zone(frame, slot, samples);
     step("zone");
     prepare_objects(frame, slot, samples);
     step("objects");
-    prepare_particles(frame, slot, samples);
+    prepare_particles(frame, slot.models, samples);
+    particles_ = slot.models.particles;
+    particle_streams_drawn_ = 0;
+    depth_copied_ = false;
     step("particles");
     if (!water_.empty() && samples == 1 && !water_copy_.image && !water_copy_failed_) {
         const auto desc = image_desc(width_, height_, kHdr);
@@ -3130,10 +3184,13 @@ void Renderer::memory(Memory& out) const {
         std::snprintf(out.names[out.item_count], Memory::kNameBytes, "%s", name);
         out.bytes[out.item_count++] = bytes;
     };
-    UINT64 committed = 0, buffers = 0;
+    UINT64 committed = 0, buffers = 0, previews = 0;
     for (const auto& r : resources_) {
         if (!r.storage.gpu) continue;
-        if (r.kind == Kind::Texture) committed += r.place.heap == kNone ? r.place.bytes : 0;
+        if (r.preview) {
+            previews += bytes_of(r.storage.gpu.Get()) + bytes_of(r.preview->resolved.Get()) +
+                        bytes_of(r.preview->msaa.Get()) + bytes_of(r.preview->depth.Get());
+        } else if (r.kind == Kind::Texture) committed += r.place.heap == kNone ? r.place.bytes : 0;
         else if (!r.frame) buffers += r.storage.capacity;
     }
     UINT64 targets = 0;
@@ -3141,7 +3198,10 @@ void Renderer::memory(Memory& out) const {
         targets += bytes_of(t->image.Get());
     for (const auto& t : post_.images) targets += bytes_of(t.image.Get());
     UINT64 particles = 0;
-    for (const auto& slot : slots_) particles += slot.particle_vertices.capacity;
+    for (const auto& slot : slots_) {
+        particles += slot.models.particle_vertices.capacity;
+        for (const auto& preview : slot.previews) particles += preview.particle_vertices.capacity;
+    }
     const UINT64 reserved = texture_heaps_.reserved(), used = texture_heaps_.used();
     // Named as Vulkan's where the thing is the same (VkContext::memory_report).
     item("sun shadow map", bytes_of(shadow_.image.Get()));
@@ -3153,6 +3213,7 @@ void Renderer::memory(Memory& out) const {
     item("kept unused", reserved - used);
     item("textures committed on their own", committed);
     item("scene and post targets", targets);
+    if (previews) item("item preview targets", previews);
     item("buffers", buffers);
     item("idle buffers kept", staging_.bytes() + geometry_.bytes());
     item("upload pages", pages_.bytes());
@@ -3220,6 +3281,9 @@ Device* create(const DeviceOptions& options, Error& error) {
             },
             kAtlasMax,
             [](void* self, Adapter& adapter) { static_cast<const Renderer*>(self)->describe_card(adapter); },
+            [](void* self, std::uint32_t w, std::uint32_t h, Error& e) {
+                return guarded(e, Texture{}, [&] { return static_cast<Renderer*>(self)->preview_texture(w, h); });
+            },
         };
         return &renderer.release()->api;
     });

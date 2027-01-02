@@ -41,7 +41,7 @@
 #include "plugin/addon_bus.h"
 #include "plugin/lua_keep.h"
 #include "plugin/ui_bridge.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 #include "web/page_rules.h"
 
@@ -526,7 +526,7 @@ int l_cmd(lua_State* L) {
     }
     if (!s.host->env.run) return 0;
     plugin::cxx_guard(L, [&] {
-        plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
+        plugin::CallerScope scope(s.caps, s.name, s.tlo_caller, s.command_lifetime);
         s.host->env.run(std::string(given, len));
     });
     return 0;
@@ -696,7 +696,7 @@ void add_event(lua_State* L, Script& s, const char* name, std::string_view patte
                 const bool allow = !origin || (starter && sp->tlo_caller &&
                                                starter->identity() == sp->tlo_caller->identity());
                 plugin::CallerScope scope(sp->caps & plugin::kCapRead, sp->name,
-                                          allow ? plugin::WeakTloCaller(sp->tlo_caller) : plugin::WeakTloCaller{});
+                                          allow ? plugin::WeakTloCaller(sp->tlo_caller) : plugin::WeakTloCaller{}, sp->command_lifetime);
                 return parse_macro_data(sp->host->env.context(), text);
             };
             // Each text folded once for all the script's patterns.
@@ -848,7 +848,7 @@ void start_thread(Script& s, int fn_ref, const std::vector<std::string>& args, s
     const std::uint32_t caps = s.caps & s.narrowed & plugin::caller_caps() & limit;
     tlo_allowed = tlo_allowed && plugin::may_inherit_tlo_proof(s.tlo_caller);
     plugin::CallerScope scope(caps, s.name,
-                              tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{});
+                              tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{}, s.command_lifetime);
     const std::uint32_t narrowed = std::exchange(s.narrowed, caps);
     // The thread gets a slice of its own; the code it ran from (doevents, an mq.cmd) goes on with what is left of
     // its own after: handlers started one after another cannot keep that code from ever pausing or being stopped.
@@ -1073,8 +1073,14 @@ std::optional<fs::path> config_path(const fs::path& base, std::string_view given
     std::error_code ec;
     fs::path root = fs::weakly_canonical(base, ec);
     if (ec) return std::nullopt;
-    fs::path p = utf8_path(given);
+    std::string name(given);
+    std::replace(name.begin(), name.end(), '\\', '/');
+    fs::path p = utf8_path(name);
     if (p.is_relative()) p = root / p;
+    // Checking containment after resolving links is still necessary, but looking up a foreign root can
+    // already contact a network share on Windows. Check the drive or share first, as in script_file.
+    if (windows_file_key(generic_path_utf8(p.root_name())) != windows_file_key(generic_path_utf8(root.root_name())))
+        return std::nullopt;
     p = fs::weakly_canonical(p, ec);
     auto rel = p.lexically_relative(root);
     if (ec || rel.empty() || *rel.begin() == "..") return std::nullopt;
@@ -1362,12 +1368,12 @@ int l_animation_resolve(lua_State* L) {
     const char* name = lua_tostring(L, -1);
     lua_getfield(L, 1, "_cell");
     const int cell = static_cast<int>(lua_tointeger(L, -1));
-    lua_pop(L, 2);
     std::optional<ScriptAnimationCell> c;
     plugin::cxx_guard(L, [&] {
         if (!s.host->env.texture_animation || !name) return;
         c = s.host->env.texture_animation(name, cell);
     });
+    lua_pop(L, 2); // keep the name rooted until the host has finished reading it
     if (!c || !c->id) {
         lua_pushnil(L);
         return 1;
@@ -2442,6 +2448,7 @@ bool ScriptHost::Impl::managed_disabled(const fs::path& file) const {
 void Script::close() {
     if (closing) return; // closed already (reap() during a walk), or closing now: once only
     closing = true;
+    command_lifetime.reset();
     stop_requested = true;
     if (tlo_caller) tlo_caller->revoke();
     tlo_caller.reset();
@@ -2769,6 +2776,7 @@ bool ScriptHost::Impl::kept(const Script& s) const {
 
 void ScriptHost::Impl::end(Script& s, const std::string& why, bool zone_policy) {
     s.stop_requested = true;
+    s.command_lifetime.reset();
     if (s.tlo_caller) s.tlo_caller->revoke();
     if (s.status == Script::Status::Running || s.status == Script::Status::Paused) s.status = Script::Status::Exited;
     say("[Lua] " + s.name + " " + why, zone_policy, "lua:" + lower(s.name), true);
@@ -2935,14 +2943,14 @@ void ScriptHost::pulse() {
         }
         if (s.main_done) { // a plugin whose main chunk returned: only its actors and its binds' threads
             ++s.busy;
-            plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
+            plugin::CallerScope scope(s.caps, s.name, s.tlo_caller, s.command_lifetime);
             deliver_actor_messages(s);
             m.resume_threads(s);
             --s.busy;
             continue;
         }
         ++s.busy;
-        plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
+        plugin::CallerScope scope(s.caps, s.name, s.tlo_caller, s.command_lifetime);
         deliver_actor_messages(s);
         if (s.stop_requested) { // (a handler's mq.exit)
             --s.busy;
@@ -2993,7 +3001,7 @@ void ScriptHost::pulse() {
         if (s.stop_requested || s.threads.empty()) continue;
         core::frame_sections::Timed timed(pulse_section(s));
         ++s.busy;
-        plugin::CallerScope scope(s.caps, s.name);
+        plugin::CallerScope scope(s.caps, s.name, {}, s.command_lifetime);
         m.resume_threads(s);
         --s.busy;
     }
@@ -3013,7 +3021,7 @@ void ScriptHost::Impl::resume_threads(Script& s) {
         int ts = 0;
         {
             plugin::CallerScope scope(caps, s.name,
-                                      tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{});
+                                      tlo_allowed ? plugin::WeakTloCaller(s.tlo_caller) : plugin::WeakTloCaller{}, s.command_lifetime);
             const std::uint32_t narrowed = std::exchange(s.narrowed, caps);
             ScriptRun run(s, thread);
             ts = lua_resume(thread, nullptr, 0, &tn);
@@ -3064,7 +3072,7 @@ void ScriptHost::Impl::draw_windows(Script& s) {
         s.imgui_section = core::frame_sections::named(core::frame_sections::kScriptPrefix, s.name, "imgui");
     core::frame_sections::Timed timed(s.imgui_section);
     ++s.busy;
-    plugin::CallerScope scope(s.caps, s.name, s.tlo_caller);
+    plugin::CallerScope scope(s.caps, s.name, s.tlo_caller, s.command_lifetime);
     // A draw function may destroy or make windows (its own too): this frame draws the ones there were, those still
     // there. The main state's preempt_hook (open_state) stops one that runs kRunawayMs. (The copy goes into the same
     // vector each frame: its strings keep their buffers, so a frame allocates nothing.)
@@ -3137,6 +3145,7 @@ void ScriptHost::policy_changed(const std::vector<std::string>& autoload, bool z
         } else if (caps == 0) {
             m.end(s, "stopped: it may not run here", zone_policy);
         } else if (caps != s.caps) {
+            s.command_lifetime = std::make_shared<plugin::CommandLifetime>();
             s.caps = caps;
             if (!(caps & plugin::kCapEvents)) s.queued.clear();
             constexpr auto bus_caps = plugin::kCapRead | plugin::kCapEvents;
@@ -3168,7 +3177,10 @@ void ScriptHost::policy_changed(const std::vector<std::string>& autoload, bool z
                       "lua-button:" + lower(s.name), true);
             m.stop_threads(s);
         } else {
-            if (s.caps != r.caps) invalidate_plugin_lifecycle(s);
+            if (s.caps != r.caps) {
+                s.command_lifetime = std::make_shared<plugin::CommandLifetime>();
+                invalidate_plugin_lifecycle(s);
+            }
             s.caps = r.caps;
             if (!(s.caps & plugin::kCapExtend)) game::clear_class_name_overrides(s.class_names_owner);
         }
@@ -3727,6 +3739,7 @@ Script* ScriptHost::Impl::button(const ButtonPress& p, std::string& why) {
 }
 
 void ScriptHost::Impl::stop_threads(Script& s) {
+    s.command_lifetime = std::make_shared<plugin::CommandLifetime>();
     if (!s.L) return;
     for (const auto& th : s.threads) luaL_unref(s.L, LUA_REGISTRYINDEX, th.ref);
     s.threads.clear();
@@ -3810,7 +3823,7 @@ bool ScriptHost::press_button(const ButtonPress& p, std::string* why) {
     s->runaway_ms = kPressMs;
     bool ok = true;
     {
-        plugin::CallerScope scope(s->caps, s->name);
+        plugin::CallerScope scope(s->caps, s->name, {}, s->command_lifetime);
         s->new_slice();
         lua_rawgeti(s->L, LUA_REGISTRYINDEX, s->press_ref);
         int st = 0;
@@ -3860,7 +3873,7 @@ ButtonDryRun ScriptHost::dry_run_button(const ButtonPress& p) {
     s->dry_context = &dry_context;
     ++s->busy;
     {
-        plugin::CallerScope scope(s->caps, s->name);
+        plugin::CallerScope scope(s->caps, s->name, {}, s->command_lifetime);
         s->new_slice();
         lua_rawgeti(s->L, LUA_REGISTRYINDEX, s->press_ref);
         int st = 0;
@@ -3907,7 +3920,7 @@ const ButtonFace& ScriptHost::button_face(int social, const std::string& name, c
     ++s->busy;
     ButtonFace f;
     {
-        plugin::CallerScope scope(plugin::kCapRead, s->name);
+        plugin::CallerScope scope(plugin::kCapRead, s->name, {}, s->command_lifetime);
         s->new_slice();
         lua_rawgeti(s->L, LUA_REGISTRYINDEX, s->face_ref);
         int st = 0;

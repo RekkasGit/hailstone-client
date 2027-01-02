@@ -166,7 +166,7 @@ SOFTWARE.
 
   The WebM container (`src/core/webm_write.cpp`) follows the Matroska and WebM specifications' element IDs, used as a spec. No code is copied.
 - **libeq** (github.com/cjab/libeq, MIT) and **LanternExtractor** (github.com/LanternEQ/LanternExtractor, MIT): WLD fragment layouts and the render-method table, used as a spec (`docs/formats/wld.md`). No code is copied.
-- **LanternExtractor** data: `tools/data/lantern_animationsources.txt` is an unchanged copy of `LanternExtractor/ClientData/animationsources.txt` (MIT, © 2024 LanternEQ), the table of which character models borrow animations; `tools/gen_race_models.py` turns it into `src/game/race_models.inc`.
+- **LanternExtractor** data: `tools/data/lantern_animationsources.txt` is an unchanged copy of `LanternExtractor/ClientData/animationsources.txt` (MIT, © 2024 LanternEQ), the table of which character models borrow animations; `tools/gen_race_models.py` turns it into `src/assets/race_models.inc`.
 - **Placed-object animation**: the playback rules of `src/assets/object_animation.cpp` (key times, the closing key, the shared period, the blend and the shared controller) follow OpenEQ's `docs/WLD_OBJECT_ANIMATION.md` (in its repository), used as a spec, with the interval rules checked again in RoF2's EQGraphicsDX9.dll; no OpenEQ animation code was studied or ported. See `docs/formats/wld.md`.
 - **Volumetric clouds** (`shaders/clouds.comp`, `cloud_noise.comp`): techniques from published papers, used as a spec:
   - Schneider's cloud shape and noise (SIGGRAPH 2015, Horizon Zero Dawn);
@@ -206,7 +206,7 @@ this one.
 - `src/game/combat.cpp` `animation_code()`: the OP_Animation action → clip code table is ported from `crates/openeq-render/src/actors.rs` (`animation_code`).
 - The respawn-window layout in `src/net/zone_packets.cpp` (including EQEmu's zero padding) follows OpenEQ's `docs/DEATH_RECOVERY_PLAN.md`, checked against the server's `SendRespawnBinds`.
 - Held-P02 sitting in `src/render/actor_renderer.cpp` follows `docs/CHARACTER_RENDERING.md`.
-- `src/net/game_connection_commerce.cpp`, `src/net/merchant_packets.cpp`, `src/net/trade_packets.cpp`: written from EQEmu's `rof2_structs.h`/`client_packet.cpp`. OpenEQ's `docs/COMMERCE_PROTOCOL.md`, `docs/TRADE_PROTOCOL.md` and `docs/QUEST_HANDIN_PLAN.md` were read to cross-check the packet sizes, the buy flow without OP_MoneyUpdate, the trade-view slot numbering and the cursor queue. No OpenEQ code was studied or ported.
+- `src/connection/game_connection_commerce.cpp`, `src/net/merchant_packets.cpp`, `src/net/trade_packets.cpp`: written from EQEmu's `rof2_structs.h`/`client_packet.cpp`. OpenEQ's `docs/COMMERCE_PROTOCOL.md`, `docs/TRADE_PROTOCOL.md` and `docs/QUEST_HANDIN_PLAN.md` were read to cross-check the packet sizes, the buy flow without OP_MoneyUpdate, the trade-view slot numbering and the cursor queue. No OpenEQ code was studied or ported.
 
 ### Code copied from MacroQuest
 

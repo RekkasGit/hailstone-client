@@ -64,7 +64,6 @@
 #include "render/ambient_probe.h"
 #include "render/lamp_shadow_plan.h"
 #include "game/view_distance.h"
-#include "core/old_ui_settings.h"
 #include "app/window_icon.h"
 #include "platform/paths.h"
 #include "platform/window.h"
@@ -83,7 +82,7 @@
 #include "render/atmosphere.h"
 #include "render/horizon.h"
 #include "game/collision.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/sky_colours.h"
 #include "game/particles.h"
 #include "assets/spell_effects.h"
@@ -405,6 +404,10 @@ int run_portable_viewer(const Options& opts, hailstone::render::RendererChoice& 
             scene->set_scene_light(scene_light);
             if (weather_renderer && !waiting) weather.update(seconds, dt, camera);
             const auto& look = weather.look();
+            if (foliage && weather_renderer && opts.modern) {
+                const float density = opts.grass_density / 100.0f;
+                foliage->set_density({density, density, render::lawn_snowed(look.snow)});
+            }
             const auto w = static_cast<int>(width), h = static_cast<int>(height);
             const float phase = opts.moon_phase >= 0.0f ? opts.moon_phase : 0.5f;
             const float blood = std::max(opts.blood_moon, 0.0f);

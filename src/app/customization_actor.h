@@ -12,7 +12,7 @@
 
 #include "app/lua_ui.h"
 #include "assets/character.h"
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 #include "game/player_customization.h"
 #include "game/world_state.h"
 

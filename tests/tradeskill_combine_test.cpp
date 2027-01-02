@@ -1,4 +1,4 @@
-// CContainerWnd::HandleCombine @0x65f7b0's last step against the mock EQEmu (net/game_connection_progress.cpp): a
+// CContainerWnd::HandleCombine @0x65f7b0's last step against the mock EQEmu (connection/game_connection_progress.cpp): a
 // combine is sent at once, but a transformation mold (container types 0x37 / 0x38) asks first (ConfirmationDialog
 // 0x86); ConfirmationDialog_HandleResponse's 0x86 sends the kept request on a yes and drops the pending one on a no.
 

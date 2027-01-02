@@ -65,17 +65,19 @@
 #include "net/packet_io.h"
 #include "net/spell_packets.h"
 #include "net/trade_packets.h"
+#include "net/world_packets.h"
 #include "net/tribute_packets.h"
 #include "net/zone_packets.h"
 #include "app/vehicle_hulls.h"
 #include "core/byte_io.h"
 #include "assets/character.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "fuzz_support.h"
 #include "game_files.h"
 #include "mock_server/harness.h"
 #include "platform/process.h"
 #include "platform/zmq_pubsub.h"
+#include "ipc_data_dir.h"
 #include "scratch_dir.h"
 #include "core/file_writer.h"
 #include "core/log.h"
@@ -335,7 +337,7 @@ TEST_CASE("box: where a key acts while a box is shown: the display's own, the ch
 }
 
 TEST_CASE("box: a key, a target and a hot button from the display run in the box, attached, in their zone") {
-    BoxRig rig("Gennro", MockConfig::standard(), nullptr, nullptr, {}, {}, true);
+    BoxRig rig("gEnNrO", MockConfig::standard(), nullptr, nullptr, {}, {}, true); // use the roster spelling
     rig.box.set_stream_sink([](std::vector<std::byte>) {});
     rig.box.start();
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
@@ -2190,6 +2192,136 @@ TEST_CASE("box: the display's UI draws the box's windows in the box, on frames a
     CHECK(rig.box.ui_frames() == 3);
 }
 
+TEST_CASE("box: a camp detaches it and makes the display's UI again with the stock windows it calls") {
+    // A camp to character select makes the UiApi anew. The Lua UI kept its hs functions on the old one, so the next
+    // frame for the display used freed memory (a crash report, 2027-01-01); and the old one's end took the new one's
+    // handlers off the host, so help and the social editor did not open for the next character. The display draws no
+    // character select from a box: the box detaches itself as the camp ends, and the display attaches in the world.
+    bool shown = true;
+    SUBCASE("shown as it camps") {}
+    SUBCASE("detached before it") { shown = false; }
+    test::ScratchDir scratch("hailstone_box_camp_ui");
+    const std::filesystem::path data = scratch.path();
+    std::filesystem::create_directories(data / "data");
+    std::filesystem::create_directories(data / "install");
+    BoxRig rig("Gennro", MockConfig::standard(), nullptr, &data, {}, {}, true);
+    int detach_requests = 0;
+    rig.box.set_stream_sink([&](std::vector<std::byte> m) {
+        if (net::box::message_kind(m) == static_cast<std::uint16_t>(net::box::Kind::DetachRequest)) ++detach_requests;
+    });
+    rig.box.start();
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+
+    app::BoxUi ui;
+    ui.pack_id = "modern";
+    ui.pack_dir = std::filesystem::path(__FILE__).parent_path().parent_path() / "ui" / "modern";
+    ui.settings_file = data / "modern.txt";
+    ui.data_root = data / "ui-data";
+    ui.width = 1280.0f;
+    ui.height = 800.0f;
+    const auto attach = [&] {
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+        rig.box.set_ui(ui); // (the same setup at an attach again: nothing made by it)
+        rig.step();
+        REQUIRE(rig.box.attached());
+        REQUIRE(rig.box.lua_ui());
+    };
+    // Frames as the display asks for them: each drawn, with no script error; whether the last has the inventory.
+    const auto frames = [&] {
+        const auto before = rig.box.ui_frames();
+        for (int i = 0; i < 3; ++i) {
+            rig.box.request_ui_frame();
+            rig.step();
+        }
+        CHECK(rig.box.ui_frames() == before + 3);
+        const ImDrawData* d = rig.box.ui_draw_data();
+        REQUIRE(d);
+        bool inventory = false, errors = false;
+        for (const ImDrawList* list : d->CmdLists) {
+            const std::string_view owner = list->_OwnerName ? list->_OwnerName : "";
+            inventory = inventory || owner.find("Inventory") != std::string_view::npos;
+            errors = errors || owner.starts_with("UI errors");
+        }
+        CHECK_FALSE(errors);
+        return inventory;
+    };
+    attach();
+    rig.box.ui_api()->show("InventoryWindow", true);
+    CHECK(frames());
+    REQUIRE(rig.box.lua_ui()->set_setting("hud.pos.InventoryWindow", "77,88"));
+    // Marks this Lua state: one made again has no such global.
+    lua_pushboolean(rig.box.lua_ui()->state(), 1);
+    lua_setglobal(rig.box.lua_ui()->state(), "before_the_camp");
+
+    const auto has_private_line = [&] {
+        return std::ranges::any_of(rig.box.streamer()->chat_ring(), [](const auto& line) {
+            return line.event.text == "private before camp";
+        });
+    };
+    rig.box.connection()->show_chat("private before camp", 15);
+    rig.step();
+    REQUIRE(has_private_line());
+    if (!shown) {
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
+        rig.step();
+        REQUIRE_FALSE(rig.box.attached());
+        CHECK(has_private_line());
+    }
+    // The zone logs the character out to character select: the box takes it as a camp's end (camped_out() is 0). Not
+    // /camp: without the game's files the empty character sheet stands the camper up (the management test above).
+    rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
+    REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
+    CHECK_FALSE(rig.box.attached());
+    CHECK_FALSE(has_private_line());
+    CHECK(detach_requests == (shown ? 1 : 0)); // (a display that does not show it is asked nothing)
+
+    // A Lua UI of its own for the new UiApi. Required: a frame of the old one would use freed memory.
+    REQUIRE(rig.box.lua_ui());
+    lua_State* L = rig.box.lua_ui()->state();
+    lua_getglobal(L, "before_the_camp");
+    const bool made_again = lua_isnil(L, -1);
+    lua_pop(L, 1);
+    REQUIRE(made_again);
+    // The new UiApi's handlers are on the host.
+    const app::UiHost& host = rig.box.ui_host();
+    CHECK(host.open_help);
+    CHECK(host.open_social_editor);
+    CHECK(host.layout_sources);
+    CHECK(host.copy_layout);
+    CHECK(host.show_tip_of_day);
+    CHECK(host.activate_tip);
+    CHECK(host.window_presented);
+    REQUIRE(host.show_window);
+
+    // At character select the display's attached watch (it repeats it until it lets go) attaches nothing: it is asked
+    // again to let go, and no frame is drawn for it.
+    const int asked = detach_requests;
+    const auto drawn = rig.box.ui_frames();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+    CHECK_FALSE(rig.box.attached());
+    CHECK(detach_requests == asked + 1);
+    rig.box.request_ui_frame();
+    rig.step();
+    CHECK(rig.box.ui_frames() == drawn);
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy)); // (it lets go)
+    CHECK(detach_requests == asked + 1);
+
+    // In the world again it attaches as before, over the new windows.
+    net::box::Header h;
+    h.sequence = 1;
+    rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::EnterCharacter, "gEnNrO"}));
+    REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
+    CHECK_FALSE(rig.box.attached()); // (not by itself)
+    attach();
+    CHECK(detach_requests == asked + 1);
+    CHECK(rig.box.lua_ui()->setting("hud.pos.InventoryWindow") == "77,88");
+    rig.box.ui_api()->show("InventoryWindow", false);
+    CHECK_FALSE(rig.box.ui_api()->shown("InventoryWindow"));
+    host.show_window("InventoryWindow");
+    CHECK(rig.box.ui_api()->shown("InventoryWindow"));
+    CHECK(frames());
+}
+
 TEST_CASE("box: the display's window keys open and close the box's windows, in the box") {
     test::ScratchDir scratch("hailstone_box_window_keys");
     const std::filesystem::path data = scratch.path();
@@ -2545,6 +2677,41 @@ TEST_CASE("box: the display's window keys open and close the box's windows, in t
     CHECK(ui.shown("InventoryWindow") == before);
 }
 
+TEST_CASE("box: remote texture storage counts full display sizes and releases destroyed IDs") {
+    app::BoxRemoteUi remote;
+    net::box::UiTexture t;
+    t.id = 1;
+    t.width = t.height = net::box::kMaxUiTextureSide;
+    t.format = net::box::UiTextureFormat::Alpha8;
+    t.w = t.h = 1;
+    t.pixels = {std::byte{1}};
+    remote.texture(t);
+    CHECK_FALSE(remote.texture(1));
+
+    t.width = t.height = 1;
+    for (t.id = 1; t.id <= app::BoxRemoteUi::kMaxTextures + 1; ++t.id) remote.texture(t);
+    REQUIRE(remote.textures().size() == app::BoxRemoteUi::kMaxTextures);
+    t.id = 1;
+    const auto first = remote.texture(t.id)->revision;
+    t.op = net::box::UiTextureOp::Destroy;
+    remote.texture(t);
+    t.op = net::box::UiTextureOp::Create;
+    remote.texture(t);
+    REQUIRE(remote.texture(1));
+    CHECK(remote.texture(1)->revision > first);
+
+    const net::box::UiName n{2, std::string(1024, 'a')};
+    std::vector<net::box::UiName> batch(app::BoxRemoteUi::kMaxNameBytes / n.name.size() + 1, n);
+    for (std::size_t i = 0; i < batch.size(); ++i) batch[i].id = i;
+    remote.names(batch);
+    CHECK(remote.name(0));
+    CHECK_FALSE(remote.name(batch.back().id));
+    remote.reset();
+    remote.names(std::span(batch).last(1));
+    CHECK(remote.name(batch.back().id));
+    CHECK(remote.textures().empty());
+}
+
 TEST_CASE("box: a display that asks gets the box's windows: textures, then frames, each a change from the last") {
     test::ScratchDir scratch("hailstone_box_ui_stream");
     const std::filesystem::path data = scratch.path();
@@ -2779,6 +2946,7 @@ TEST_CASE("box: the display draws the shown box's windows: its UI told, frames a
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_remote_draw");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3155,6 +3323,7 @@ TEST_CASE("box: over the stream link a watch builds the copy, a lost message is 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     using Clock = net::box::DisplayLink::Clock;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
@@ -3344,6 +3513,7 @@ TEST_CASE("box: the display's worker keeps every box's own state and one copy; d
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3424,6 +3594,7 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3543,11 +3714,74 @@ TEST_CASE("box: an attached copy is handed to the frame, applied there and drawn
     REQUIRE(until([&] { return !copies->copy_state() && copies->own_states().empty(); }));
 }
 
+TEST_CASE("box: a shown box that camps is let go of at once over the link, and shown again in the world") {
+    if (!platform::ZmqPubSub::available()) {
+        MESSAGE("built without ZeroMQ: the stream link is not tested");
+        return;
+    }
+    test::IpcDataDir ipc_data;
+    BoxRig rig("Gennro", MockConfig::standard());
+    std::string error;
+    auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
+    REQUIRE_MESSAGE(copies, error);
+    auto link = app::BoxStreamLink::open(rig.box, error);
+    REQUIRE_MESSAGE(link, error);
+    const net::box::Epoch epoch = link->epoch();
+    link->set_display(copies->port());
+    copies->set_boxes({{epoch, link->port(), "Gennro"}});
+    int camped = 0;
+    auto pass = [&] {
+        link->update();
+        rig.step();
+        link->wait(1);
+        if (copies->update(app::BoxCopies::Clock::now()).box_camped) {
+            ++camped;
+            copies->attach(std::nullopt); // (as the window: ClientApp::hide_box)
+        }
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    const auto shown = [&] {
+        return rig.box.attached() && copies->attached() && copies->attached()->valid();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    REQUIRE(until([&] { return copies->own_states().contains(epoch); })); // (each end hears the other)
+    copies->attach(epoch);
+    REQUIRE(until(shown));
+    CHECK(camped == 0);
+
+    // The camp's end (the zone logs the character out): the display hears it from the box, not from a status file.
+    rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
+    REQUIRE(until([&] { return camped > 0; }));
+    CHECK_FALSE(copies->attached_box());
+    CHECK_FALSE(rig.box.attached());
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::CharacterSelect; }));
+
+    // Shown at character select: let go of again.
+    const int before = camped;
+    copies->attach(epoch);
+    REQUIRE(until([&] { return camped > before; }));
+    CHECK_FALSE(rig.box.attached());
+
+    // In the world again: shown, and kept.
+    REQUIRE(copies->send_management(epoch, {net::box::CommandKind::EnterCharacter, "Gennro", {}}));
+    REQUIRE(until([&] { return rig.box.status().state == BoxWindowState::InWorld; }));
+    const int after = camped;
+    copies->attach(epoch);
+    REQUIRE(until(shown));
+    for (int i = 0; i < 20; ++i) pass();
+    CHECK(camped == after);
+    CHECK(shown());
+}
+
 TEST_CASE("box: the shown connection: its zone to load again, let go of before detaching, else its copy is built anew") {
     if (!platform::ZmqPubSub::available()) {
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3641,6 +3875,7 @@ TEST_CASE("box: attaching elsewhere before the copy is taken leaves it with the 
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
@@ -3687,6 +3922,7 @@ TEST_CASE("box: the character's one chat server session is the box's; the displa
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     MockConfig config = MockConfig::standard();
     config.send_chat_server = true;
     BoxRig rig("Gennro", std::move(config));
@@ -3723,6 +3959,7 @@ TEST_CASE("box: attached, the display has the box's chat: its ring, then each li
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_chat");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -3822,6 +4059,7 @@ TEST_CASE("box: /foreground in a box asks the display to attach; ${EverQuest.For
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     test::ScratchDir scratch("hailstone_box_foreground");
     const std::filesystem::path data = scratch.path();
     std::filesystem::create_directories(data / "data");
@@ -4382,6 +4620,7 @@ namespace {
 // the stream costs the frame: BoxCopies::update timed once a frame. `print`: frames 60 a second and each tick a real
 // 100 ms, with EQ_GAME_DIR's game files when set; otherwise a frame each pass, as fast as it goes.
 void run_attached_busy_zone(const BusyZone& z, bool print) {
+    test::IpcDataDir ipc_data;
     using Clock = std::chrono::steady_clock;
     const auto ms_since = [](Clock::time_point t0) {
         return std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

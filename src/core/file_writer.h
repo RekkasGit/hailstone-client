@@ -78,7 +78,8 @@ public:
     // Runs `job` on the file thread, after everything handed over before it. An exception it throws is logged.
     void post(std::function<void()> job) { post({}, std::move(job)); }
     // The same for a job that writes or removes `path`: settle(path) waits for it.
-    void post(const std::filesystem::path& path, std::function<void()> job);
+    // False if the read-only folder check refused the job, so the caller can keep unsaved edits.
+    bool post(const std::filesystem::path& path, std::function<void()> job);
     // The same, with the job's result: poll it with wait_for(0s) from the frame, or get() it where waiting is fine.
     template <class F> auto run(F job) -> std::future<std::invoke_result_t<F&>> {
         using R = std::invoke_result_t<F&>;

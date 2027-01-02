@@ -10,7 +10,7 @@
 
 namespace hailstone::render::rhi {
 
-inline constexpr std::uint32_t kVersion = 48; // raised when a table or struct here changes shape
+inline constexpr std::uint32_t kVersion = 49; // raised when a table or struct here changes shape
 inline constexpr const char* kSymbol = "hailstone_draws";
 
 enum class Status : std::uint32_t { Ok, Skip, DeviceLost, Failed };
@@ -594,6 +594,17 @@ struct LampRead {
     const std::uint16_t* texels = nullptr;
 };
 
+// A separate transparent view for the item, marketplace or armor dye window. Render before the UI samples
+// target, with its own depth and classic lighting. All ranges are at draw 0, without shadows or reflections.
+// Like the scene, records and their contents are borrowed until submit returns.
+struct Preview {
+    static constexpr std::uint32_t kMax = 3, kMinSize = 8, kMaxSize = 2048;
+    Texture target;
+    std::uint32_t width = 0, height = 0;
+    const Actors* actors = nullptr;
+    const Particles* particles = nullptr;
+};
+
 struct Frame {
     std::uint32_t width = 0, height = 0;
     float clear[4]{0, 0, 0, 1};
@@ -624,6 +635,8 @@ struct Frame {
     std::uint32_t skip = 0;          // kSkip* (/debug_gpu_skip): passes left out, to compare power; 0 for players
     LampRead* lamp_read = nullptr;   // optional (LampRead), written by the module
     PrepareSteps* prepare_steps = nullptr; // optional (PrepareSteps), written by the module
+    const Preview* previews = nullptr;
+    std::uint32_t preview_count = 0;
 };
 // Frame::skip's passes (temporary, for finding what costs the GPU's power): the characters in the scene, in the sun's
 // shadows and in the reflection; the sky's atmosphere and its clouds' march; the zone's, objects', flora's and
@@ -707,6 +720,9 @@ struct Device {
     std::uint32_t shadow_atlas_max = 0;
     // Optional: the card it runs on (Adapter), at any time on the thread that calls it.
     void (*adapter)(void*, Adapter&) = nullptr;
+    // A Preview's output, sampled by ordinary overlays (top left, straight alpha, display RGB).
+    // Device::release_texture retires it like an uploaded texture.
+    Texture (*preview_texture)(void*, std::uint32_t width, std::uint32_t height, Error&) = nullptr;
 };
 // The device sets a draw's shading rate (Direct3D 12's variable-rate shading, tier 1), 2 x 1 and 2 x 2: the host may
 // give it the zone's light pass (Zone::light).

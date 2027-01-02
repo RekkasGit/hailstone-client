@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <ctime>
 #include <format>
 #include <fstream>
 #include <stdexcept>
@@ -19,6 +20,60 @@
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {
+
+namespace {
+
+bool chat_search_preview(DemoScreen screen) {
+    return screen == DemoScreen::ClientChatSearch || screen == DemoScreen::ClientChatJump ||
+           screen == DemoScreen::ClientChatSettings;
+}
+
+void add_chat_search_history(ui::ChatView& view) {
+    using C = ui::ChatChannel;
+    // Fixed local times make captures comparable across machines. The Group hit has a full page on both sides.
+    std::tm evening{};
+    evening.tm_year = 124;
+    evening.tm_mday = 1;
+    evening.tm_hour = 21;
+    evening.tm_isdst = -1;
+    const auto start = std::mktime(&evening);
+    auto add = [&](int minute, C channel, const char* message) {
+        view.add(channel, message);
+        view.lines.back().time = start + minute * 60;
+    };
+    add(-6, C::Group, "Rinna tells the group, 'Meet at the stone bridge.'");
+    add(-5, C::Group, "Thalen tells the group, 'Coming from the south gate.'");
+    add(-4, C::Group, "Perrin tells the group, 'I can heal.'");
+    add(2, C::Say, "Mira says, 'Has anyone seen the courier?'");
+    add(3, C::Say, "Tev says, 'He stops by the bridge at dusk.'");
+    add(4, C::Say, "Mira says, 'Thanks!'");
+    add(6, C::Guild, "Solan tells the guild, 'Which road should I take?'");
+    add(7, C::Guild, "Tamsin tells the guild, 'Take the lower bridge to camp.'");
+    add(8, C::Guild, "Solan tells the guild, 'Found it, thanks.'");
+    add(11, C::Tell, "Lysa tells you, 'Check under the bridge.'");
+    add(11, C::Tell, "You told Lysa, 'Which side?'");
+    add(12, C::Tell, "Lysa tells you, 'West bank, by the lantern.'");
+    add(12, C::Group, "Rinna tells the group, 'Everyone ready?'");
+    add(13, C::Group, "You tell the group, 'One second.'");
+    add(14, C::Group, "Perrin tells the group, 'The east road looks clear.'");
+    add(15, C::Group, "Thalen tells the group, 'Patrol coming down the hill.'");
+    add(16, C::Group, "You tell the group, 'Should we pull them here?'");
+    add(16, C::Group, "Rinna tells the group, 'Wait until they turn around.'");
+    add(17, C::Group, "Thalen tells the group, 'Where do you want me?'");
+    add(18, C::Group, "Rinna tells the group, 'Hold the bridge. I'll pull both.'");
+    add(18, C::Group, "You tell the group, 'Ready.'");
+    add(18, C::Group, "Perrin tells the group, 'I can slow the second one.'");
+    add(19, C::Group, "Thalen tells the group, 'One down.'");
+    add(20, C::Group, "Rinna tells the group, 'Watch the archers on the wall.'");
+    add(20, C::Group, "You tell the group, 'Moving back.'");
+    add(21, C::Group, "Perrin tells the group, 'Nice work!'");
+    add(22, C::Group, "Rinna tells the group, 'Let's head up to the keep.'");
+    add(22, C::Group, "Thalen tells the group, 'Give me a moment for mana.'");
+    add(23, C::Group, "Perrin tells the group, 'I need a minute too.'");
+    add(24, C::Group, "You tell the group, 'I'll scout ahead.'");
+}
+
+} // namespace
 
 struct UiDemo::ModernPreview {
     GameDir game; // A fresh preview uses the installed client's default chat colors.
@@ -38,6 +93,14 @@ struct UiDemo::ModernPreview {
         {
             std::ofstream layout_file(layout);
             layout_file << "[ChatManager]\nChatWindow0_Name=Main Chat\n";
+            if (chat_search_preview(screen))
+                layout_file << "NumWindows=3\nChatWindow0_Timestamps=24h-minutes\n"
+                               "ChatWindow1_Name=Group\nChatWindow1_LanguageId=0\nChatWindow1_Group=1\n"
+                               "ChatWindow1_Timestamps=24h-minutes\nChatWindow1_Highlight=0\nChannelMap2=1\n"
+                               "ChatWindow2_Name=Guild\nChatWindow2_LanguageId=0\nChatWindow2_Group=1\n"
+                               "ChatWindow2_Timestamps=24h-minutes\nChatWindow2_Highlight=0\nChannelMap4=2\n"
+                               "ChatWindow3_Name=Tells\nChatWindow3_LanguageId=0\nChatWindow3_Group=1\n"
+                               "ChatWindow3_Timestamps=24h-minutes\nChannelMap1=3\n";
             if (hotbars)
                 layout_file << "[HotButtonWnd]\nPercentSize=90\n"
                                "[HotButtonWnd2]\nPercentSize=75\n[HotButtonWnd3]\nPercentSize=75\n";
@@ -114,6 +177,19 @@ struct UiDemo::ModernPreview {
             }
             api.show("BuffWindow", true);
             api.show("ShortDurationBuffWindow", true);
+        } else if (chat_search_preview(screen)) {
+            // Lines added before load_layout belong to Main, regardless of the demo's routing.
+            add_chat_search_history(view);
+            lua.set_entry_scripts({"chat.lua", "chat_window_manager.lua"});
+            lua.set_setting("hud.size.Chat1", "530,250");
+            lua.set_setting("hud.pos.Chat1", "16,454");
+            if (screen == DemoScreen::ClientChatSettings) {
+                lua.set_setting("test.page.ChatWindowManagerWindow", "Chat-wide settings");
+                api.show("ChatWindowManagerWindow", true);
+            } else {
+                lua.set_setting("test.chatSearch.query", "bridge");
+                if (screen == DemoScreen::ClientChatJump) lua.set_setting("test.chatSearch.jump", "1");
+            }
         } else {
             lua.set_entry_scripts({"chat.lua"});
             lua.set_setting("hud.size.Chat1", "660,390");
@@ -173,6 +249,8 @@ bool parse_demo_screen(std::string_view name, DemoScreen& out) {
         {"loading", DemoScreen::Loading},      {"game", DemoScreen::InGame},
         {"items", DemoScreen::Items},
         {"client-chat", DemoScreen::ClientChat}, {"client-chat-expanded", DemoScreen::ClientChatExpanded},
+        {"client-chat-search", DemoScreen::ClientChatSearch}, {"client-chat-jump", DemoScreen::ClientChatJump},
+        {"client-chat-settings", DemoScreen::ClientChatSettings},
         {"hotbar-manager", DemoScreen::HotbarManager},
         {"unit-frames", DemoScreen::UnitFrames},
         {"buff-song-manager", DemoScreen::BuffSongManager}, {"buff-song-presets", DemoScreen::BuffSongPresets},
@@ -266,7 +344,7 @@ UiDemo::UiDemo(DemoScreen start) : screen_(start) {
             "One item is ready to parcel.",
         });
         modern_preview_ = std::make_unique<ModernPreview>(game_.chat, scratch_, start);
-    } else if (start == DemoScreen::HotbarManager || start == DemoScreen::UnitFrames ||
+    } else if (chat_search_preview(start) || start == DemoScreen::HotbarManager || start == DemoScreen::UnitFrames ||
                start == DemoScreen::BuffSongManager || start == DemoScreen::BuffSongPresets ||
                start == DemoScreen::BuffSongPositions || start == DemoScreen::BuffSongOverlay ||
                start == DemoScreen::BuffSongHud || start == DemoScreen::NameplateManager ||
@@ -516,6 +594,9 @@ void UiDemo::draw(const DemoFrameInput& in) {
         break;
     case DemoScreen::ClientChat:
     case DemoScreen::ClientChatExpanded:
+    case DemoScreen::ClientChatSearch:
+    case DemoScreen::ClientChatJump:
+    case DemoScreen::ClientChatSettings:
     case DemoScreen::HotbarManager:
     case DemoScreen::UnitFrames:
     case DemoScreen::BuffSongManager:

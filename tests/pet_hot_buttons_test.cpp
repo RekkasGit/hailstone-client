@@ -20,7 +20,7 @@
 #include "game/hotbuttons.h"
 #include "game/pet_buttons.h"
 #include "mock_server/harness.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "core/byte_io.h"
 #include "net/packet_io.h"
 #include "net/pet_packets.h"

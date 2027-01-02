@@ -3,7 +3,9 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <ctime>
 #include <fstream>
+#include <limits>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -18,6 +20,7 @@
 #include "mq/commands.h"
 #include "mq/parse.h"
 #include "plugin/hooks.h"
+#include "platform/local_time.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
 #include "mq_test_world.h"
@@ -240,6 +243,26 @@ TEST_CASE("TLO: FeetWet and Levitating, the player's from its own movement") {
     w.spawns[10].local_fly_mode = 2; // not the player's: not read
     w.spawns[10].fly_mode = 0;
     CHECK(f.p("${Spawn[id 10].Levitating}") == "FALSE");
+}
+
+TEST_CASE("TLO: Spawn.Height is the AvatarHeight, as MQ2SpawnType gives it, not the server's size") {
+    Fixture f;
+    auto& w = net::GameConnectionTestAccess::world(*f.world.conn);
+    w.set_old_model_scale(false); // in a zone
+    for (const std::uint32_t id : {1u, 10u}) {
+        auto& s = w.spawns[id];
+        s.race = 1; // a human: 6 x 0.2 x the default ROffset 3.125
+        s.gender = 0;
+        s.size = s.heights.height = 6.0f;
+        w.set_heights(s);
+    }
+    CHECK(f.p("${Spawn[id 10].Height}") == "3.75");
+    CHECK(f.p("${Me.Height}") == "3.75");
+    // OP_ChangeSize: the height follows the new size.
+    w.spawns[10].size = 12.0f;
+    w.change_height(w.spawns[10], 12.0f, 0.0f, 1.0f);
+    CHECK(f.p("${Spawn[id 10].Height}") == "7.50");
+    CHECK(f.p("${Me.Height}") == "3.75");
 }
 
 TEST_CASE("TLO: Spawn.Guild is the guild's name, a string, as MQ2SpawnType gives it") {
@@ -957,6 +980,28 @@ TEST_CASE("TLO: numbers from text out of range, NaN or infinite are no id, loc o
     const double huge = std::stod("1e300");
     CHECK(mq::in_range<float>(huge) == std::nullopt);
     CHECK(mq::in_range<float>(std::numeric_limits<double>::quiet_NaN()) == std::nullopt);
+}
+
+TEST_CASE("TLO: Time uses local calendar fields and omits an unrepresentable date") {
+    Fixture f;
+    const auto& type = f.reg.type("time");
+    constexpr std::time_t epoch = 1700000000;
+    const auto local = platform::local_time(epoch);
+    REQUIRE(local);
+    const auto sample = Value::object(&type, epoch);
+    CHECK(f.reg.member(f.ctx, sample, "Hour").i == local->tm_hour);
+    CHECK(f.reg.member(f.ctx, sample, "Year").i == local->tm_year + 1900);
+    CHECK(f.reg.member(f.ctx, sample, "Night").b == (local->tm_hour < 6 || local->tm_hour >= 19));
+    CHECK(f.reg.text(f.ctx, sample) == f.reg.member(f.ctx, sample, "Time24").s);
+
+    // A 32-bit time_t can have a perfectly valid final day.
+    constexpr auto last = std::numeric_limits<std::time_t>::max();
+    if (!platform::local_time(last)) {
+        const auto invalid = Value::object(&type, static_cast<std::int64_t>(last));
+        CHECK(f.reg.plain(f.ctx, invalid).is_nil());
+        CHECK(f.reg.member(f.ctx, invalid, "Night").is_nil());
+        CHECK(f.reg.member(f.ctx, invalid, "Date").is_nil());
+    }
 }
 
 TEST_CASE("TLO: GameTime advances between packets and carries the game calendar") {

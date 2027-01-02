@@ -12,6 +12,8 @@
 #include "audio/xmi_player.h"
 #include "core/ascii_case.h"
 #include "core/config.h"
+#include "core/file_writer.h"
+#include "core/path_utf8.h"
 #include "core/game_dir.h"
 #include "core/native_world.h"
 #include "core/log.h"
@@ -270,15 +272,24 @@ void AudioSystem::music_selection(std::int32_t id, bool on) {
 }
 
 std::shared_ptr<SoundFont> AudioSystem::font() {
-    if (font_tried_) return font_;
-    font_tried_ = true;
-    std::optional<std::vector<std::byte>> bytes;
-    if (!settings_.soundfont.empty()) bytes = read_file(settings_.soundfont);
-    else bytes = game_.read("synthusr.sf2");
-    if (bytes) font_ = SoundFont::load(*bytes);
-    if (!font_)
-        log::warn("audio: no SoundFont ({}); the XMI music is silent",
-                  settings_.soundfont.empty() ? "synthusr.sf2" : settings_.soundfont);
+    // The music manager retries on later frames while a source has no voice.
+    if (!font_tried_) {
+        font_tried_ = true;
+        pending_font_ = core::file_writer().read([game = game_, path = settings_.soundfont] {
+            auto bytes = path.empty() ? game.read("synthusr.sf2") : read_file(path_from_utf8(path));
+            return bytes ? SoundFont::load(*bytes) : std::shared_ptr<SoundFont>{};
+        });
+    }
+    if (pending_font_.valid() && pending_font_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            font_ = pending_font_.get();
+        } catch (const std::exception& e) {
+            log::warn("audio: loading SoundFont: {}", e.what());
+        }
+        if (!font_)
+            log::warn("audio: no SoundFont ({}); the XMI music is silent",
+                      settings_.soundfont.empty() ? "synthusr.sf2" : settings_.soundfont);
+    }
     return font_;
 }
 
@@ -485,8 +496,11 @@ std::uint32_t AudioSystem::play_music(const MusicEntry& entry, float volume) {
             }
         }
         // AIL_init_sequence fails for an index past the file's sequences: no music.
-        if (entry.track >= 0 && static_cast<std::size_t>(entry.track) < it->second.size())
-            src = make_xmi_source(font(), it->second[static_cast<std::size_t>(entry.track)], entry.loops);
+        if (entry.track >= 0 && static_cast<std::size_t>(entry.track) < it->second.size()) {
+            auto soundfont = font();
+            if (!soundfont) return 0;
+            src = make_xmi_source(std::move(soundfont), it->second[static_cast<std::size_t>(entry.track)], entry.loops);
+        }
     }
     if (!src) return 0;
     std::uint32_t v = mixer_->play_source(std::move(src), volume, entry.fade_in_ms, Bus::Music);

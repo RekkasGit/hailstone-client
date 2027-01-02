@@ -1,9 +1,9 @@
-// The mouse look's presses and releases (game/mouse_look.h): CEverQuest::RMouseDown @0x518910, RMouseUp @0x537d30,
+// The mouse look's presses and releases (core/mouse_look.h): CEverQuest::RMouseDown @0x518910, RMouseUp @0x537d30,
 // MouseLookEngage @0x518870 and LMouseUp @0x5384d0 with the Mouse page's MouseActive and MouseTurnZoom.
 
 #include <doctest/doctest.h>
 
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 
 using hailstone::game::MouseLook;
 using hailstone::game::MouseLookOptions;

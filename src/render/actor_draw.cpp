@@ -9,7 +9,7 @@
 #include "assets/m2/m2.h"
 #include "game/coords.h"
 #include "game/world_state.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/spawn_heights.h"
 
 namespace hailstone::render {
@@ -42,7 +42,7 @@ glm::mat4 actor_draw_matrix(const ActorDraw& a) {
     if (a.attached) return a.parent; // the mount's bone: its scale, not the rider's own (seat_rider)
     // The actor's turn about +Z as CActorData::SetEulerRotation512
     // @0x100c4200 builds it: the heading (512ths of a turn) through the
-    // math object's interpolating sin/cos tables (game/sine_table.h).
+    // math object's interpolating sin/cos tables (core/sine_table.h).
     float heading = a.yaw * 256.0f / glm::pi<float>();
     float sh = game::cmath_sin_interp(heading), ch = game::cmath_cos_interp(heading);
     glm::mat4 turn(1.0f);

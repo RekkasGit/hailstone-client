@@ -21,7 +21,7 @@
 #include "core/game_dir.h"
 #include "game/coords.h"
 #include "game/mechanics/tables.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/world_packets.h"
 #include "scratch_dir.h"
 

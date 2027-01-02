@@ -30,7 +30,7 @@
 #include "game/collision.h"
 #include "game/coords.h"
 #include "game/zone_ladders.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "render/device_build.h"
 #include "render/portable_objects.h"
 

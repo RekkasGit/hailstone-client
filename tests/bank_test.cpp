@@ -82,6 +82,7 @@ TEST_CASE("MoveMoney's conversion") {
         auto r = game::move_money(s, env, game::kMoneyInventory, game::kMoneyBank, from_coin, to_coin, amount, 0);
         return std::tuple{r.value, s.coins[game::kMoneyInventory][from_coin], s.coins[game::kMoneyBank][to_coin]};
     };
+    CHECK(move(50, 0, 0, 0, -1) == std::tuple{0u, 50, 0});
     CHECK(move(50, 0, 0, 0, 20) == std::tuple{1u, 30, 20});          // same coin: all of it
     CHECK(move(15, 4, 1, 0, 15) == std::tuple{1u, 5, 5});            // 15 gold onto platinum: 10 go, 5 stay
     CHECK(move(2345, 0, 3, 0, 2345) == std::tuple{1u, 345, 2});      // copper to platinum

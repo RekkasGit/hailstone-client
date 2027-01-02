@@ -58,8 +58,13 @@ public:
     int cross_set() const;
 
     const game::GamepadSettings& settings() const { return settings_; }
-    std::optional<float> setting(std::string_view name) const { return settings_.get(name); }
+    std::optional<float> setting(std::string_view name) const {
+        if (name == "rumble_supported" || name == "gamepad.rumble_supported")
+            return state_->connected && state_->rumble_supported ? 1.0f : 0.0f;
+        return settings_.get(name);
+    }
     bool set_setting(std::string_view name, float value);
+    void set_save_soon(std::function<void()> fn) { save_soon_ = std::move(fn); }
 
     game::GamepadBindings& bindings() { return bindings_; }
     const game::GamepadBindings& bindings() const { return bindings_; }
@@ -88,9 +93,17 @@ public:
     static constexpr int kMaxRumbleMs = 5000;
     void set_rumble(std::function<bool(float, float, int)> fn) { rumble_ = std::move(fn); }
     bool rumble(float low, float high, int ms);
+    bool alerts_enabled() const;
+    void update_alerts(const game::PadAlertSnapshot& frame, bool focused, std::uint64_t now_ms);
 
 private:
-    void save();
+    void save_bindings();
+    std::function<void()> save_soon_;
+    void reset_alerts();
+    game::PadAlerts alerts_;
+    std::uint64_t pad_generation_ = 0;
+    bool in_play_ = false;
+    bool rumbling_ = false;
     Config& config_;
     std::filesystem::path path_;
     game::GamepadSettings settings_;

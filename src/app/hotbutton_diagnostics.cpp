@@ -15,7 +15,7 @@
 #include "core/sha256.h"
 #include "game/hot_button_menu.h"
 #include "game/mechanics/tables.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/settings_revision.h"
 
 namespace hailstone::app {

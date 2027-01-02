@@ -14,6 +14,7 @@
 
 #include "core/server_profile.h"
 #include "core/config.h"
+#include "assets/race_models.h"
 #include "game/eq_names.h"
 #include "platform/open_folder.h"
 #include "scratch_dir.h"
@@ -935,6 +936,12 @@ TEST_CASE("Server profile: a world name with '=' keeps one set of characters, wr
 
 TEST_CASE("Keyring keys: the address in lower case and the port") {
     CHECK(hailstone::platform::credential_server("Play.Example.ORG", 5999) == "play.example.org:5999");
+}
+
+TEST_CASE("External links require a web address before passing them to the OS") {
+    CHECK_FALSE(hailstone::platform::open_url("file:///example.txt"));
+    CHECK_FALSE(hailstone::platform::open_url("https://"));
+    CHECK_FALSE(hailstone::platform::open_url("https://example.org/\n"));
 }
 
 TEST_CASE("Folder URLs for the file manager") {

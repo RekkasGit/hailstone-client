@@ -710,7 +710,8 @@ key command names: `forward`, `jump`, `hot1_1`, ...), `/squelch <cmd>`, `/docomm
 `${...}` is parsed in every command line, typed or scripted, except:
 
 - `/noparse`;
-- `/timed`, whose line is parsed when it runs, as in MQ;
+- `/timed`, whose line is parsed when it runs, as in MQ. A local script or plugin must still be running with
+  the same permissions. Logout and server switches cancel its timers. Player timers are independent of add-ons;
 - `/nomodkey`, `/shiftkey` and `/ctrlkey`, whose command is parsed once, when it runs under the keys (MQ registers
   them unparsed);
 - the lines the client's own windows send for a button (the guild window's Go to URL, Join Channel and Update MOTD, a
@@ -771,7 +772,12 @@ nested deeper than 32 tables, more than 100,000 values or 16 MB, is an error for
 A handler cannot wait: `mq.delay` there is an error ("an actor handler cannot wait"). A handler's error is a chat
 line, and the script runs on, as in MQ. `mq.exit` in a handler ends the script.
 
-**Between clients.** Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
+**Between clients.** Update all clients and boxes together. The local transport encrypts and authenticates each
+message with a per-publisher session key in the OS user's private cache. A live lock identifies the publisher,
+and receivers drop repeated sequence numbers. There is no fallback to cleartext. Native code running as that
+user remains trusted. A client unable to create the private directory cannot start local messaging.
+
+Each client publishes on a ZeroMQ socket bound to a free loopback port, and writes a presence
 file, `actors/<uuid>.peer`, holding its process, port, account, server and character, and whether it takes the
 actors' messages and the broadcast commands. The file is written when the
 client starts and again when one of those changes; nothing rewrites it to say the client is still there.
@@ -1225,12 +1231,13 @@ Host functions:
 
 - `WriteChatf` (MacroQuest's colour codes work: "Colour codes" below), `DoCommand(f)`;
 - `AddCommand` (needs `commands`; 0 for one of the client's own commands, as `mq.bind`), `RemoveCommand`;
-- `host->command_exists(host->host, name)`: whether a typed `/name` would run, and what: `HAILSTONE_COMMAND_ADDED`
-  (a plugin's, a script's or the client's own, such as `/echo`), `HAILSTONE_COMMAND_GAME` (the game's own, which
-  takes any prefix of its names, its GM commands only for a GM) or `HAILSTONE_COMMAND_NONE`. The order is a typed
-  line's: whole names of added commands, the game's, then the start of an added command's name
-  (docs/commands.md "How a typed line is read"). Needs no capability. Added later in ABI 3: test
-  `HAILSTONE_HOST_HAS(host, command_exists)` first;
+- `host->command_exists(host->host, name)`: whether `/name` is a command already, and whose: `HAILSTONE_COMMAND_ADDED`
+  (a plugin's, a script's or the client's own, such as `/echo`, by its whole name), `HAILSTONE_COMMAND_GAME` (the
+  game's own, which takes any prefix of its names, its GM commands only for a GM) or `HAILSTONE_COMMAND_NONE`. Added
+  commands are looked up first, as a typed line is. The start of an added command's name is `HAILSTONE_COMMAND_NONE`,
+  as with MacroQuest's `IsCommand`: a typed line runs the longer command by it (docs/commands.md "How a typed line is
+  read"), but the name is free, and a command added under it runs from then on. Needs no capability. Added later in
+  ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` first;
 - `host->lend_thread(host->host, 1 / 0)`: lends the client's thread to the plugin's own threads while its callback
   waits for them (see **Threads** below). Added later in ABI 4: test `HAILSTONE_HOST_HAS(host, lend_thread)` first;
 - `host->get_scripts_config_dir(host->host, out, size)`: the scripts' settings folder, `scripts/config/` in

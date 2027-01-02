@@ -5,10 +5,8 @@ Usage: tools/check_core_names.py [repo root]
 
 A server's client changes are a plugin (plugins/<name>, docs/plugins.md), never
 code in the client. This scans src/, sdk/ and ui/ (C, C++, Objective-C++, Lua, and ini, JSON and text data) with the
-comments removed and reports every identifier or string that names NMS. The
-old window IDs and `NMSC_` environment settings and
-`nms-client` (the project's old name, for moving an old install's files) are
-not the server and are allowed. CI runs it; it exits 1 when it finds any.
+comments removed and reports every identifier or string that names NMS.
+CI runs it and exits 1 when it finds any.
 
 One exception, by file and exact line shape (ALLOWED below): the updater's table of files the old releases
 shipped under plugins/nms/ (src/app/update_install.cpp, retired_release_files()). Those entries are a path,
@@ -31,9 +29,6 @@ RAW_STRING = re.compile(r'(?<![A-Za-z0-9_])(?:u8|u|U|L)?R"([^()\\\s"]{0,16})\(')
 # "nms" as a word or a word's start (encode_nms), or as a capitalised word inside a name, after a lower-case letter,
 # a digit or an upper-case one (kOpNms, HSNMS_OP, kHSNMSFlag)...
 NAME = re.compile(r"(?<![A-Za-z0-9])[Nn][Mm][Ss]|(?<=[A-Za-z0-9])(?:Nms|NMS)")
-# Saved window IDs and environment settings still migrate. Old plugin identifiers do not.
-OLD_NAME = re.compile(r"nmsc(?![a-z0-9_])|NMSC(?![A-Za-z0-9])|[Nn][Mm][Ss]-client")
-
 # File -> pattern a whole (stripped) line must match to be let through. Keep this narrow: one table of data.
 ALLOWED = {
     "src/app/update_install.cpp": re.compile(r'\{"plugins/nms/[A-Za-z0-9_./-]+", [0-9]+, "[0-9a-f]{64}"\},'),
@@ -123,10 +118,6 @@ def strip_ini(text: str) -> str:
     return "\n".join("" if line.lstrip().startswith((";", "#")) else line for line in text.split("\n"))
 
 
-def names_nms(line: str) -> bool:
-    return any(not OLD_NAME.match(line, m.start()) for m in NAME.finditer(line))
-
-
 def main() -> int:
     root = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent
     found = 0
@@ -147,7 +138,7 @@ def main() -> int:
             for number, line in enumerate(code.splitlines(), 1):
                 if allowed and allowed.fullmatch(line.strip()):
                     continue
-                if names_nms(line):
+                if NAME.search(line):
                     print(f"{path.relative_to(root)}:{number}: {line.strip()}")
                     found += 1
     if found:

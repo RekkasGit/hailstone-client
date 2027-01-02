@@ -1341,12 +1341,13 @@ typedef struct PluginHostApi {
      * check HAILSTONE_HOST_HAS for both fields. */
     uint32_t (*spell_id_limit)(void* host);
     int (*spell_data_ready)(void* host);
-    /* Whether a typed "/name" would run a command, looked up as the line would be: HAILSTONE_COMMAND_ADDED when a
-     * plugin, a script or the client itself added it (AddCommand; these come first), else HAILSTONE_COMMAND_GAME when
-     * it is one of the game's own (whose table takes any prefix of its names, and its GM commands only for a GM),
-     * else HAILSTONE_COMMAND_ADDED again for the start of an added command's name, else HAILSTONE_COMMAND_NONE. The
-     * leading '/' is optional; a name with a space is none. Needs no capability; 0 off the main thread. Added later
-     * in ABI 3: test HAILSTONE_HOST_HAS(host, command_exists) first. */
+    /* Whether "/name" is a command already: HAILSTONE_COMMAND_ADDED when a plugin, a script or the client itself
+     * added one of exactly that name (AddCommand; these come first), else HAILSTONE_COMMAND_GAME when it is one of the
+     * game's own (whose table takes any prefix of its names, and its GM commands only for a GM), else
+     * HAILSTONE_COMMAND_NONE. The start of an added command's name is none: a typed line runs the longer command by
+     * it, but only until a command of that name is added. The leading '/' is optional; a name with a space is none.
+     * Needs no capability; 0 off the main thread. Added later in ABI 3: test HAILSTONE_HOST_HAS(host, command_exists)
+     * first. */
     int (*command_exists)(void* host, const char* name);
     /* Lends the client's thread to the plugin's own threads, for a plugin whose callback waits while a thread of its
      * own does the work: a script runtime whose script thread runs while OnPulse blocks, as MQ2Mono's C# scripts do.

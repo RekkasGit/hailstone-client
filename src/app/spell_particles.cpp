@@ -27,7 +27,7 @@
 #include "game/spells.h"
 #include "game/missiles.h"
 #include "game/targeting.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "render/actor_renderer.h"
 #include "render/particle_renderer.h"
 #include "render/portable_actors.h"
@@ -115,9 +115,9 @@ SpellParticles::SpellParticles(render::VkContext& vk, const GameDir& game, const
 }
 
 SpellParticles::SpellParticles(render::Renderer& renderer, const GameDir& game, const std::filesystem::path&,
-                               CollisionSource collision) {
+                               CollisionSource collision, bool scene) {
     bind_collision(std::move(collision));
-    auto reader = load_effects(game, true);
+    auto reader = load_effects(game, scene);
     if (!particles_.empty()) portable_ = std::make_unique<render::PortableParticles>(renderer, game, std::move(reader));
 }
 

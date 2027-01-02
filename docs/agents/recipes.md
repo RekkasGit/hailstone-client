@@ -43,7 +43,7 @@ layout leaves unrelated character state intact.
 [The property-set notes](../mechanics.md#actor-property-sets) record the evidence and the stock server
 behavior.
 
-1. Identify the actual stage and opcode in the [world and zone dispatcher](../../src/net/game_connection.cpp)
+1. Identify the actual stage and opcode in the [world and zone dispatcher](../../src/connection/game_connection.cpp)
    and [RoF2 packet reference](../protocol/rof2-packets.md). Trace the decoder in
    [zone packets](../../src/net/zone_packets.cpp), and trace the resulting lookup in the
    [property-set loader](../../src/game/character_property_sets.cpp) and state in

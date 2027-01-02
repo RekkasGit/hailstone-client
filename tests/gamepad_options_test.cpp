@@ -29,6 +29,7 @@ ui.DrawText = function(x, y, r, g, b, a, text, ...)
   if type(text) == "string" then drawn[text] = ui.GetFrameCount() end
   return drawText(x, y, r, g, b, a, text, ...)
 end
+nativePad = hs.gamepad
 hs.gamepad = {
   connected = function() return true end,
   type = function() return 'xbox' end,
@@ -196,6 +197,59 @@ TEST_CASE("UI packs (gamepad): More scrolls to the final plugin entry") {
         CHECK(sent == "/entry 32");
         CHECK(f.no_errors());
     }
+}
+
+TEST_CASE("UI packs (gamepad): controller vibration tests the pad and edits alerts on a handheld screen") {
+    PackFixture f({{"options.section", "Vibration"}});
+    platform::GamepadState state;
+    state.connected = state.rumble_supported = true;
+    state.name = "Fixture pad";
+    app::Gamepad pad(f.config, {});
+    pad.set_state(&state);
+    int tests = 0;
+    pad.set_rumble([&](float, float, int ms) {
+        if (ms > 0) ++tests;
+        return false;
+    });
+    auto& s = *f.s;
+    s.display_size = ImVec2(1280, 800);
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_HasGamepad;
+    s.host.gamepad = &pad;
+    f.run(R"lua(
+        hs.gamepad.connected, hs.gamepad.rumble = nativePad.connected, nativePad.rumble
+        hs.gamepad.setting, hs.gamepad.set_setting = nativePad.setting, nativePad.set_setting
+    )lua");
+    s.api.show("OptionsWindow", true);
+    s.frames(20); // Wait out the menu's initial settling time before activating a row.
+    REQUIRE(f.no_errors());
+    CHECK(f.drew("Fixture pad"));
+    f.scroll_click("rumble_test");
+    CHECK(tests == 1);
+    CHECK(f.drew("Test failed"));
+    state.rumble_supported = false;
+    f.scroll_click("rumble_test");
+    CHECK(tests == 1);
+    CHECK(f.drew("Vibration unsupported"));
+    state.rumble_supported = true;
+    f.scroll_click("rumble_preset");
+    CHECK(pad.setting("rumble_preset") == 1);
+    f.scroll_click("rumble_hp");
+    CHECK(pad.setting("rumble_hp") == 30);
+    f.scroll_click("rumble_tell");
+    CHECK(pad.setting("rumble_tell") == 1);
+    CHECK(pad.setting("rumble_preset") == 4);
+    f.run("focusKey = 'rumble_tell'");
+    s.frames(3);
+    f.press("left");
+    CHECK(pad.setting("rumble_tell_intensity") == 95);
+    CHECK(pad.setting("rumble_tell") == 1);
+    f.scroll_click("rumble_reset");
+    CHECK(pad.setting("rumble_preset") == 4);
+    f.click("##confirmyes");
+    CHECK(pad.setting("rumble_preset") == 0);
+    CHECK(pad.setting("rumble_tell_intensity") == 100);
+    CHECK(pad.setting("rumble_hp") == 25);
+    CHECK(f.no_errors());
 }
 
 TEST_CASE("UI packs (gamepad): Options > Game has the General page's switches and the Mail page") {

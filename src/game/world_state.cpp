@@ -14,7 +14,7 @@
 #include "game/mechanics/physics.h"
 #include "game/mechanics/regions.h"
 #include "game/mechanics/remote_spawns.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/spawn_animation.h"
 
 namespace hailstone::game {

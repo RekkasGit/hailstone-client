@@ -4,7 +4,7 @@
 
 #include "assets/character.h"
 #include "core/byte_io.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
 namespace hailstone::assets {
 

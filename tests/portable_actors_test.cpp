@@ -16,6 +16,9 @@
 #include "game/world_state.h"
 #include "game_files.h"
 #include "app/drawn_actors.h"
+#include "app/item_preview_view.h"
+#include "core/game_dir.h"
+#include "scratch_dir.h"
 #include "render/actor_constants.h"
 #include "render/actor_draw.h"
 #include "render/portable_actors.h"
@@ -123,6 +126,91 @@ TEST_CASE("Portable actor jobs share a dressed mesh and retire resources on desp
     CHECK(trace.textures == 1);
 }
 
+TEST_CASE("Portable item preview: dye keeps the orbit, replaces geometry and preserves a usable UI target") {
+    test::ScratchDir scratch("portable_preview");
+    GameDir game_dir(scratch.path());
+    Trace trace;
+    auto renderer = trace.renderer();
+    const auto lib = library();
+    auto world = std::make_unique<game::WorldState>();
+    human(*world, 1);
+    const auto model = PortableActors(renderer, lib).inspect(world->spawns.at(1)).model;
+    REQUIRE(model);
+    {
+        app::ItemPreviewView view(renderer, game_dir, lib, scratch.path());
+        rhi::Preview preview;
+        CHECK_FALSE(view.image(80, 100));
+        const auto dress = [&](std::uint32_t tint, app::ItemPreviewView::SubjectUpdate update) {
+            auto mesh = std::make_shared<assets::CharacterMesh>(model->default_mesh());
+            mesh->tints.assign(mesh->materials.size(), tint);
+            view.set_subject(model, mesh, 1.0f, 0.0f, false, update);
+        };
+        using Update = app::ItemPreviewView::SubjectUpdate;
+        dress(0, Update::NewSubject);
+        CHECK_FALSE(view.image(7, 80));
+        CHECK_FALSE(view.record(preview));
+        const float clear[4]{};
+        auto submit = [&](std::span<const rhi::Preview> list) {
+            return renderer.present(128, 128, {}, clear, {}, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                    nullptr, nullptr, {}, list);
+        };
+        auto paint = [&] {
+            view.prepare(0.1f);
+            REQUIRE(view.record(preview));
+            REQUIRE(preview.actors);
+            REQUIRE(preview.actors->part_count);
+            REQUIRE(submit(std::span(&preview, 1)));
+            CHECK(trace.submitted_preview == trace.preview_id);
+            CHECK(trace.buffers == 2);
+            CHECK_FALSE(view.record(preview)); // no second draw until the UI asks again
+            ActorView camera;
+            std::memcpy(&camera, preview.actors->views, sizeof(camera));
+            return camera.view_proj;
+        };
+        const auto id = view.image(80, 100);
+        REQUIRE(id);
+        CHECK(view.image(110, 100) == id); // a second caller cannot retire the queued image
+        const auto initial = paint();
+        CHECK(preview.width == 80);
+        const auto first = preview.target;
+        view.control("rotate", 1.0f, 0.1f);
+        CHECK(view.image(80, 100) == id);
+        const auto turned = paint();
+        CHECK(turned != initial);
+        dress(0xff0066aau, Update::ArmorDye);
+        CHECK(view.image(80, 100) == id);
+        CHECK(paint() == turned);
+        ActorPush push;
+        std::memcpy(&push, preview.actors->parts[0].push, sizeof(push));
+        CHECK(push.tint == 0xff0066aau);
+        dress(0, Update::NewSubject);
+        CHECK(view.image(80, 100) == id);
+        CHECK(paint() == initial);
+        const auto resized = view.image(120, 100);
+        CHECK(resized != id);
+        CHECK_FALSE(renderer.has_texture(first));
+        paint();
+        trace.fail_preview = true;
+        CHECK(view.image(140, 120) == resized);
+        paint();
+        CHECK(preview.width == 120);
+        CHECK(preview.height == 100);
+        std::array pair{preview, preview};
+        CHECK_THROWS_AS(submit(pair), std::invalid_argument);
+        auto bad = preview;
+        ++bad.width;
+        CHECK_THROWS_AS(submit(std::span(&bad, 1)), std::invalid_argument);
+        bad = preview;
+        bad.target = first;
+        CHECK_THROWS_AS(submit(std::span(&bad, 1)), std::invalid_argument);
+        view.clear_subject();
+        CHECK_FALSE(view.image(120, 100));
+        CHECK_FALSE(renderer.has_texture(preview.target));
+        CHECK(trace.buffers == 0);
+    }
+    CHECK(trace.textures == 0);
+}
+
 TEST_CASE("Portable model tools pose explicit meshes synchronously and share their uploads") {
     Trace trace;
     auto renderer = trace.renderer();
@@ -172,6 +260,14 @@ TEST_CASE("Portable model tools pose explicit meshes synchronously and share the
         CHECK(trace.parts[trace.opaque.first].indices.id == indices);
         CHECK(trace.buffers == 4);
         CHECK(trace.textures == 1);
+
+        // An enlarged preview still intersects the view after the camera pans past the unscaled bounds.
+        const auto radius = std::max(model->bounding_radius,
+                                     glm::length(glm::max(glm::abs(model->bounds_min), glm::abs(model->bounds_max))));
+        first.position.x = 1.0f + 2.0f * radius;
+        first.scale = 3.0f;
+        actors.append_models(glm::mat4(1), glm::vec3(0), std::span(&first, 1), 0.3);
+        REQUIRE(finish(actors));
     }
     CHECK(trace.buffers == 0);
     CHECK(trace.textures == 0);

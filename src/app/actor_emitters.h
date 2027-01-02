@@ -55,7 +55,7 @@ public:
     // Portable renderers consume the same simulations and load their own textures.
     explicit ActorEmitters(const GameDir& game, bool scene = true);
     // Drawn by the renderer module (Direct3D 12): append adds the particles to its draw list.
-    ActorEmitters(render::Renderer& renderer, const GameDir& game);
+    ActorEmitters(render::Renderer& renderer, const GameDir& game, bool scene = true);
     // Without a renderer (the tests). `async`: stepped by simulate_async as the scene's are, not by update.
     explicit ActorEmitters(std::vector<assets::EmitterDefinition> definitions, game::HeightTables heights = {},
                            bool async = false);

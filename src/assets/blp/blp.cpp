@@ -177,7 +177,8 @@ std::optional<Image> decode_blp(std::span<const std::byte> data, std::string* er
     try {
         const Header h = read_header(data);
         const Kind kind = kind_of(h);
-        if (h.width == 0 || h.height == 0 || h.width > kMaxDimension || h.height > kMaxDimension)
+        if (h.width == 0 || h.height == 0 || h.width > kMaxDimension || h.height > kMaxDimension ||
+            std::uint64_t{h.width} * h.height > std::uint64_t{8192} * 8192)
             throw BlpError("dimensions out of range");
         const std::size_t levels = stored_levels(h, kind, data.size());
         if (levels == 0) throw BlpError("level 0 is missing, cut short or past the end of the file");

@@ -1069,7 +1069,7 @@ void BoxLogin::update() {
     if (streamer_) {
         const auto now = BoxStreamer::Clock::now();
         const net::box::OwnState own = own_state(); // (once a pass)
-        if (std::exchange(resync_pending_, false)) {
+        if (catchup_.complete() && std::exchange(resync_pending_, false)) {
             // The catch-up: the log, then what only the live state gives right (app/box_streamer.h).
             std::vector<net::box::StreamPacket> packets = catchup_.packets();
             if (conn_) {
@@ -1099,9 +1099,6 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     lua_ui_.reset(); // its settings saved
     ui_setup_ = std::move(ui);
     layout_for_.clear();
-    plugin_ui_pack_.clear();
-    plugin_ui_sources_.clear();
-    plugin_ui_rescan_ = {};
     if (!ui_setup_) {
         ui::clear_ui_fonts();
         return;
@@ -1117,6 +1114,20 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     ui::configure_ui_context(u.fonts.scale);
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     ui::build_ui_fonts(u.fonts);
+    textures_->set_all_art(u.game_art);
+    ui_api_->reload_game_files(); // (as the window's on a new pack)
+    ui_api_->reset_bags();
+    make_lua_ui();
+    log::info("box: user interface {} for the display", u.pack_id);
+}
+
+void BoxLogin::make_lua_ui() {
+    // (in the box's ImGui context, its fonts and style set by set_ui)
+    const BoxUi& u = *ui_setup_;
+    // A new Lua UI has no plugin folders: resolved again for it, as the window's (ClientApp's UI load).
+    plugin_ui_pack_.clear();
+    plugin_ui_sources_.clear();
+    plugin_ui_rescan_ = {};
     ui::lua::LuaUi::DataRoots data{u.data_root, {u.pack_id}};
     data.ids.insert(data.ids.end(), u.base_ids.begin(), u.base_ids.end());
     lua_ui_ = std::make_unique<ui::lua::LuaUi>(u.pack_dir, u.settings_file, u.base_dirs, std::move(data));
@@ -1142,11 +1153,7 @@ void BoxLogin::set_ui(std::optional<BoxUi> ui) {
     });
     lua_ui_->set_clipboard_check(
         [this](std::string_view tag) { return automation_ && automation_->plugin_caps(tag) == plugin::kCapAll; });
-    textures_->set_all_art(u.game_art);
-    ui_api_->reload_game_files(); // (as the window's on a new pack)
-    ui_api_->reset_bags();
     sync_plugin_windows();
-    log::info("box: user interface {} for the display", u.pack_id);
 }
 
 void BoxLogin::sync_plugin_windows() {
@@ -1457,6 +1464,25 @@ void BoxLogin::send_ui_settings() {
     ui_settings_sent_ = std::move(now);
 }
 
+void BoxLogin::set_watch(net::box::Watch watch) {
+    const net::box::Watch was = streamer_->watch();
+    if (watch == was) return;
+    log::info("box: the display's watch {} (was {})", static_cast<int>(watch), static_cast<int>(was));
+    streamer_->set_watch(watch);
+    if (watch != net::box::Watch::Attached) {
+        body_.release_display(); // (a detach: the body is the box's again)
+        forget_display_ui();     // (an attach again starts whole)
+        forget_display_rate();
+        if (imgui_) {
+            // The display's keys and buttons held on the box's windows let go, its mouse gone.
+            const BoxImGui scope(imgui_);
+            release_box_input();
+        }
+    }
+    // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
+    if (was == net::box::Watch::None) resync_pending_ = true;
+}
+
 void BoxLogin::forget_display_ui() {
     display_options_.reset(); // (the display's options asked again: another display, or this one again)
     ui_settings_whole_ = true;
@@ -1620,21 +1646,14 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         // The display repeats its watch (net::box::DisplayLink::kWatchRepeat): each is answered with the own state,
         // which keeps its list of boxes current and is the first thing a display that has just come hears.
         streamer_->resend_own();
-        if (m->watch == was) return;
-        log::info("box: the display's watch {} (was {})", static_cast<int>(m->watch), static_cast<int>(was));
-        streamer_->set_watch(m->watch);
-        if (m->watch != net::box::Watch::Attached) {
-            body_.release_display(); // (a detach: the body is the box's again)
-            forget_display_ui();     // (an attach again starts whole)
-            forget_display_rate();
-            if (imgui_) {
-                // The display's keys and buttons held on the box's windows let go, its mouse gone.
-                const BoxImGui scope(imgui_);
-                release_box_input();
-            }
+        net::box::Watch watch = m->watch;
+        if (camped_to_select_ && watch == net::box::Watch::Attached) {
+            // At character select after a camp: not attached, and the display told again (it repeats its watch until
+            // it lets go, and the last request may have been lost).
+            streamer_->request_detach();
+            watch = net::box::Watch::Copy;
         }
-        // From no copy to one: it is built from the catch-up, sent without waiting for the display to ask.
-        if (was == net::box::Watch::None) resync_pending_ = true;
+        set_watch(watch);
     } else if (m->header.kind == net::box::Kind::UiSetup && m->ui_setup) {
         // The display's UI (attach, or a change): the windows made with it; everything goes whole again.
         set_ui(box_ui(*m->ui_setup));
@@ -2341,6 +2360,18 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
         // A camp to character select (as the window's camp_finished): what was built over the last connection goes
         // with it. Found live: entering again after a camp crashed in the stock windows' frame, which still held the
         // last session's state.
+        // The display first: it draws no character select from a box, so the box detaches itself and says so. Left to
+        // the display, which reads the camp from the box's status file, it still asked for frames here. A camp under
+        // way stays shown until now, its countdown seen and its cancel at hand.
+        camped_to_select_ = true;
+        if (attached()) {
+            log::info("box: at character select: detached from the display");
+            streamer_->request_detach();
+            set_watch(net::box::Watch::Copy);
+        }
+        if (streamer_) streamer_->clear_chat();
+        chat_view_.lines.clear(); // /report must not include the previous character's messages
+        ++chat_view_.revision;
         generation_base_ = zone_generation() + 1; // (the stream's generations go on rising)
         body_.actions().save_character(); // (the next character's hot buttons load at its zone-in)
         body_.reset(); // its hooks and its player (which reads the connection's spell table)
@@ -2350,8 +2381,15 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
         save_ui_layout(); // (the windows shown and their places, before they go)
         if (ui_api_) {
             // The stock windows' state is a session's (the window reloads its UI at character select): made anew.
+            // The Lua UI with it, attached or not: its hs functions hold the UiApi they were registered from, so one
+            // kept would call into the freed one at the display's next frame. It goes first, for the same reason.
+            // The old UiApi goes before the new one is made: its end takes its handlers off ui_host_ (open_help,
+            // show_window ...), which would be the new one's.
             const BoxImGui scope(imgui_);
+            lua_ui_.reset(); // its settings saved
+            ui_api_.reset();
             ui_api_ = std::make_unique<UiApi>(ui_host_);
+            if (ui_setup_) make_lua_ui();
         }
         layout_for_.clear(); // (the new windows take the character's layout at the next zone-in, the same one too)
         zone_announced_ = false;
@@ -2426,9 +2464,11 @@ void BoxLogin::update_connection() {
         if (!enter_sent_ && !character_.empty()) {
             enter_sent_ = true;
             const auto& chars = conn_->characters();
-            const bool here = std::any_of(chars.begin(), chars.end(), [&](const auto& c) { return c.name == character_; });
-            if (here) conn_->enter_world(character_);
-            else note_ = character_ + " is not on this account.";
+            const auto here = std::find_if(chars.begin(), chars.end(), [&](const auto& c) { return iequals(c.name, character_); });
+            if (here != chars.end()) {
+                camped_to_select_ = false; // (the display may attach again)
+                conn_->enter_world(here->name);
+            } else note_ = character_ + " is not on this account.";
         }
         break;
     case S::Disconnected:

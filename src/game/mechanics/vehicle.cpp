@@ -3,9 +3,9 @@
 #include <cstring>
 
 #include "game/mechanics/controls.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
-// Works at the x87's precision (game/mechanics/fpu.h). A value loaded for
+// Works at the x87's precision (core/fpu.h). A value loaded for
 // arithmetic is quiet: S(); a float used
 // as a memory operand keeps its signalling flag for the
 // x87's NaN choice: M(). Intermediates are doubles rounded at the record's

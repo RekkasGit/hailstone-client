@@ -4,9 +4,8 @@
 // parts and then the blended and additive ones at their places in the scene's draws, the casters into the sun's
 // cascades after the zone's, and the reflection after the zone's reflected draws.
 
-void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
-    actors_ = nullptr;
-    actors_opaque_drawn_ = actors_translucent_drawn_ = false;
+void Renderer::prepare_actors(const Frame& frame, ModelSlot& slot, UINT samples) {
+    slot.actors = nullptr;
     const Actors* a = frame.actors;
     if (!a || !a->part_count) return;
     if (!actor_supported_) {
@@ -57,7 +56,8 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
             UINT64{part.first_index} + part.index_count > indices.size / sizeof(UINT))
             fail("invalid actor part");
     }
-    for (UINT i = 0; i < a->texture_count; ++i) resolve(a->textures[i].id, Kind::Texture);
+    for (UINT i = 0; i < a->texture_count; ++i)
+        if (resolve(a->textures[i].id, Kind::Texture).preview) fail("preview target as actor material");
     if (a->grid[0].id) {
         for (const auto& g : a->grid) resolve(g.id, Kind::Raw);
         if (!a->lamp_shadows || !a->lamp_shadow_bytes || a->lamp_shadow_bytes % 4 || !a->lamp_constants ||
@@ -67,11 +67,10 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
 
     const bool modern = frame.effects != nullptr;
     const bool lamps = a->lamps != nullptr;
-    actor_lamps_ = lamps;
     for (const auto* r : {&a->opaque, &a->translucent})
         for (UINT i = r->first; i < r->first + r->count; ++i)
             actor_pipelines_.ensure(device_.Get(), a->parts[i].pass, lamps, modern, samples,
-                                    ActorPipelines::cull(a->parts[i]));
+                                    ActorPipelines::cull(a->parts[i]), slot.preview());
     if (a->cascade_count) actor_pipelines_.ensure_shadow(device_.Get(), sun_depth_.depth);
     if (a->lamp_face_count && lamp_map_) actor_pipelines_.ensure_lamp(device_.Get());
     if (a->mirror.count) actor_pipelines_.ensure_mirror(device_.Get());
@@ -99,7 +98,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
         device_->CreateShaderResourceView(buffer, &desc, view(index));
     };
-    const UINT index = static_cast<UINT>(&slot - slots_.data());
+    const UINT index = slot.table;
     const UINT first = kActorViews + kActorSlotViews * index;
     // t0..t2: the bones (sized to the frame's, actor.vert's bones.length()), the lighting, the lamp records.
     fill(slot.actor_bones, a->bones, a->bone_bytes);
@@ -135,7 +134,7 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         float matrix[Actors::kViewBytes / 4];
         std::memcpy(matrix, static_cast<const std::byte*>(a->views) + UINT64{v} * Actors::kViewBytes, sizeof(matrix));
         std::memcpy(records + UINT64{v} * kActorViewStride, matrix, sizeof(matrix));
-        if (plan_.temporal) {
+        if (plan_.temporal && !slot.preview()) {
             for (int i = 0; i < 16; i += 4) {
                 matrix[i] += jitter_x_ * matrix[i + 3];
                 matrix[i + 1] += jitter_y_ * matrix[i + 3];
@@ -178,6 +177,9 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
     }
     actor_image_counts_[index] = a->texture_count;
 
+    slot.actors = a;
+    if (slot.preview()) return; // kPreviewShadow always holds null views
+
     // t0, t3, t4 space1: the sun's atlas as a one-slice array (as the flora's), the water map (none here) and the
     // lights' cubes (the lamp map). Made again only when the atlas or the lamp map changes, after the frames that read
     // the old views.
@@ -202,14 +204,13 @@ void Renderer::prepare_actors(const Frame& frame, Slot& slot, UINT samples) {
         actor_lamp_ = lamp;
         actor_shadow_made_ = true;
     }
-    actors_ = a;
 }
 
 // The characters' root signature and tables. `lit`: the colour passes' space1 and space2 too (the shadow pass draws
 // into the atlas those views read, and its shaders read neither).
-void Renderer::bind_actors(const Slot& slot, bool lit) {
+void Renderer::bind_actors(const ModelSlot& slot, bool lit) {
     auto* cmd = list();
-    const UINT index = static_cast<UINT>(&slot - slots_.data());
+    const UINT index = slot.table;
     const auto gpu = [&](UINT at) {
         auto handle = views_->GetGPUDescriptorHandleForHeapStart();
         handle.ptr += static_cast<UINT64>(at) * stride_;
@@ -221,16 +222,16 @@ void Renderer::bind_actors(const Slot& slot, bool lit) {
     cmd->SetGraphicsRootDescriptorTable(ActorPipelines::Buffers, gpu(first));
     cmd->SetGraphicsRootDescriptorTable(ActorPipelines::Images, gpu(kActorImages + Actors::kMaxTextures * index));
     if (!lit) return;
-    cmd->SetGraphicsRootDescriptorTable(ActorPipelines::Shadows, gpu(kActorShadow));
+    cmd->SetGraphicsRootDescriptorTable(ActorPipelines::Shadows, gpu(slot.preview() ? kPreviewShadow : kActorShadow));
     cmd->SetGraphicsRootDescriptorTable(ActorPipelines::Grid, gpu(first + ActorPipelines::kBuffers));
 }
 
 // `range`'s parts, each with its pipeline (`pipeline` for all of them when given), its view's record (`jittered`: the
 // scene's copy), its buffers and its push block.
-void Renderer::draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D12PipelineState* pipeline,
+void Renderer::draw_actor_parts(const ModelSlot& slot, const ActorRange& range, ID3D12PipelineState* pipeline,
                                 bool jittered, bool modern, UINT samples) {
     auto* cmd = list();
-    const auto& a = *actors_;
+    const auto& a = *slot.actors;
     const auto records = slot.actor_views.gpu->GetGPUVirtualAddress() +
                          (jittered ? UINT64{Actors::kMaxViews} * kActorViewStride : 0);
     ID3D12PipelineState* bound = nullptr;
@@ -239,10 +240,12 @@ void Renderer::draw_actor_parts(const Slot& slot, const ActorRange& range, ID3D1
     for (UINT i = range.first; i < range.first + range.count; ++i) {
         const auto& part = a.parts[i];
         if (!part.index_count) continue;
-        auto* program = pipeline ? pipeline
-                                 : actor_pipelines_.programs[ActorPipelines::slot(part.pass, actor_lamps_, modern,
-                                                                                  samples, ActorPipelines::cull(part))]
-                                       .Get();
+        auto* program = pipeline;
+        if (!program) {
+            const auto key = ActorPipelines::slot(part.pass, a.lamps != nullptr, modern, samples,
+                                                  ActorPipelines::cull(part), slot.preview());
+            program = actor_pipelines_.programs[key].Get();
+        }
         if (program != bound) {
             cmd->SetPipelineState(program);
             bound = program;
@@ -280,8 +283,8 @@ void Renderer::draw_actors(const ActorRange& range) {
     cmd->RSSetViewports(1, &viewport);
     cmd->RSSetScissorRects(1, &full);
     cmd->OMSetRenderTargets(1, &bind.color, FALSE, &bind.depth->attachment);
-    bind_actors(*bind.slot, true);
-    draw_actor_parts(*bind.slot, range, nullptr, true, bind.modern, bind.samples);
+    bind_actors(bind.slot->models, true);
+    draw_actor_parts(bind.slot->models, range, nullptr, true, bind.modern, bind.samples);
 }
 
 // The casters into the sun's atlas, after the zone's (draw): each cascade within its scissor, its view's matrix already
@@ -289,14 +292,14 @@ void Renderer::draw_actors(const ActorRange& range) {
 void Renderer::draw_actor_shadows(const Slot& slot) {
     auto* cmd = list();
     const auto& a = *actors_;
-    bind_actors(slot, false);
+    bind_actors(slot.models, false);
     for (UINT c = 0; c < a.cascade_count; ++c) {
         const auto& cascade = a.cascades[c];
         if (!cascade.parts.count || !cascade.width || !cascade.height) continue;
         const auto x = static_cast<LONG>(cascade.x), y = static_cast<LONG>(cascade.y);
         const D3D12_RECT clip{x, y, x + static_cast<LONG>(cascade.width), y + static_cast<LONG>(cascade.height)};
         cmd->RSSetScissorRects(1, &clip);
-        draw_actor_parts(slot, cascade.parts, actor_pipelines_.shadow.Get(), false, true, 1);
+        draw_actor_parts(slot.models, cascade.parts, actor_pipelines_.shadow.Get(), false, true, 1);
     }
 }
 
@@ -307,8 +310,8 @@ void Renderer::draw_actor_mirror(const Slot& slot) {
     const D3D12_RECT full{0, 0, static_cast<LONG>(std::max(1u, width_ / 2)),
                           static_cast<LONG>(std::max(1u, height_ / 2))};
     cmd->RSSetScissorRects(1, &full);
-    bind_actors(slot, false);
-    draw_actor_parts(slot, a.mirror, actor_pipelines_.mirror.Get(), false, true, 1);
+    bind_actors(slot.models, false);
+    draw_actor_parts(slot.models, a.mirror, actor_pipelines_.mirror.Get(), false, true, 1);
 }
 
 // The scene's root signature and what draw() bound on it before a character pass replaced it.

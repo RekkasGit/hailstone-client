@@ -177,7 +177,7 @@ public:
     // OP_OutOfSession at once (client-resume.md 6.1 step 1).
     virtual void send_keepalive() {}
 
-    // A bulk download (net/server_files.h): the small packets out, acks and requests, go at the next service pass
+    // A bulk download (connection/server_files.h): the small packets out, acks and requests, go at the next service pass
     // instead of waiting out the multi-buffer's hold_time, so the server's pieces are asked for and acknowledged
     // at once. Also a world link's last packet (GameConnection::reset_for_zone_change). Off: the original's hold.
     virtual void set_no_hold(bool) {}

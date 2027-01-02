@@ -29,6 +29,7 @@ void SceneDevice::discard(platform::VulkanWindowView window) {
 
 void SceneDevice::recreate(platform::VulkanWindowView window, bool validation, DeviceOptions options,
                            std::unique_ptr<UpscalerProvider> provider, VkContextIO io) {
+    recording_.reset();
     // A detached UI still has a reference to the original storage. Leave
     // a destructible lost device at that address even if construction fails.
     context.~VkContext();

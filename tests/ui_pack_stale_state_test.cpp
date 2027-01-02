@@ -20,7 +20,7 @@
 #include "app/addon_requirements.h"
 #include "core/config.h"
 #include "core/game_dir.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
 #include "ui/ui_packs.h"

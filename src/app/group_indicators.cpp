@@ -16,7 +16,7 @@
 #include "game/server_ext.h"
 #include "game/targeting.h"
 #include "mq/map_filter.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/text_floor.h"
 
 namespace hailstone::app {

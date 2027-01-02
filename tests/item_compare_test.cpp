@@ -17,7 +17,7 @@
 #include "game/item_compare.h"
 #include "game/mechanics/character.h"
 #include "game/mechanics/tables.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/item_packets.h"
 #include "scratch_dir.h"
 

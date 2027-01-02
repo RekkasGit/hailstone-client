@@ -1,7 +1,7 @@
 #include "app/fast_camp_option.h"
 
 #include "core/config.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 namespace {

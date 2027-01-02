@@ -2,7 +2,7 @@
 
 // The original's client option commands as rules, without the client around them (the option, status,
 // setting, screen, /usercolor, hot button, window, world and /shadows commands). The connection
-// (net/game_connection_options.cpp) and the app (app/client_app_commands.cpp) say what they decide and keep the
+// (connection/game_connection_options.cpp) and the app (app/client_app_commands.cpp) say what they decide and keep the
 // settings. Strings are eqstr ids of eqstr_us.txt unless they are the exe's own text, which is given here.
 
 #include <array>

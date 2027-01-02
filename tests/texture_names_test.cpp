@@ -61,6 +61,26 @@ TEST_CASE("Texture names: an id per name, the same for the run, told to the disp
     CHECK(names.all().size() == 2); // (a display that comes later hears them all)
 }
 
+TEST_CASE("Texture names: script grid crops require valid numbers and fit on the sheet") {
+    test::ScratchDir dir("grid_crops");
+    const auto skin = dir.path() / "uifiles" / "default";
+    write_tga(skin / "tile.tga", 32, 32);
+    {
+        std::ofstream xml(skin / "EQUI_Animations.xml");
+        for (const char* x : {"0", "16", "invalid"})
+            xml << "<Ui2DAnimation item=\"Test" << x << "\"><Grid>true</Grid>"
+                << "<CellWidth>32</CellWidth><CellHeight>32</CellHeight><Frames><Texture>tile.tga</Texture>"
+                << "<Location><X>" << x << "</X><Y>0</Y></Location><Size><CX>32</CX><CY>32</CY></Size>"
+                << "</Frames></Ui2DAnimation>";
+    }
+    const GameDir game(dir.path());
+    ui::TextureNames names;
+    ui::UiTextures textures(game, names);
+    CHECK(textures.animation_cell("Test0", 0));
+    CHECK_FALSE(textures.animation_cell("Test16", 0));
+    CHECK_FALSE(textures.animation_cell("Testinvalid", 0));
+}
+
 TEST_CASE("Texture names: script animations use stock spell sheets for grids without cell dimensions") {
     test::ScratchDir dir("animation_fallback");
     const auto skin = dir.path() / "uifiles" / "default";

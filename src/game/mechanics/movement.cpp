@@ -7,7 +7,7 @@
 
 #include "assets/character.h"
 #include "core/wrap_math.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics {
 
@@ -40,28 +40,12 @@ std::int32_t mul_idiv(std::int32_t a, std::int32_t b, std::int32_t d) {
 
 namespace {
 
-std::uint32_t bits_of(float v) {
-    std::uint32_t b;
-    std::memcpy(&b, &v, 4);
-    return b;
-}
-
-
-// An x87 operand: its value, and whether it was a signalling NaN when loaded
-// (converting it to double already made it quiet).
 void stop(SpawnSpeeds& s, std::int32_t rate) {
     s.speed_multiplier = static_cast<float>(rate); // the integer stored as a float
     s.speed_run = s.speed_y = s.speed_x = s.speed_heading = 0.0f;
 }
 
 } // namespace
-
-float through_fpu(float v) {
-    if (!std::isnan(v)) return v;
-    std::uint32_t b = bits_of(v) | 0x00400000u;
-    std::memcpy(&v, &b, 4);
-    return v;
-}
 
 bool apply_movement_rate(std::int32_t rate, bool running, const Spa271Caches& spa271, bool items_count,
                          SpawnSpeeds& spawn, SpawnSpeeds* mount, const Fpu& f) {

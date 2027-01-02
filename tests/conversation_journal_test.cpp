@@ -5,11 +5,35 @@
 #include <fstream>
 #include <sstream>
 
+#include "core/atomic_file.h"
+#include "core/file_writer.h"
 #include "game/conversation_journal.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
 namespace fs = std::filesystem;
+
+TEST_CASE("Conversation journal: replacing a snapshot drops retired texts and respects a read-only folder") {
+    test::ScratchDir dir("journal_replace");
+    const auto base = dir.path() / "CJ";
+    game::ConversationJournal journal;
+    journal.add("Npc", 1, 1, 0, 0, 0, "first text", -1);
+    REQUIRE(journal.save(base) == 0);
+    journal.clear();
+    journal.add("Npc", 1, 2, 0, 0, 0, "second text", -1);
+    REQUIRE(journal.save(base) == 0);
+    journal.clear();
+    auto& writer = core::file_writer();
+    writer.set_read_only_folder(dir.path());
+    const int refused = journal.save(base);
+    writer.set_read_only_folder({});
+    CHECK(refused == -1);
+    REQUIRE(journal.load(base) == 0);
+    CHECK(read_text_file(dir.path() / "CJ.txt") == "second text\n");
+    REQUIRE(journal.npcs().size() == 1);
+    REQUIRE(journal.npcs().front()->entries.size() == 1);
+    CHECK(journal.text(journal.npcs().front()->entries.front()->text) == "second text");
+}
 
 TEST_CASE("Conversation journal: NPCs by name and zone, an entry per text, categories, the files") {
     game::ConversationJournal j;

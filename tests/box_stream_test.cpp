@@ -746,6 +746,14 @@ TEST_CASE("Box streamer: an attach request spends no sequence of the stream and 
     CHECK(s.next_sequence() == before);
     CHECK(s.watch() == box::Watch::None); // (what it forwards follows the display's watch)
     CHECK_FALSE(s.attached());
+    // A detach request (a camp) likewise: the watch is the caller's to change.
+    s.set_watch(box::Watch::Attached);
+    sink.got.clear();
+    s.request_detach();
+    REQUIRE(sink.got.size() == 1);
+    CHECK(sink.got.front().header.kind == box::Kind::DetachRequest);
+    CHECK(s.next_sequence() == before);
+    CHECK(s.attached());
 }
 
 namespace {

@@ -31,7 +31,7 @@
 #include <utility>
 
 #include "game/mechanics/character_sheet.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/mechanics/item_sums.h"
 #include "game/mechanics/tables.h"
 

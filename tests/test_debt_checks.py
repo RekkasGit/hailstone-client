@@ -56,6 +56,20 @@ class LayerCheckTest(unittest.TestCase):
         self.tree.write("src/mq/d.cpp", '#include "plugin/hooks.h"\n#include "nav/nav_control.h"\n')
         self.assertEqual(run(check_layers, self.tree.root)[0], 0)
 
+    def test_connection_owns_dispatch_above_game_and_codecs(self):
+        self.tree.write("src/connection/a.cpp", '#include "game/x.h"\n#include "plugin/hooks.h"\n#include "net/y.h"\n')
+        self.assertEqual(run(check_layers, self.tree.root)[0], 0)
+        for folder in ("game", "net", "assets"):
+            self.tree.write(f"src/{folder}/b.cpp", '#include "connection/game_connection.h"\n')
+        code, out = run(check_layers, self.tree.root)
+        self.assertEqual(code, 1)
+        for folder in ("game", "net", "assets"):
+            self.assertIn(f"src/{folder}/b.cpp: includes connection/game_connection.h", out)
+
+    def test_real_tree_has_no_layer_exceptions(self):
+        root = Path(__file__).resolve().parent.parent
+        self.assertEqual(check_layers.read_exceptions(root / check_layers.EXCEPTIONS), set())
+
     def test_new_upward_include_fails(self):
         self.tree.write("src/net/a.cpp", '#include "game/x.h"\n')
         code, out = run(check_layers, self.tree.root)

@@ -75,6 +75,8 @@ struct Trace {
     // The last frame's characters as the device was given them (rhi::Actors), copied; `actor_frames` the frames that
     // had any.
     int actor_frames = 0;
+    std::uint64_t preview_id = 0, submitted_preview = 0;
+    bool fail_preview = false;
     std::vector<rhi::ActorPart> parts;
     rhi::ActorRange opaque, translucent;
     std::vector<glm::mat4> bones;
@@ -82,7 +84,7 @@ struct Trace {
     std::uint32_t texture_count = 0;
 
     static rhi::Device* create(const rhi::DeviceOptions& options, rhi::Error&) {
-        return new rhi::Device{
+        auto* device = new rhi::Device{
             options.sdl_window,
             [](void* p, rhi::BufferKind kind, const void* data, std::uint64_t bytes, rhi::Error&) {
                 auto& t = *static_cast<Trace*>(p);
@@ -107,6 +109,7 @@ struct Trace {
             [](void* p, rhi::Texture) { --static_cast<Trace*>(p)->textures; },
             [](void* p, const rhi::Frame& frame, rhi::Error&) {
                 auto& t = *static_cast<Trace*>(p);
+                if (frame.preview_count) t.submitted_preview = frame.previews[0].target.id;
                 if (const auto* a = frame.actors) {
                     ++t.actor_frames;
                     t.parts.assign(a->parts, a->parts + a->part_count);
@@ -121,6 +124,14 @@ struct Trace {
                 return rhi::Status::Ok;
             }
         };
+        device->preview_texture = [](void* p, std::uint32_t, std::uint32_t, rhi::Error&) {
+            auto& t = *static_cast<Trace*>(p);
+            if (t.fail_preview) return rhi::Texture{};
+            ++t.textures;
+            t.preview_id = t.next++;
+            return rhi::Texture{t.preview_id};
+        };
+        return device;
     }
 
     // A module that draws rhi::Actors (`actors`), as the Direct3D 12 one, or not, as the OpenGL one.

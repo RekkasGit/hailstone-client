@@ -14,7 +14,7 @@
 #include <optional>
 #include <string>
 
-#include "game/training.h"
+#include "net/training_limits.h"
 #include "net/packet.h"
 
 namespace hailstone::net {

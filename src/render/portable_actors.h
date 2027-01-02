@@ -143,9 +143,11 @@ public:
     // prepare_spawns" after the posing; the caller marks the rest.
     void append(const glm::mat4& view_proj, const glm::vec3& eye, const game::WorldState& world,
                 std::uint32_t hidden_id, double seconds, core::frame_sections::Lap* lap = nullptr);
-    // Model tools only. Resolve explicit immutable meshes and materials synchronously.
+    // Model tools and previews. Resolve explicit immutable meshes and materials synchronously.
     void append_models(const glm::mat4& view_proj, const glm::vec3& eye, std::span<const ActorDraw> models,
                        double seconds);
+    // A replacement can reuse the previous subject's textures until its own mesh takes them.
+    void forget_preview_mesh(const assets::CharacterMesh& mesh, bool replacing);
     // After append, for a module that does not draw rhi::Actors (Renderer::draws_actors false: the OpenGL one): the
     // characters as draws, skinned here on the CPU, appended to `draws`; their frame buffer is released by the next
     // append, so submit them first. Nothing for a module that draws rhi::Actors.

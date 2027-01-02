@@ -53,7 +53,7 @@ float gamepad_option_scale(std::string_view setting) {
         setting == "strafe_threshold")
         return 100.0f;
     if (setting == "camera_speed") return 10.0f;
-    auto names = game::GamepadSettings::names();
+    const auto& names = game::GamepadSettings::names();
     return std::find(names.begin(), names.end(), setting) != names.end() ? 1.0f : 0.0f;
 }
 
@@ -135,15 +135,30 @@ bool ClientApp::animation_pack_switched_off(const std::filesystem::path& folder)
     return app::animation_pack_switched_off(folder, addon_switches_);
 }
 
+// Choices and their current indices use the same snapshot. Publish the completed list between frames
+// (refresh_ui_packs), never halfway through drawing or changing an option.
+const ClientApp::PackNames& ClientApp::pack_names() const {
+    const auto now = std::chrono::steady_clock::now();
+    if (!pack_names_read_.valid() && now >= pack_names_rescan_) {
+        pack_names_rescan_ = now + std::chrono::seconds(2);
+        pack_names_read_ = core::file_writer().read([] {
+            return PackNames{assets::texture_pack_names(platform::textures_dir()),
+                             assets::animation_pack_names(platform::animations_dir()),
+                             assets::select_scene_names(platform::select_scenes_dir())};
+        });
+    }
+    return pack_names_;
+}
+
 std::vector<std::string> ClientApp::animation_pack_choices() const {
     std::vector<std::string> names;
-    for (auto& p : assets::animation_pack_names(platform::animations_dir()))
-        if (!addon_switches_.off(AddonKind::Animation, p)) names.push_back(std::move(p));
+    for (const auto& p : pack_names().animations)
+        if (!addon_switches_.off(AddonKind::Animation, p)) names.push_back(p);
     return names;
 }
 
 std::vector<std::string> ClientApp::select_scene_choices() const {
-    auto names = assets::select_scene_names(platform::select_scenes_dir());
+    auto names = pack_names().scenes;
     std::erase_if(names, [&](const std::string& name) { return addon_switches_.off(AddonKind::Scene, name); });
     return names;
 }
@@ -562,7 +577,17 @@ GrassTweaks ClientApp::grass_tweaks() const {
     now.far_end = grass_far_end_;
     now.length = grass_length_;
     now.length_far = grass_length_far_;
+    now.snow = grass_snow_ ? 1 : 0;
     return now;
+}
+
+render::LawnDensity ClientApp::lawn_density(bool modern) const {
+    const auto share = [](int percent) { return static_cast<float>(percent) / 100.0f; };
+    float snowed = 0.0f;
+    // The classic lighting draws no lying snow (shaders/weather.glsl).
+    if (debug_snow_grass_) snowed = 1.0f;
+    else if (grass_snow_ && modern) snowed = render::lawn_snowed(weather_look_.snow);
+    return {share(grass_density_), share(grass_density_far_), snowed};
 }
 
 void ClientApp::apply_grass_tweaks(const GrassTweaks& v) {
@@ -654,7 +679,7 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
     // The texture packs (display.texture_folder): "Off", then each folder of textures/.
     if (name == "texture_pack") {
         out.push_back("Off");
-        for (auto& p : assets::texture_pack_names(platform::textures_dir())) out.push_back(std::move(p));
+        for (const auto& p : pack_names().textures) out.push_back(p);
     }
     // The animation pack (display.animation_packs, one pack): "Off", then each folder of animations/.
     if (name == "animation_pack") {
@@ -709,13 +734,17 @@ std::vector<std::string> ClientApp::option_choices(std::string_view name) const 
 
 int ClientApp::shared_cache_disk_mib() const {
     const auto now = std::chrono::steady_clock::now();
-    if (shared_cache_disk_at_ && now - *shared_cache_disk_at_ < std::chrono::seconds(2)) return shared_cache_disk_mib_;
-    shared_cache_disk_at_ = now;
-    const auto bytes = SharedFileCache::disk_bytes(shared_cache_dir());
-    constexpr std::uint64_t kMib = std::uint64_t{1} << 20;
-    shared_cache_disk_mib_ =
-        bytes ? static_cast<int>(std::min<std::uint64_t>((*bytes + kMib - 1) / kMib, std::numeric_limits<int>::max()))
-              : -1;
+    if (!shared_cache_disk_read_.valid() &&
+        (!shared_cache_disk_at_ || now - *shared_cache_disk_at_ >= std::chrono::seconds(2))) {
+        shared_cache_disk_at_ = now;
+        shared_cache_disk_read_ = core::file_writer().read([] {
+            const auto bytes = SharedFileCache::disk_bytes(shared_cache_dir());
+            constexpr std::uint64_t kMib = std::uint64_t{1} << 20;
+            return bytes ? static_cast<int>(std::min<std::uint64_t>((*bytes + kMib - 1) / kMib,
+                                                                    std::numeric_limits<int>::max()))
+                         : -1;
+        });
+    }
     return shared_cache_disk_mib_;
 }
 
@@ -900,7 +929,7 @@ std::optional<int> ClientApp::option_value(std::string_view o) const {
     // docs/addons.md): 1 when it is installed (setting it starts it), 0 when it is not.
     if (o == "texture_pack")
         return assets::texture_pack_choice(config_.get_string("display.texture_folder", ""),
-                                           assets::texture_pack_names(platform::textures_dir()));
+                                           pack_names().textures);
     // 0 not installed, 1 installed and on, 2 installed and switched off in Add-ons (its button says so).
     if (o == "texture_studio")
         return !texture_studio_installed() ? 0 : addon_switches_.off(AddonKind::Tool, kTextureStudio) ? 2 : 1;
@@ -1307,7 +1336,7 @@ void ClientApp::set_option_value(std::string_view o, int v) {
     if (o == "texture_pack") {
         // From the next start (or the character's next zone-in, with its own settings): textures already loaded
         // stay as they are, so the pack changes where the folder is indexed (apply_settings).
-        auto value = assets::texture_pack_value(v, assets::texture_pack_names(platform::textures_dir()));
+        auto value = assets::texture_pack_value(v, pack_names().textures);
         if (!value) return;
         config_.set("display.texture_folder", *value);
         save_config_soon();
@@ -1416,7 +1445,7 @@ void ClientApp::apply_settings() {
                          .value_or(render::LightingMode::Modern);
     apply_scene_options();
     // display.view_distance: the modern mode draws this many times further than the original (render::modern_view).
-    view_distance_ = std::strtof(config_.get_string("display.view_distance", "2.5").c_str(), nullptr);
+    view_distance_ = std::clamp(config_.get_float("display.view_distance", 2.5f), 1.0f, 6.0f);
     const auto asset_settings = login_asset_settings(config_, addon_switches_, opts_);
     // The early worker already has these settings. A change must wait for it before touching the asset globals,
     // even if a previous frame dropped the job (the drop itself does not wait).
@@ -1480,6 +1509,7 @@ void ClientApp::apply_settings() {
     grass_moss_height_ = render::moss_grass_height(config_.get_int("display.grass_moss_height", grass.moss_height));
     grass_length_ = render::grass_length_percent(config_.get_int("display.grass_length", grass.length));
     grass_length_far_ = render::grass_length_percent(config_.get_int("display.grass_length_far", grass.length_far));
+    grass_snow_ = config_.get_int("display.grass_snow", grass.snow) != 0;
     grass_fill_angle_ = render::fill_start_angle(config_.get_int("display.grass_fill_angle", grass.fill_angle));
     grass_full_distance_ = render::grass_full_distance(config_.get_int("display.grass_full_distance", grass.full_distance));
     grass_far_start_ = render::grass_far_start(config_.get_int("display.grass_far_start", grass.far_start));

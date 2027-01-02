@@ -1,8 +1,8 @@
 #include "app/spawn_interaction.h"
 
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/targeting.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

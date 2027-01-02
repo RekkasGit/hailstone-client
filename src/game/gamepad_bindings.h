@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "game/gamepad_alerts.h"
 #include "platform/gamepad.h"
 
 namespace hailstone { class Config; }
@@ -141,6 +142,7 @@ struct GamepadSettings {
     float camera_speed = 2.5f;      // radians per second at full right-stick deflection
     bool invert_y = false;
     bool rumble = true;
+    PadAlertSettings alerts;
     float move_threshold = 0.35f;   // the left stick's forward / back
     float strafe_threshold = 0.5f;  // and strafe
     float cursor_speed = 900.0f;    // cursor mode: pixels per second at full left-stick deflection (at 100% scale)

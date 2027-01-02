@@ -164,7 +164,10 @@ TEST_CASE("Hover respawn: a yes to an offer for this zone is held back for the r
     HoverRig h;
     REQUIRE(h.start());
     auto& c = h.rig.conn;
+    c.receive_zone_packet_for_test(rez_offer(100, 2, 0, "SomeoneElse"));
+    CHECK_FALSE(c.take_player_events().resurrection);
     c.receive_zone_packet_for_test(rez_offer());
+    CHECK(c.take_player_events().resurrection);
     c.answer_confirmation(true);
     CHECK(c.accepted_hover_rez_option() == 1);
     hover_barrier(h.rig);

@@ -384,7 +384,9 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
                     : span * (p.width / assets::kLawnCell);
                 // Grow tiles in all directions for camera turns. Only visible patches need the draw's
                 // instance budget and up to 735 vertices each at the default density.
-                const float length = lawn_length(past, length_.x, length_.y);
+                // Under snow it is one short length near and far, but on ground too steep for snow to lie.
+                const float buried = density_.snowed > 0.0f ? density_.snowed * lawn_snow_lies(p.slope) : 0.0f;
+                const float length = std::lerp(lawn_length(past, length_.x, length_.y), kSnowGrassLength, buried);
                 const bool seen = box_in_frustum(frustum, lawn_patch_bounds(p, side, widest_blade, length));
                 if (!seen && !counting_) continue;
                 const float fade = flora_edge_fade(off, lawn_end, fade_);
@@ -412,7 +414,8 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
                 // Steep ground, and round the player as the camera zooms out: the patch again with other blades, the
                 // last time with a share of them. A slope's stand whole out to Slope Fade Distance.
                 const float layers = lawn_slope_layers(p.slope, look_.thicken, tuning_.slope_start);
-                const float fill = lawn_fill_layers(off, zoom_, look_.fill * fill_share_,
+                // None under snow: their circle goes along with the player and would cover the white.
+                const float fill = lawn_fill_layers(off, zoom_, look_.fill * fill_share_ * (1.0f - density_.snowed),
                                                     tuning_.fill_per_zoom, tuning_.fill_zoom);
                 if (layers <= 0.0f && fill <= 0.0f) continue;
                 const auto again = [&](float times, bool filling, float tall) {
@@ -427,7 +430,8 @@ FloraSelection::Selected FloraSelection::select(const glm::mat4& view_proj, cons
                     }
                 };
                 const float whole = lawn_layer_fade(off, slope_fade_, tuning_.slope_fade_band);
-                again(layers, false, height * (1.0f - fade_.amount * (1.0f - whole)));
+                // Under snow they shrink away as the lawn shortens, on any slope: they would cover what it thins.
+                again(layers, false, height * (1.0f - fade_.amount * (1.0f - whole)) * (1.0f - density_.snowed));
                 again(fill, true, height * lawn_layer_fade(past));
                 continue;
             }
@@ -496,9 +500,7 @@ FloraPush FloraSelection::push(const glm::mat4& view_proj, double seconds, doubl
     return FloraPush{view_proj, glm::vec4(static_cast<float>(wrapped), static_cast<float>(before), tuning_.far_widening,
                                            tuning_.slope_start),
                      glm::vec4(0.0f), glm::vec4(curve_, look_.lean),
-                     glm::vec4(static_cast<float>(lawn_lod_blades(0, density_)),
-                               static_cast<float>(lawn_lod_blades(1, density_)),
-                               static_cast<float>(lawn_lod_blades(2, density_)),
+                     glm::vec4(lawn_lod_count(0, density_), lawn_lod_count(1, density_), lawn_lod_count(2, density_),
                                look_.face + (zone_.native_world ? kNativeLawn : 0.0f))};
 }
 

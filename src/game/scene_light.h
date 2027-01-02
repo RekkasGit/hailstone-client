@@ -24,7 +24,7 @@
 
 #include <glm/glm.hpp>
 
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
 namespace hailstone::game {
 

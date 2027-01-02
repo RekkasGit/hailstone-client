@@ -189,8 +189,25 @@ bool may_inherit_tlo_proof(const TloCaller& proof) {
     return caller && caller->identity() == proof->identity();
 }
 
-CallerScope::CallerScope(std::uint32_t caps, std::string_view name, WeakTloCaller tlo)
-    : active_(on_main_thread()), tlo_(std::move(tlo)) {
+CommandOwners caller_command_owners() {
+    CommandOwners owners;
+    if (!on_main_thread()) return {std::weak_ptr<const CommandLifetime>{}};
+    // A bind can schedule itself again every pulse. Keep one token per owner, not one per invocation.
+    auto add = [&](const auto& token) {
+        for (const auto& held : owners)
+            if (!held.owner_before(token) && !token.owner_before(held)) return;
+        owners.push_back(token);
+    };
+    for (const auto* scope = g_tlo_scope; scope; scope = scope->prev_tlo_scope_) {
+        if (scope->inherited_.empty()) add(scope->owner_);
+        else for (const auto& token : scope->inherited_) add(token);
+    }
+    return owners;
+}
+
+CallerScope::CallerScope(std::uint32_t caps, std::string_view name, WeakTloCaller tlo,
+                         std::weak_ptr<const CommandLifetime> owner, std::span<const std::weak_ptr<const CommandLifetime>> inherited)
+    : owner_(std::move(owner)), inherited_(inherited), active_(on_main_thread()), tlo_(std::move(tlo)) {
     if (!active_) return;
     std::string new_name(name);
     prev_caps_ = g_caller_caps;
@@ -214,12 +231,15 @@ HostCallerScope::HostCallerScope() : active_(on_main_thread()) {
     prev_name_ = std::move(g_caller_name);
     g_caller_caps = kCapAll;
     g_caller_name.clear();
+    prev_tlo_scope_ = g_tlo_scope;
+    g_tlo_scope = nullptr;
 }
 
 HostCallerScope::~HostCallerScope() {
     if (!active_) return;
     g_caller_caps = prev_caps_;
     g_caller_name = std::move(prev_name_);
+    g_tlo_scope = prev_tlo_scope_;
 }
 
 namespace {

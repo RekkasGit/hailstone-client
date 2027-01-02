@@ -9,7 +9,7 @@
 #include "fuzz_support.h"
 #include "game/map_files.h"
 #include "game/map_data.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;

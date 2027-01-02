@@ -1952,7 +1952,7 @@ struct OptionsPage {
 
 } // namespace
 
-// Controls: the key list first, then the mouse and the isometric camera in panels.
+// Controls: the key list first, then the mouse, vibration and isometric camera panels.
 TEST_CASE("UI packs (modern): the Options window's Controls page has the key list first, at a height of its own, then its panels") {
     OptionsPage page("ui_pack_controls_panels_test", "Controls");
     Config config;
@@ -1976,7 +1976,7 @@ TEST_CASE("UI packs (modern): the Options window's Controls page has the key lis
     page.frame("");
     // The list scrolls at a height of its own, and at the window's first size the closed panels' headers are in view
     // under it: the page does not scroll.
-    page.run("assert(keyBottom <= mouseTop and keyBottom - keyTop == 340, (keyBottom - keyTop) .. ' tall')");
+    page.run("assert(keyBottom <= mouseTop and keyBottom - keyTop == 320, (keyBottom - keyTop) .. ' tall')");
     const ImGuiWindow* body = nullptr;
     for (const ImGuiWindow* window : ImGui::GetCurrentContext()->Windows)
         if (window->WasActive && std::string_view(window->Name).find("##options-body") != std::string_view::npos &&
@@ -1999,17 +1999,17 @@ TEST_CASE("UI packs (modern): the Options window's Controls page has the key lis
     // Another window size leaves the list as it is.
     ImGui::SetWindowSize(body->RootWindow, {900.0f, 800.0f});
     page.frame("");
-    page.run("assert(keyBottom - keyTop == 340 and mouseTop - keyBottom < 20)");
+    page.run("assert(keyBottom - keyTop == 320 and mouseTop - keyBottom < 20)");
     page.run(R"lua(
         local names = table.concat(order, "|")
-        assert(names == "Mouse|Isometric Camera", names)
+        assert(names == "Mouse|Controller Vibration|Isometric Camera", names)
         assert(headings["Key Bindings"])
         assert(not inside["Mouse Sensitivity"] and not inside["Pitch"])
     )lua");
     page.frame("all = true");
     page.run(R"lua(
         local names = table.concat(order, "|")
-        assert(names == "Mouse|Mouse - Clicking|Isometric Camera", names)
+        assert(names == "Mouse|Mouse - Clicking|Controller Vibration|Isometric Camera", names)
         for label, panel in pairs({
             ["Mouse Sensitivity"] = "Mouse", ["Right-handed Mouse"] = "Mouse",
             ["Click to Move in Every Camera"] = "Mouse - Clicking", ["Click Through Self"] = "Mouse - Clicking",
@@ -4519,6 +4519,138 @@ TEST_CASE("UI packs (modern): Accessibility edits speech rules and tests a voice
     run("assert(not sawSpeechTab)");
     CHECK(s.lua.setting("options.section") == "Accessibility");
     CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+}
+
+TEST_CASE("UI packs: controller vibration in Options uses the connected pad and shared settings") {
+    namespace sections = core::frame_sections;
+    const bool benchmark = std::getenv("HAILSTONE_VIBRATION_BENCH") != nullptr;
+    const auto source = fs::path(__FILE__).parent_path().parent_path() / "ui";
+    const auto library = [&](const char* pack) {
+        std::ifstream in(source / pack / "lib" / "vibration.lua", std::ios::binary);
+        return std::string(std::istreambuf_iterator<char>(in), {});
+    };
+    REQUIRE_FALSE(library("modern").empty());
+    CHECK(library("modern") == library("gamepad"));
+    for (const std::string pack : {"modern", "gamepad"}) {
+        CAPTURE(pack);
+        test::ScratchDir scratch("ui_pack_vibration");
+        const auto dir = scratch.path();
+        fs::create_directories(dir / "game");
+        fs::copy(source / pack, dir / pack, fs::copy_options::recursive);
+        std::unique_ptr<ImGuiContext, decltype(&ImGui::DestroyContext)> ctx(ImGui::CreateContext(),
+                                                                          ImGui::DestroyContext);
+        ImGui::GetIO().IniFilename = nullptr;
+        ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+        Config config;
+        platform::GamepadState state;
+        state.connected = state.rumble_supported = true;
+        state.name = "Controller fixture";
+        app::Gamepad pad(config, {});
+        pad.set_state(&state);
+        int tests = 0;
+        pad.set_rumble([&](float low, float high, int ms) {
+            if (ms == 200 && low == 0.6f && high == 0.6f) ++tests;
+            return true;
+        });
+        Session s(dir, pack);
+        s.host.gamepad = &pad;
+        const bool modern = pack == "modern";
+        s.display_size = modern ? ImVec2(1600, 1200) : ImVec2(1280, 800);
+        REQUIRE(s.lua.set_setting("options.section", modern ? "Controls" : "Vibration"));
+        s.lua.set_entry_scripts({"options.lua"});
+        const auto run = [&](const char* code) {
+            auto* L = s.lua.state();
+            const auto rc = luaL_dostring(L, code);
+            INFO((rc == LUA_OK ? "" : lua_tostring(L, -1)));
+            REQUIRE(rc == LUA_OK);
+        };
+        const auto measure = [&](const char* label, bool editing) {
+            if (!benchmark) return;
+            constexpr int frames = 60;
+            constexpr std::string_view name = "Lua window Options";
+            s.frames(30);
+            sections::take();
+            sections::take_bytes();
+            const auto before = s.lua.allocated_bytes();
+            for (int i = 0; i < frames; ++i) {
+                if (editing) pad.set_setting("rumble_preset", static_cast<float>(i % 2));
+                s.frames(1);
+            }
+            const auto total = s.lua.allocated_bytes() - before;
+            double ms = 0;
+            std::size_t bytes = 0;
+            for (const auto& [key, cost] : sections::take()) if (key == name) ms += cost;
+            for (const auto& [key, cost] : sections::take_bytes()) if (key == name) bytes += cost;
+            MESSAGE(pack << " Options " << std::string(label) << " " << bytes / frames << " B/frame, " << ms * 1000 / frames
+                         << " us/frame, " << total / frames << " B/frame for all Lua");
+        };
+        s.api.show("OptionsWindow", false);
+        s.frames(3);
+        measure("closed", false);
+        if (modern) run(R"lua(
+            local header, size = ui.CollapsingHeader, ui.SetNextWindowSize
+            ui.CollapsingHeader = function(label, ...)
+                if label == "Controller Vibration" then return header(label, ui.TreeNodeFlags.DefaultOpen) end
+                return header(label, ...)
+            end
+            ui.SetNextWindowSize = function(w, h, cond) size(w, 1150, cond) end
+        )lua");
+        run(R"lua(
+            local text, draw = ui.TextWrapped, ui.DrawText
+            ui.TextWrapped = function(label, ...)
+                if label == "Overall strength" then sawStrength = true end
+                return text(label, ...)
+            end
+            ui.DrawText = function(x, y, r, g, b, a, label, ...)
+                if label == "Overall strength" then sawStrength = true end
+                return draw(x, y, r, g, b, a, label, ...)
+            end
+            function restoreText() ui.TextWrapped, ui.DrawText = text, draw end
+        )lua");
+        s.api.show("OptionsWindow", true);
+        s.frames(4);
+        REQUIRE(s.lua.load_status().errors.empty());
+        run("assert(sawStrength); restoreText()");
+        measure("vibration", false);
+        measure("changing presets", true);
+        REQUIRE(pad.set_setting("rumble_preset", 0));
+        CHECK(tests == 0);
+        if (!modern) continue; // Controller input and reset are exercised in gamepad_options_test.cpp.
+        run(R"lua(
+            local input, button, checkbox, slider = ui.InputTextWithHint, ui.Button, ui.Checkbox, ui.SliderInt
+            ui.InputTextWithHint = function(id, ...)
+                if id == "##optionssearch" then return "rumble", true end
+                return input(id, ...)
+            end
+            ui.Button = function(id, ...)
+                local hit = button(id, ...)
+                if id == "Send pulse##rumble" and pulse then pulse = nil return true end
+                return hit
+            end
+            ui.Checkbox = function(id, value, ...)
+                local v, changed = checkbox(id, value, ...)
+                if id == "##rumble_health" and toggle then toggle = nil return not value, true end
+                return v, changed
+            end
+            ui.SliderInt = function(id, ...)
+                local v, changed = slider(id, ...)
+                if id == "##rumble_health_intensity" and edit then edit = nil return 45, true end
+                return v, changed
+            end
+            pulse, toggle, edit = true, true, true
+        )lua");
+        s.frames(3);
+        REQUIRE(tests == 1);
+        CHECK(pad.setting("rumble_preset") == 4);
+        CHECK(pad.setting("rumble_health") == 1);
+        CHECK(pad.setting("rumble_health_intensity") == 45);
+        state.connected = false;
+        run("pulse = true");
+        s.frames(2);
+        run("assert(not pulse)");
+        CHECK(tests == 1);
+        CHECK(ImGui::FindWindowByName("UI errors") == nullptr);
+    }
 }
 
 TEST_CASE("UI packs: chat speech Options costs on the closed HUD and in the editor") {

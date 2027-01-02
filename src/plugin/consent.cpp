@@ -61,8 +61,10 @@ bool write_plugin_approvals(const fs::path& profile_dir, const std::vector<Plugi
     std::string text = "# Your answers to this server's compiled plugins (docs/plugins.md). Written by the client.\n";
     text += kHeader;
     text += "\n";
-    for (const auto& p : approvals)
+    for (const auto& p : approvals) {
+        if (p.name.empty() || p.name.find_first_of("\r\n") != std::string::npos) return false;
         text += std::string(p.allowed ? "allow " : "deny ") + to_hex(p.sha256) + " " + p.name + "\n";
+    }
     const bool ok = core::file_writer().replace_now(approvals_file(profile_dir), std::move(text));
     g_approvals_generation.fetch_add(1, std::memory_order_acq_rel); // even a failed write may have changed the file
     return ok;

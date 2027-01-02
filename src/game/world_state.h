@@ -21,7 +21,7 @@
 #include <glm/glm.hpp>
 
 #include "core/ascii_case.h"
-#include "core/banner_appearance.h"
+#include "assets/model_appearance.h"
 #include "core/ini_file.h"
 #include "game/directed_motion.h"
 #include "game/spawn_heights.h"
@@ -41,54 +41,6 @@ namespace hailstone::game {
 	std::string display_name(const std::string& name);
 	// iequals(display_name(name), other) without making the string: for lookups that run every frame.
 	bool display_name_iequals(std::string_view name, std::string_view other);
-	// Appearance::new_armor_bits for a spawn whose kind is not known: the player (8) or the NPC (0x10) bit of
-	// ActorNewArmorFilter shows its hero's forge armour.
-	inline constexpr std::uint8_t kNewArmorUnknownKind = 0x18;
-	// What a spawn looks like (spawn packet, OP_WearChange, OP_Illusion). Slots
-	// are the nine visible ones: 0 head, 1 chest, 2 arms, 3 wrists, 4 hands,
-	// 5 legs, 6 feet, 7 primary, 8 secondary (game/appearance.h).
-	struct Appearance {
-		// TextureType: 0xff = per-slot armour (always for PC-model races, whose
-		// TextureType the client folds into slots 1-6), else the NPC body texture.
-		std::uint8_t texture = 0xff;
-		std::uint8_t helm = 0; // HeadType: NPC head variant
-		// Spawn bitfield bit 23: PC-model races show their head armour only
-		// with it set (PlayerClient::SwapHead returns early otherwise).
-		bool show_helm = true;
-		std::uint8_t face = 0;
-		std::uint8_t hair_style = 0, hair_color = 0, beard = 0, beard_color = 0;
-		std::uint8_t eye_color1 = 0, eye_color2 = 0;
-		std::uint32_t drakkin_heritage = 0, drakkin_tattoo = 0, drakkin_details = 0;
-		// Per slot: armour material (slots 0-6) or item model number IT<n>
-		// (slots 7, 8), and the tint 0xAARRGGBB (a zero high byte = untinted).
-		std::array<std::uint32_t, 9> material{};
-		// The rest of the five-word armour record (ArmorProperties: type, variation, material, newArmorID,
-		// newArmorType; EQEmu's Texture_Struct Material, Unknown1, EliteMaterial, HeroForgeModel, Material2), kept
-		// whole: RefreshEquipSlot @00594e50 hands the wire's record to PlayerClient_SetActorEquipmentSlot
-		// @0042e6f0, which stores it as the ActorClient's ArmorProperties (+0x8c) in the same order.
-		std::array<std::uint32_t, 9> material_variation{}; // variation (+4)
-		std::array<std::uint32_t, 9> elite_material{};     // material (+8): game::ArmorRecord::material2
-		std::array<std::uint32_t, 9> tint{};
-		std::array<std::uint32_t, 9> hero_forge{};         // newArmorID (+0xc)
-		std::array<std::uint32_t, 9> new_armor_type{};     // newArmorType (+0x10)
-		// PlayerClient_ApplyNewArmorFilter @0x595de0: the ActorNewArmorFilter bits that show this spawn's hero's
-		// forge armour (game::new_armor_bits). A spawn whose kind is not known (character select, previews)
-		// has kNewArmorUnknownKind. The renderer collapses the bits to shown or hidden for the active filter
-		// (game::resolve_new_armor_filter), so a change the filter does not see rebuilds nothing.
-		std::uint8_t new_armor_bits = kNewArmorUnknownKind;
-		// NpcTintIndex (spawn +0x51c; OP_SpawnAppearance 39): npct.ini Value<n>
-		// tints new-style models (ActorClient_ApplyNpcTint); 0 none.
-		std::uint32_t npc_tint = 0;
-		// The class (ActorClient +0x14): SwapBodyMaterial's material rules for
-		// monks (kind 7).
-		std::uint8_t class_id = 0;
-		// Whether held models (the head point's item, the primary and the secondary) are hung at all: false for a
-		// spawn whose race forbids them (game::drawn_appearance).
-		bool held_models = true;
-		std::optional<core::BannerAppearance> banner;
-
-		bool operator==(const Appearance&) const = default;
-	};
 	// From here to the player races (EQR_*), and Spawn's IsNamed, GetSpawnType, GetTypeDesc and GetRaceIDName below:
 	// copied from MacroQuest (GPL-2.0, Copyright (C) 2002-present MacroQuest Authors; THIRD_PARTY.md), for plugins
 	// and TLOs that port MacroQuest logic. IsNamed was changed here (it mixes MacroQuest's older and newer tests).
@@ -1376,6 +1328,7 @@ namespace hailstone::game {
 		{
 			if (pSpawn == nullptr)
 				return hailstone::game::eSpawnType::NONE;
+			if (pSpawn->is_corpse) return hailstone::game::eSpawnType::CORPSE;
 			const char* tName = pSpawn->name.c_str();
 			int Type;
 			if (pSpawn->is_npc) {

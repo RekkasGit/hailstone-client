@@ -19,8 +19,8 @@ struct HttpGetOptions {
     int connect_timeout_s = 15;
     int stall_timeout_s = 30;        // abort when under 1 byte/s for this long
     std::uint64_t max_bytes = 0;     // 0: no limit; more than this is an error
-    // Whether the answer may come from this address: the one the transfer ends on, after its redirects. Checked
-    // before any of the body is passed on; a refused one is an error. Empty: any (the add-on manager keeps its
+    // Desktop checks the initial URL and each redirect before connecting. All builds check the final address
+    // before passing on the body. Empty: any (the add-on manager keeps its
     // downloads on GitHub with it, docs/addons.md).
     std::function<bool(std::string_view url)> allow_url;
     // Asked from another thread (about every 100 ms) while the transfer runs, so a stop ends a call that is waiting

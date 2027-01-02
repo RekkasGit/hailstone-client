@@ -2,12 +2,11 @@
 # Counts only go down (tools/check_path_strings.py --update lowers them). New code uses core/path_utf8.h.
 2 src/app/actions_ui.cpp
 18 src/app/addon_install.cpp
-7 src/app/addon_manager.cpp
+5 src/app/addon_manager.cpp
 3 src/app/automation.cpp
 15 src/app/bug_report.cpp
 2 src/app/client_app_addons.cpp
 4 src/app/client_app_bugreport.cpp
-1 src/app/client_app_info.cpp
 3 src/app/client_app_login.cpp
 10 src/app/client_app_options.cpp
 2 src/app/client_app_ui.cpp
@@ -19,7 +18,7 @@
 1 src/app/lua_ui_scripts.cpp
 3 src/app/main.cpp
 16 src/app/update_install.cpp
-3 src/app/updater.cpp
+1 src/app/updater.cpp
 1 src/app/window_icon.cpp
 4 src/assets/model_overrides.cpp
 6 src/assets/pfs.cpp
@@ -28,18 +27,16 @@
 1 src/audio/sound_library.cpp
 2 src/core/asset_folder.cpp
 5 src/core/asset_folder_choice.cpp
-6 src/core/character_files.cpp
 1 src/core/game_dir.cpp
-7 src/core/old_ui_settings.cpp
+6 src/core/old_ui_settings.cpp
 2 src/core/server_profile.cpp
 5 src/core/shared_file_cache.cpp
-3 src/game/map_files.cpp
 1 src/mq/lua_hailstone.cpp
 12 src/mq/lua_mq.cpp
 3 src/nav/zone_nav.cpp
-1 src/net/game_connection_bank.cpp
-3 src/net/game_connection_social.cpp
-5 src/net/server_files.cpp
+1 src/connection/game_connection_bank.cpp
+1 src/connection/game_connection_social.cpp
+5 src/connection/server_files.cpp
 2 src/platform/crash_log.cpp
 9 src/platform/mapped_file.cpp
 2 src/platform/open_folder.cpp

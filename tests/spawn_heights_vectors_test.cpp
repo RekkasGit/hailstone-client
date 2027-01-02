@@ -17,7 +17,7 @@
 #include <vector>
 
 #include "game/mechanics/collision_movement.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/spawn_heights.h"
 #include "game/world_state.h"
 #include "game_files.h"

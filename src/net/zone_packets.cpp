@@ -4,7 +4,7 @@
 
 #include "net/zone_packets.h"
 
-#include "game/mechanics/remote_spawns.h"
+#include "net/spawn_position.h"
 
 #include <algorithm>
 #include <cmath>

@@ -27,11 +27,11 @@
 #include "core/worker_pool.h"
 #include "game/anim_layers.h"
 #include "game/appearance.h"
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 #include "game/eq_names.h"
 #include "game/mechanics/anim_select.h"
-#include "game/race_models.h"
-#include "game/sine_table.h"
+#include "assets/race_models.h"
+#include "core/sine_table.h"
 #include "game/spawn_heights.h"
 #include "render/actor_animate.h"
 #include "render/actor_constants.h"
@@ -617,6 +617,7 @@ struct PortableActors::State {
     struct Viewer {
         Loader loader;
         std::unordered_map<std::uint64_t, std::shared_ptr<Geometry>> shapes;
+        decltype(Geometry::textures) previous_textures;
     };
     std::unique_ptr<Viewer> viewer;
     // The CPU path's own loader and jobs (the OpenGL module).
@@ -973,12 +974,16 @@ struct PortableActors::State {
         // Mounts before their riders: a rider sits on its mount's pose of this frame (as ActorRenderer orders them).
         mounts_first.insert(mounts_first.end(), riders.begin(), riders.end());
         for (const auto id : mounts_first) animate(actors.at(id), id, world.spawns.at(id), world, seconds, ms);
+        retire_uploads();
+        std::erase_if(geometries, [](const auto& entry) { return entry.second.expired(); });
+    }
+
+    void retire_uploads() {
         std::erase_if(uploads, [&](const Upload& item) {
             if (!item.owner.expired()) return false;
             release(item);
             return true;
         });
-        std::erase_if(geometries, [](const auto& entry) { return entry.second.expired(); });
     }
 
     void animate(Actor& actor, std::uint32_t id, const game::Spawn& s, const game::WorldState& world, double seconds,
@@ -1092,11 +1097,20 @@ struct PortableActors::State {
                 shape = viewer->loader.build(*library, draw.model, draw.mesh ? draw.mesh : fallback.get());
                 if (shape) shape->mesh = std::move(fallback);
             }
+            if (!viewer->previous_textures.empty()) {
+                // Loader's weak entries found any textures still in use. Drop only the rest.
+                viewer->previous_textures.clear();
+                retire_uploads();
+                std::erase_if(viewer->loader.textures, [](const auto& entry) { return entry.second.expired(); });
+            }
             if (!shape) continue;
             install(shape);
             const auto matrix = actor_draw_matrix(draw);
+            // The preview camera can pan away from the origin while part of a scaled actor is still in view.
+            const float scale = draw.attached ? std::max({glm::length(matrix[0]), glm::length(matrix[1]),
+                                                          glm::length(matrix[2])}) : draw.scale;
             Instance instance{shape.get(), draw.mesh ? draw.mesh : shape->mesh.get(), 0, glm::vec3(matrix[3]),
-                              shape->radius};
+                              shape->radius * scale};
             instance.alpha = std::min(1.0f, draw.alpha);
             instance.visible = true;
             instances.push_back(instance);
@@ -1593,6 +1607,20 @@ struct PortableActors::State {
 PortableActors::PortableActors(Renderer& renderer, std::shared_ptr<const assets::CharacterLibrary> library)
     : state_(std::make_unique<State>(renderer, std::move(library))) {}
 PortableActors::~PortableActors() = default;
+
+void PortableActors::forget_preview_mesh(const assets::CharacterMesh& mesh, bool replacing) {
+    // Unlike a model viewer, a dye window can cycle through unlimited meshes in one session.
+    auto& s = *state_;
+    if (!s.viewer) return;
+    auto& viewer = *s.viewer;
+    if (!replacing) viewer.previous_textures.clear();
+    if (const auto it = viewer.shapes.find(mesh.serial.value()); it != viewer.shapes.end()) {
+        if (replacing && it->second) viewer.previous_textures = std::move(it->second->textures);
+        viewer.shapes.erase(it);
+    }
+    s.retire_uploads();
+    if (!replacing) std::erase_if(viewer.loader.textures, [](const auto& entry) { return entry.second.expired(); });
+}
 
 void PortableActors::set_hidden_spawns(const std::unordered_set<std::uint32_t>* ids) {
     state_->hidden_ids = ids;

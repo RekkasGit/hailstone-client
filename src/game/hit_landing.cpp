@@ -17,7 +17,7 @@
 #include "game/mechanics/character.h"
 #include "game/mechanics/find_affect_slot.h"
 #include "game/mechanics/floor_height.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/spells.h"
 #include "game/world_state.h"
 

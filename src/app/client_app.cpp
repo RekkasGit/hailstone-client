@@ -675,6 +675,7 @@ int ClientApp::run() {
             bench_ui_frame.reason = HudPaintReason::GameRequest;
             frame_reason = HudPaintReason::GameRequest;
         }
+        update_gamepad_alerts(); // after stats, even on frames that reuse the HUD
         update_lap.mark("in-game UI state");
         // Ctrl+Shift+D: the developer windows (info panel, spawn list, "Lua UI") on or off.
         if (draw_hud && !(actions_ui_ && (actions_ui_->hotbar_binding_capture() || actions_ui_->diagnostic_capture_active())) &&
@@ -925,6 +926,7 @@ int ClientApp::run() {
                     point_shadows_.refresh_lamps(zone_->lights, *first);
                     if (!render::build_for_device(display_, "fire lights",
                                                   [&] { zone_renderer_->refresh_light_grid(*zone_); })) {
+                        ui_.end_frame_without_render();
                         finish_wait();
                         continue;
                     }
@@ -1172,6 +1174,7 @@ int ClientApp::run() {
         perf_gather_.stop();
         finish_perf_gather();
     }
+    close_box_display();
     if (ui_api_) ui_api_->save_layout();
     flush_config();
     show_zone_client_messages(false);

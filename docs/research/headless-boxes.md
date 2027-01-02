@@ -591,7 +591,8 @@ zone (a target picked from the last zone's spawns would name what is gone), and 
 
 ### Character select and switching characters
 
-When a box camps to character select its zone session ends. The display marks that box's copy invalid, as after a
+When a box camps to character select its zone session ends. The box clears its recent chat and report history
+at that point. Detaching and reattaching during the same session keeps the recent chat. The display marks that box's copy invalid, as after a
 crash, and shows the character select state the box reports in its status (`characterSelect`, as box sets do). When
 the box enters a character, its zone-in burst builds a fresh copy by the same path as any zone change or resync.
 
@@ -605,7 +606,9 @@ Choosing the character is a management command, so no box has to be attached:
   is changed in the set; Camp and Enter world switch a box to it.
 - Another box set: boxes whose accounts are in the new set switch character; the others are camped or started.
 
-To browse a box's characters with the 3D preview, the display attaches to it at character select:
+Dropped (2027-01-01): character select drawn from a box. A box detaches itself as its camp ends, and cannot be
+attached to until it enters a character. What was proposed, to browse a box's characters with the 3D preview, was that
+the display attaches to it at character select:
 
 - While a box sits at character select, it forwards that screen's world packets (the character list,
   `OP_SendCharInfo`, and those that come with it). Once in the world it stops; they carry nothing a copy needs there.
@@ -879,15 +882,19 @@ the HUD decides on a repaint and before the game reads input (`ImGuiLayer::set_b
   each takes, their formatting, the hit modes; `[ChatManager]` of its UI ini) is kept and saved by the box, which
   sends it whole to the attached display (`ChatLayout`, when it changes and to a display that holds none). The
   display's chat windows take it in place of their own (`UiApi::take_chat_layout`, kept apart and never saved) and
-  route the box's lines by it; they stay dumb views. The Chat Window Manager is a box window; a chat tab's
+  route the box's lines by it; they stay dumb views. The zone-in loads the character's UI.ini and chat history into
+  the display's chat windows, which can come after the box's layout (a slow zone load): the layout is taken again
+  then, or the box's backlog stayed in the main window or in no tab (reported 2027-01-01). The Chat Window Manager is a box window; a chat tab's
   right-click menu opens in the box (`CommandKind::ChatMenu`, drawn by its Game Menus window, which both sides
   draw), and a chat link that asks the server (an item's, an achievement's: `ChatLink`) goes through the box, whose
   item display shows the answer. A name link (a tell's start in the chat input) and a chat group's fold stay the
   display's. Open: a change the display's chat windows make themselves (a tab dragged, a tab's own close button)
   is not sent to the box and is undone by its next layout; the chat windows' places are the display's.
-  The box's UI host has a chat view that holds no lines (`max_lines` 0: the lines are the display's), so the chat
-  code counts the box's chat windows as live and the Chat Window Manager lists them; without it the manager drew
-  nothing. The box saves no chat history, so the empty view writes nothing.
+  The box's UI host has a chat view of its own, so the chat code counts the box's chat windows as live and the Chat
+  Window Manager lists them (without it the manager drew nothing); it keeps the last 1000 lines, for /report.
+  Nobody saves a box's chat history: the box does not, and the display writes nothing of its character's. A display
+  shows the history from before the character was last played in a window, then the box's ring (the last 100 lines of
+  each kind). Open (docs/todo.md): the box saves it.
 - The box's menus, popups and tooltips are drawn over the display's own windows (2026-12-20: a chat tab's menu,
   opened in the box over the display's chat window, was drawn under it). The frame marks them
   (`UiWindow::top`: ImGui's popup, menu and tooltip windows, and the modern pack's `##gamemenu<n>` context menus,
@@ -1471,8 +1478,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        it (a connection keeps its files; a copy follows with `observe_zone_change`); a copy pays it when it is made,
        and so on a watch and on every resync, which builds its connection again.
      - Decided (2026-12-19): the memory, not the third of a second, is what matters. Within one process the files are
-       shared now (`net::GameFiles` in `net/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 6's.
-     - `net::GameFiles` (`net/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
+       shared now (`net::GameFiles` in `connection/game_connection.h`, below); across the boxes' processes they need a flat form, which is step 6's.
+     - `net::GameFiles` (`connection/game_connection.h`): the string tables, the spell table as the file has it, SkillCaps and BaseData, the race
        heights, the property sets, npct's tint count and UseLuclinElementals, loaded once and read-only. A connection
        given one (`ConnectionOptions::files`) reads it; one given none loads its own, as before;
        `reload_game_files` always reads the folder again, for that connection alone. A server's spell definitions go
@@ -1639,8 +1646,11 @@ Measurements are made in the step whose decision they inform, not before any cod
        (`BoxLogin::start_connection`); it enters only a character waiting from EnterCharacter, so a typed /camp
        stays at character select. What was built over the last connection goes with it: the body's hooks and player
        (`BoxBody::reset`), the session's dialogs, and the stock windows' state, made anew (found live: entering again
-       after a camp crashed in the stock windows' frame; the test now runs with the box's automation). The stream's zone generation goes on rising across it (`generation_base_`), so a
-       display's copy never takes the new connection's for old ones.
+       after a camp crashed in the stock windows' frame; the test now runs with the box's automation). The display's Lua
+       UI is made again with them, attached or not: its `hs` functions hold the `UiApi` they were registered from, and
+       one kept across a camp crashed the box at the display's next frame. The old `UiApi` goes before the new one is
+       made, since its end takes its handlers off the `UiHost` they share. The stream's zone
+       generation goes on rising across it (`generation_base_`), so a display's copy never takes the new connection's for old ones.
      - The box's status says `camping` while it camps (a window's too), counted as in the world by the launch.
      - The launch (Modern): Close and Close all reach a linked box at once over the link (the command file stays for
        one the window does not reach); a linked box in the world has Camp, one at character select whose entry names
@@ -1648,9 +1658,15 @@ Measurements are made in the step whose decision they inform, not before any cod
        Gamepad pack's launch (the Box Set window and the login screen's launch page) has both on RT, for the row
        focused, named in its hints.
      - A shown box that leaves the world, or whose status names another character, is let go of by the window.
+     - A camp's end detaches the box itself (decided 2027-01-01): the window read it from the status file, up to half
+       a second late, and still asked for frames at character select. As the camp ends the box takes its watch back to
+       `Copy` and sends `Kind::DetachRequest` (the header alone, outside the stream's numbering, as AttachRequest);
+       the window lets go at its next frame (`BoxCopies::Update::box_camped`). Until it enters a character the box
+       answers each attached watch with the request again and stays detached. The countdown is still shown, and can be
+       canceled. It is not shown again by itself: Show, once it is in the world.
      - Dropped (the user, 2026-12-19): choosing another character per entry in the launch, and switching many at
        once. A box enters its entry's character; to play another, the entry is changed in the set (its Characters
-       tab), then Camp and Enter world. Left: character select drawn from a box.
+       tab), then Camp and Enter world. Character select drawn from a box: dropped too (2027-01-01).
    - 4b as proposed: quit (in the world, /exit), camp to
      character select, enter character X. The launcher's Quit for a headless row goes over the link (the command file
      stays for a box the display has not added). Then switching characters ("Character select and switching
@@ -1774,7 +1790,7 @@ Details from their code, for porting:
 
 - Files: the box's host and loop `src/app/headless_app.{h,cpp}`, `headless_main.cpp`; the box's side of the stream
   `src/app/drive_observe.{h,cpp}`; the display's side `src/app/drive_client.{h,cpp}`; the snapshot, actions and
-  forward filter `src/net/drive_snapshot.{h,cpp}`; the seams in `src/net/game_connection.{h,cpp}`; UI-less window
+  forward filter `src/net/drive_snapshot.{h,cpp}`; the seams in `src/connection/game_connection.{h,cpp}`; UI-less window
   actions `src/app/window_notify_run.cpp`; remote ImGui `src/ui/remote_imgui.h`, `ImGuiLayer`'s `RemoteState` in
   `src/ui/imgui_layer.cpp` and `HeadlessImGui` in `headless_app.cpp`; the transport `src/platform/local_pipe.*`;
   tests `tests/headless_app_test.cpp`, `tests/drive_*_test.cpp`, `tests/zone_change_request_test.cpp`.

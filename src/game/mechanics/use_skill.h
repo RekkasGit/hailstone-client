@@ -30,7 +30,7 @@
 #include <string>
 #include <vector>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics::useskill {
 

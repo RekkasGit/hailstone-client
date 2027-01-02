@@ -123,6 +123,17 @@ TEST_CASE("policy: a renewed TLO proof keeps its object across a new generation;
     REQUIRE(proof);
     CHECK(proof->identity() == "owner/mine");
     const plugin::WeakTloCaller deferred = proof; // what a /timed line holds
+    {
+        plugin::CallerScope scope(plugin::kCapRead, "addon", proof);
+        REQUIRE(plugin::caller_tlo_proof());
+        {
+            plugin::HostCallerScope host;
+            CHECK_FALSE(plugin::caller_tlo_proof());
+            CHECK(plugin::caller_command_owners().empty());
+        }
+        REQUIRE(plugin::caller_tlo_proof());
+        CHECK(plugin::caller_tlo_proof()->lock() == proof);
+    }
 
     policy.set(plugin::Rules{});
     CHECK(proof->identity().empty()); // a new generation, not yet re-verified

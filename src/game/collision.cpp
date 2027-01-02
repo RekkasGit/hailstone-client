@@ -9,7 +9,7 @@
 #include "core/byte_io.h"
 #include "core/profile.h"
 #include "game/animated_objects.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/zone_ladders.h"
 
 namespace hailstone::game {

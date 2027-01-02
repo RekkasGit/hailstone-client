@@ -44,7 +44,7 @@
 #include "net/box_receiver.h"
 #include "app/box_remote_ui.h"
 #include "net/box_stream.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/mirror_session.h"
 
 
@@ -200,6 +200,9 @@ public:
         // The attached box went (set_boxes no longer has it): detached, its copy dropped. The window lets go of the
         // connection it showed and returns to the login screen.
         bool box_gone = false;
+        // The attached box camped to character select and detached itself (net::box::Kind::DetachRequest). Nothing is
+        // applied on this update: the window lets go of the connection it shows and detaches (attach(nullopt)).
+        bool box_camped = false;
         std::size_t messages = 0; // the box's messages applied on this update (step 3e's frame cost)
         // shown() is another connection than at the last update (arrived, built again, or none): the window takes it.
         bool connection_changed() const { return handed_over || rebuilt || box_gone; }

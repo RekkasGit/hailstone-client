@@ -234,7 +234,7 @@ shoulders_itemdisplay = 40214    # optional: EQ has no shoulder slot
   slot's part, so one entry serves every dye. Helm and shoulder models take their slot's tint.
 - **Slots that differ.** EQ's arms and wrist slots have no counterpart: arms is the upper-arm region, wrist the lower
   arm. Shoulders have no EQ slot: off unless a material names them, then shown with the chest.
-- **Robes.** EQ chest 10-16 already hides the arms and legs pieces (the robe rules in `game/actor_look.cpp`); the robe
+- **Robes.** EQ chest 10-16 already hides the arms and legs pieces (the robe rules in `assets/actor_look.cpp`); the robe
   row's skirt geoset and regions cover the same.
 - **The head.** EQ face, hair style and colour, and beard map to `CharSections` indices and `CharHairGeosets` /
   `CharacterFacialHairStyles` rows per race, from a table the pack gives (`face 0 = 2`, `haircolor 3 = 5` ...), as

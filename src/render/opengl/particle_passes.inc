@@ -9,22 +9,26 @@ constexpr std::size_t kParticleTextureOffset = 36; // ParticleVertex::texture
 constexpr std::uint32_t kParticleSlotMask = 0x0fffffffu;
 } // namespace
 
-void Renderer::prepare_particle_program() {
-    if (particle_program) return;
+void Renderer::prepare_particle_program(bool preview) {
+    auto& shader = preview ? preview_particle_shader : particle_shader;
+    if (shader.id) return;
     // Joined here: MSVC limits a whole literal to 64 KB.
-    const std::string fragment =
-        std::string(HAILSTONE_SHARED_SHADER) + HAILSTONE_LIGHTING_SHADER + HAILSTONE_PARTICLE_FRAG_SHADER;
-    particle_program = shared_program(
+    std::string fragment = HAILSTONE_SHARED_SHADER;
+    if (preview) fragment += "#undef HAILSTONE_DISPLAY_CLASSIC\n";
+    fragment += HAILSTONE_LIGHTING_SHADER;
+    fragment += HAILSTONE_PARTICLE_FRAG_SHADER;
+    shader.id = shared_program(
         HAILSTONE_SHARED_VERTEX HAILSTONE_PARTICLE_VERT_SHADER HAILSTONE_SHARED_VERTEX_END, fragment.c_str());
-    particle_slots = gl.GetUniformLocation(particle_program, "particle_slots[0]");
+    shader.slots = gl.GetUniformLocation(shader.id, "particle_slots[0]");
     const auto unit = [&](const char* name, GLuint n) {
-        gl.Uniform1i(gl.GetUniformLocation(particle_program, name), static_cast<GLint>(n));
+        gl.Uniform1i(gl.GetUniformLocation(shader.id, name), static_cast<GLint>(n));
     };
     for (GLuint i = 0; i < kParticleTextures; ++i) {
         const char name[] = {'p', 'a', 'r', 't', 'i', 'c', 'l', 'e', '_', 't', static_cast<char>('0' + i), '\0'};
         unit(name, i);
     }
     unit("scene_depth", kParticleDepthUnit);
+    if (particle_vao) return;
     prepare_shadow_samplers();
 
     gl.GenVertexArrays(1, &particle_vao);
@@ -42,7 +46,7 @@ void Renderer::prepare_particle_program() {
     gl.BindVertexArray(geometry_vao);
 }
 
-void Renderer::prepare_particles(const Frame& frame) {
+void Renderer::prepare_particles(const Frame& frame, bool preview) {
     particles = nullptr;
     const Particles* p = frame.particles;
     if (!p || !p->stream_count) return;
@@ -67,13 +71,14 @@ void Renderer::prepare_particles(const Frame& frame) {
         if (textures.find(p->textures[i].id) == textures.end())
             throw std::runtime_error("invalid or expired particle texture");
     }
-    prepare_particle_program();
+    prepare_particle_program(preview);
     stream(GL_ARRAY_BUFFER, particle_vertices, p->vertices,
            std::size_t{p->vertex_count} * Particles::kVertexBytes);
     particles = p;
 }
 
-Status Renderer::draw_particles(std::uint32_t stream_index, bool modern_scene, std::uint32_t skip, Error& error) {
+Status Renderer::draw_particles(std::uint32_t stream_index, bool modern_scene, std::uint32_t skip, Error& error,
+                                bool preview) {
     if (!particles || stream_index >= particles->stream_count || (skip & kSkipParticles)) return Status::Ok;
     const Particles& p = *particles;
     const ParticleStream& s = p.streams[stream_index];
@@ -84,7 +89,8 @@ Status Renderer::draw_particles(std::uint32_t stream_index, bool modern_scene, s
         if (auto status = copy_zone_scene(error); status != Status::Ok) return status;
     }
 
-    gl.UseProgram(particle_program);
+    const auto& shader = preview ? preview_particle_shader : particle_shader;
+    gl.UseProgram(shader.id);
     gl.BindVertexArray(particle_vao);
     stream(GL_UNIFORM_BUFFER, blocks[PushBlock], s.push, sizeof(s.push));
     gl.BindBufferBase(GL_UNIFORM_BUFFER, PushBlock, blocks[PushBlock]);
@@ -117,7 +123,7 @@ Status Renderer::draw_particles(std::uint32_t stream_index, bool modern_scene, s
         for (std::uint32_t k = slot_count; k < kParticleTextures; ++k) slots[k] = 0xffffffffu;
         if (slots != uploaded_slots) {
             uploaded_slots = slots;
-            gl.Uniform4uiv(particle_slots, 2, slots.data());
+            gl.Uniform4uiv(shader.slots, 2, slots.data());
         }
         for (std::uint32_t k = 0; k < slot_count; ++k) {
             const GLuint tex = handle(slots[k]);
@@ -137,7 +143,9 @@ Status Renderer::draw_particles(std::uint32_t stream_index, bool modern_scene, s
             const GLenum src = run.pass == 0 ? GL_ONE : GL_SRC_ALPHA;
             const GLenum dst = run.pass == 2 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA;
             // The scene's alpha is the AO's share: the modern stream and the blended quads take what they cover.
-            gl.BlendFuncSeparate(src, dst, GL_ZERO, run.pass == 2 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+            // A preview instead accumulates coverage even for additive light outside the silhouette.
+            gl.BlendFuncSeparate(src, dst, preview ? GL_ONE : GL_ZERO,
+                                 !preview && run.pass == 2 ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
         }
         std::uint32_t batch_first = run.first;
         std::uint32_t slot_count = 0;

@@ -7,6 +7,7 @@
 #include "dx12/rhi_reverse.h"
 #include "dx12/rhi_reverse_ms.h"
 #include "dx12/hud_cache.h"
+#include "dx12/item_preview.h"
 #include "dx12/temporal_camera.h"
 #include "dx12/bloom_down.h"
 #include "dx12/bloom_up.h"
@@ -43,6 +44,7 @@ enum PostShader : UINT {
     DepthCopy, DepthCopyMs, Ambient, Prep, Final,
     HudComposite, // the kept HUD laid over the window (hud_cache.frag, rhi::Hud)
     CoverPass, ShaftsPass, // the sun shafts' two passes
+    PreviewResolve, // linear coverage to straight colour in an sRGB target
     ShaderCount
 };
 
@@ -119,7 +121,8 @@ struct PostPipelines {
             {dxbc_post, sizeof(dxbc_post)},
             {dxbc_hud_cache, sizeof(dxbc_hud_cache)},
             {dxbc_sky_cover, sizeof(dxbc_sky_cover)},
-            {dxbc_sun_shafts, sizeof(dxbc_sun_shafts)}
+            {dxbc_sun_shafts, sizeof(dxbc_sun_shafts)},
+            {dxbc_item_preview, sizeof(dxbc_item_preview)}
         };
         static_assert(std::size(bytecode) == ShaderCount);
         auto desc = base.descriptor(code(dxbc_screen_vs));
@@ -132,6 +135,7 @@ struct PostPipelines {
         if (shader == DepthCopy || shader == DepthCopyMs) desc.RTVFormats[0] = DXGI_FORMAT_R32_FLOAT;
         if (shader == CoverPass) desc.RTVFormats[0] = DXGI_FORMAT_R8_UNORM;
         if (shader == ShaftsPass) desc.RTVFormats[0] = DXGI_FORMAT_R16_FLOAT;
+        if (shader == PreviewResolve) desc.RTVFormats[0] = DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
         if (shader == Up) {
             auto& color = desc.BlendState.RenderTarget[0];
             color.BlendEnable = TRUE;

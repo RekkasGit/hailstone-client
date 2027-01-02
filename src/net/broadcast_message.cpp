@@ -17,7 +17,9 @@ enum Flag : std::uint8_t {
     kSameZone = 1u << 1,
     kDirect = 1u << 2,
     kNamed = 1u << 3,
-    kKnownFlags = kRestricted | kSameZone | kDirect | kNamed,
+    kScript = 1u << 4,
+    kPlugin = 1u << 5,
+    kKnownFlags = kRestricted | kSameZone | kDirect | kNamed | kScript | kPlugin,
 };
 
 void put_text(ByteWriter& w, std::string_view s, std::size_t limit) {
@@ -40,6 +42,8 @@ std::vector<std::byte> encode(const Message& m) {
     w.le(kVersion);
     unsigned flags = 0;
     if (m.restricted) flags |= kRestricted;
+    if (m.origin == Origin::Script) flags |= kScript;
+    if (m.origin == Origin::Plugin) flags |= kPlugin;
     if (m.same_zone) flags |= kSameZone;
     if (m.direct) flags |= kDirect;
     if (m.names) flags |= kNamed;
@@ -72,6 +76,10 @@ std::optional<Message> decode(std::span<const std::byte> bytes) {
         m.sender = get_text(r, kMaxName);
         m.server = get_text(r, kMaxName);
         m.caller = get_text(r, kMaxName);
+        if ((flags & kScript) && (flags & kPlugin)) return std::nullopt;
+        if (flags & kScript) m.origin = Origin::Script;
+        if (flags & kPlugin) m.origin = Origin::Plugin;
+        if (!m.restricted && (!m.caller.empty() || m.caps != 0 || m.origin != Origin::Unknown)) return std::nullopt;
         m.channel = get_text(r, kMaxName);
         if (flags & kNamed) {
             const auto count = r.le<std::uint16_t>();

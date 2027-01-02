@@ -3,7 +3,7 @@
 // A spawn's heights: how the original client turns its size, race and model
 // into its model scale, AvatarHeight (its z above its feet), ViewHeight (the
 // eye above the feet) and the rest SetHeights writes, and what follows a size
-// change. They follow the original's x87 arithmetic (game/mechanics/fpu.h),
+// change. They follow the original's x87 arithmetic (core/fpu.h),
 // checked against the vectors recorded from eqgame.exe
 // (tests/spawn_heights_vectors_test.cpp).
 //
@@ -26,7 +26,7 @@
 #include <unordered_map>
 #include <vector>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game {
 
@@ -60,7 +60,7 @@ struct HeightInputs {
 struct HeightTables {
     std::unordered_map<std::int32_t, std::array<float, 2>> race_heights; // male, female
     // The live client's racedata.txt also names each race and gender's model code (field 50); RoF2's has no
-    // codes (its table is in the client, game/race_models.h). Keyed race * 4 + gender (0, 1, 2 for both).
+    // codes (its table is in the client, assets/race_models.h). Keyed race * 4 + gender (0, 1, 2 for both).
     std::unordered_map<std::int32_t, std::string> racedata_codes;
     // The live racedata.txt's model code for (race, gender), else its gender-2 row's, else empty.
     std::string_view racedata_code(std::int32_t race, std::uint8_t gender) const;

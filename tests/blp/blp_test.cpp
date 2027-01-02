@@ -240,6 +240,9 @@ TEST_CASE("BLP: what is not read is refused, saying what it is") {
     depth.encoding = 1;
     depth.alpha_depth = 2;
     CHECK(refusal(depth).find("alpha depth 2") != std::string::npos);
+    BlpSpec oversized = good;
+    oversized.width = oversized.height = 16384;
+    CHECK(refusal(oversized).find("dimensions") != std::string::npos);
     BlpSpec empty = good;
     empty.width = 0;
     CHECK(refusal(empty).find("dimensions") != std::string::npos);

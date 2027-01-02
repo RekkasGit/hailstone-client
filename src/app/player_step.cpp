@@ -18,11 +18,11 @@
 #include "game/mechanics/collision_movement.h"
 #include "game/boats.h"
 #include "game/clicks.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/mechanics/touching_switch.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/spawn_heights.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

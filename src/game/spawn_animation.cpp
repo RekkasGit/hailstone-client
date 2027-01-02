@@ -14,7 +14,7 @@
 #include "assets/character.h"
 #include "assets/eqg_character.h"
 #include "game/anim_layers.h"
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/mechanics/anim_select.h"
 #include "game/mechanics/physics.h"
 

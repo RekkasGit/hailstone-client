@@ -23,7 +23,7 @@
 //   --content-cache DIR  keep the content feed's cache (feed.bin) in DIR between runs, as a saved server's profile
 //                      does; without it the fed rows last for the run (net/content_feed.h)
 //   --server-files DIR the server's client files (its hailstone.cfg, scripts, plugins, assets) are fetched into DIR at
-//                      the zone-in and its policy is read as a saved server profile's (net/server_files.h); without it
+//                      the zone-in and its policy is read as a saved server profile's (connection/server_files.h); without it
 //                      none are fetched, and only a Hailstorm server's fed policy is read, as a transient login's
 //   --load-stall MS    block MS milliseconds when the zone's files would load,
 //                      as the client's zone loading does (testing the session)
@@ -70,7 +70,7 @@
 #include "game/revamped_zone.h"
 #include "game/zone_lines.h"
 #include "core/log.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/login.h"
 #include "item_probe.h"
 #include "spell_probe.h"

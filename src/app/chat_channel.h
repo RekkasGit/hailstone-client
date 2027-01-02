@@ -3,7 +3,7 @@
 // The chat view's channel of a connection's chat line: the window's (ClientApp) and a headless box's (BoxLogin,
 // whose view keeps the lines /report reads).
 
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/dev_screens.h"
 
 namespace hailstone::app {
