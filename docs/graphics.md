@@ -2609,6 +2609,7 @@ Close, Far Start Distance the Start Distance under Grass - Far, and so on.
 - **Close Grass Length** (`display.grass_length`) and **Far Grass Length** (`display.grass_length_far`): 25 to 200 % of
   the height the zone's rules give the lawn, 109 and 147 by default. The first holds to Close Grass Distance, the second from Far
   Start Distance, evenly between (`render::lawn_length`). Moss Grass Height comes on top.
+- **Snow Buries Grass** (`display.grass_snow`, on): what lying snow does to the lawn ("Radial flora: the lawn under snow").
 
 The numbers behind those (`app::kGrassFineFields`, `render::LawnTuning`), for testing. All act at once:
 
@@ -2657,6 +2658,7 @@ Flora Distance was the lawn's reach too before Far End Distance. A character's s
 | Fill Start Angle | 22 degrees | 45 degrees |
 | Face Camera | 100 % | 0 % |
 | Moss Grass Height | 100 % | 100 % |
+| Snow Buries Grass | on | on |
 | Fade Out Amount, Length | 100 %, 0 % | 100 %, 20 % |
 
 Old is as much grass as there was before the sliders, not the old picture: the blended colours, the filled gaps, the
@@ -2668,6 +2670,28 @@ Blades are made in the vertex shader: memory is the same at any density; GPU tim
 
 Tiles fill nearest first, so when a frame reaches `FloraRenderer::kMaxPlants` (262,144) far plants are left out. A
 plant is 40 bytes to the GPU a frame.
+
+#### Radial flora: the lawn under snow
+
+Hailstone's own (`render::LawnDensity::snowed`, in the modern lighting, which alone draws lying snow). Against white ground every
+blade that grows, shrinks or widens as the player runs shows. So as snow settles the lawn goes over to one state at every
+distance, short and thin enough that the ground shows between the blades:
+
+- **Density:** all three levels go to 14 % of Far Grass Density's count at Far Start Distance (`kSnowGrassDensity`), at least
+  one tuft (`render::lawn_lod_count`; two a patch at the defaults, where 56 stood near and 14 far off). With one count nothing thins or
+  widens with distance. The counts are fractions on the way, so tufts shrink away one after another. With Flat Blades on,
+  its sparser level rises to that count. At a Far Grass Density of 0 there is still none far off, and the near lawn goes
+  by that level's usual 16.
+- **Length:** 25 % of the zone's own height near and far (`kSnowGrassLength`), Moss Grass Height on top. Ground too steep for
+  snow (`lawn_snow_lies`, as `snow_cover`: none past about 57 degrees, all to 26) keeps its length, but thins as the rest.
+- **Slope Thickness:** its further layers shrink away as the snow settles, on ground too steep for snow too.
+- **Fill Amount:** none, as its circle goes along with the player.
+- **When:** by the snow lying (`WeatherLook::snow`), from 0.1 and wholly at 0.5 (`lawn_snowed`), the most a light snowfall
+  leaves: about a minute into it. It grows back as the snow melts.
+
+It goes by the zone's snow, not by cover: grass under a roof is buried too. The wind, feet and Face Camera still move the
+blades. `/debug_snowgrass` draws the lawn so in any weather and lighting, without the white ground; in the zone viewer
+`--weather snow N` does, with Vulkan.
 
 ## Zone flora
 
@@ -6412,7 +6436,8 @@ labels.
 | `display.grass_wide_squares` .. `display.grass_fill_zoom` | see there | see there | the ten finer grass numbers (Radial flora: distance and density) |
 | `display.grass_length` | percent, 25 .. 200 | 109 | how tall the lawn stands near the player (Close Grass Length) |
 | `display.grass_length_far` | percent, 25 .. 200 | 147 | the same from Far Start Distance on (Far Grass Length) |
-| `display.grass_custom` | twenty-seven numbers | | the player's own grass sliders while a preset is on (`app/grass_tweaks.h`) |
+| `display.grass_snow` | 0, 1 | 1 | lying snow shortens and thins the lawn to one state near and far (Snow Buries Grass; `render::LawnDensity::snowed`); modern only |
+| `display.grass_custom` | twenty-eight numbers | | the player's own grass sliders while a preset is on (`app/grass_tweaks.h`) |
 | `display.grass_face` | percent, 0 .. 100 | 100 | how far the blades turn their flat side to the camera (Face Camera) |
 | `display.grass_fill` | percent, 0 .. 700 | 74 | how much lawn grows in round the player as the camera zooms out and looks down (Fill Amount; `render::lawn_fill_layers`, `lawn_fill_view`) |
 | `display.grass_fill_angle` | degrees, 0 .. 80 | 22 | how far down the camera looks before that grass starts to grow in (Fill Start Angle; `render::lawn_fill_view`) |

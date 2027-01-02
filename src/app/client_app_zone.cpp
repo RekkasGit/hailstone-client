@@ -1450,6 +1450,7 @@ std::optional<int> ClientApp::display_option(std::string_view name) const {
     if (name == "grass_moss_height") return grass_moss_height_;
     if (name == "grass_length") return grass_length_;
     if (name == "grass_length_far") return grass_length_far_;
+    if (name == "grass_snow") return grass_snow_ ? 1 : 0;
     // The Grass preset the sliders match (option_choices "grass_tweaks"), its size Custom.
     if (name == "grass_tweaks") return static_cast<int>(grass_tweak_preset(grass_tweaks()));
     if (auto look = lawn_look_; const float* share = render::lawn_look_option(name, look).share)
@@ -1675,6 +1676,12 @@ bool ClientApp::set_display_option(std::string_view name, int value) {
     if (name == "grass_moss_height") {
         grass_moss_height_ = render::moss_grass_height(value);
         config_.set_int("display.grass_moss_height", grass_moss_height_);
+        save_config_soon();
+        return true;
+    }
+    if (name == "grass_snow") {
+        grass_snow_ = value != 0;
+        config_.set_int("display.grass_snow", grass_snow_ ? 1 : 0); // a number: follow_default_grass compares it as one
         save_config_soon();
         return true;
     }

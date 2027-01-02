@@ -112,7 +112,7 @@ void ClientApp::draw_portable(const SceneFrame& input, render::FrameTarget& targ
             // the opaque characters (below).
             update_flora_cover();
             portable_flora_->set_reach(flora_reach_);
-            portable_flora_->set_density({static_cast<float>(grass_density_) / 100.0f, static_cast<float>(grass_density_far_) / 100.0f});
+            portable_flora_->set_density(lawn_density(input.modern));
             portable_flora_->set_lawn_look(lawn_look_);
             portable_flora_->set_moss_height(static_cast<float>(grass_moss_height_) / 100.0f);
             portable_flora_->set_length(static_cast<float>(grass_length_) / 100.0f, static_cast<float>(grass_length_far_) / 100.0f);
