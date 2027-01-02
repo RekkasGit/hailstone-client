@@ -1645,6 +1645,11 @@ The experimental texture broker (docs/graphics.md "Shared GPU textures", docs/re
 
 ## UI
 
+- **Controller vibration** `player` ([gamepad settings](gamepad.md#controller-vibration)).
+  - Unknown: strength, Bluetooth support and driver behavior on physical controllers and handhelds.
+  - Now: SDL sends standard rumble to the current gamepad when supported. A successful test pulse means the driver accepted it.
+  - Settle: check wired and Bluetooth DualShock 4, DualSense and Xbox pads, Xbox Wireless on Windows, Steam Deck LCD and OLED with direct SDL and Steam Input, and ROG Ally handhelds in Gamepad Mode. Verify focus changes, suspend, reconnect and docking with an external pad.
+
 - **The Expedition window's lockout time text.** `player` (DynamicZoneWnd's DZ_TimerList, first column).
   - Now: `1d 1h 0m`, `1h 0m`, `5m 10s` or `Expired` (app/lua_ui_adventure.cpp `dz_time_left`). Scripts read it as
     text (lazbis: `${Window[DynamicZoneWnd/DZ_TimerList].List[row,1]}`).

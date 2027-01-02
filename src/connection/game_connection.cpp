@@ -1589,6 +1589,7 @@ void GameConnection::reset_for_zone_change(bool hand_off) {
     spells_.others.clear();
     cast_stage_shown_.clear();
     presentation_.effect_packets.clear();
+    presentation_.player_events = {};
     // Cues not yet taken name the old zone's spawn ids, which the new zone reuses for others.
     presentation_.effect_cues.clear();
     presentation_.local_animation_offers.clear();
@@ -3747,6 +3748,7 @@ void GameConnection::handle_zone(const AppPacket& p) {
         Confirmation question{kConfirmRezz, std::move(text), {}, ItemSlot::invalid(), p};
         question.timeout_ms = 300000;
         ask(std::move(question));
+        presentation_.player_events.resurrection = true;
         break;
     }
     case Op::FindPersonReply:
@@ -3841,10 +3843,17 @@ void GameConnection::handle_zone(const AppPacket& p) {
         if (auto m = decode_special_message(p)) handle_special_message(*m);
         break;
     case Op::SimpleMessage:
-        if (auto m = decode_simple_message(p)) chat(ChatEvent::Kind::System, files_->strings.format(m->string_id, {}), 0, m->color);
+        if (auto m = decode_simple_message(p)) {
+            presentation_.player_events.note_spell_failure(m->string_id);
+            // EQEmu GoFish sends only the angler FISHING_SUCCESS or FISHING_SUCCESS_FISH_NAME.
+            if (m->string_id == 170) presentation_.player_events.fish_caught = true;
+            chat(ChatEvent::Kind::System, files_->strings.format(m->string_id, {}), 0, m->color);
+        }
         break;
     case Op::FormattedMessage:
         if (auto m = decode_formatted_message(p)) {
+            presentation_.player_events.note_spell_failure(m->string_id);
+            if (m->string_id == 421) presentation_.player_events.fish_caught = true;
             if (m->string_id == 1383) duel_decline_message(m->args); // EQEmu's DUEL_DECLINE
             auto full = files_->strings.format(m->string_id, m->args);
             std::optional<std::string> display;
@@ -4131,6 +4140,7 @@ void GameConnection::melee_sound(std::uint32_t target, std::uint32_t source, std
 void GameConnection::let_presentation_go() {
     // Cleared, not freed: a box in a fight queues cues every update, and the capacity is used again.
     Presentation& p = presentation_;
+    p.player_events = {};
     p.sound_cues.clear();
     p.effect_cues.clear();
     p.level_effect_cues.clear();
@@ -5012,7 +5022,10 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
             level_before_snapshot_.reset();
             handle_level_update(previous, l->level, last_level_gain_notice_ != l->level);
             if (l->level == 10) context_tip(0x18); // Handle_OP_LevelUpdate: the level ten tip
-            if (l->level > previous && previous != 0) presentation_.sound_cues.push_back({SoundCue::Kind::LevelUp});
+            if (l->level > previous && previous != 0) {
+                presentation_.player_events.level_up = true;
+                presentation_.sound_cues.push_back({SoundCue::Kind::LevelUp});
+            }
             if (l->level != previous) pstatus_.exp = l->exp;
             apply_profile_level(static_cast<std::uint8_t>(l->level));
         }
@@ -5041,6 +5054,7 @@ void GameConnection::handle_combat(Op op, const AppPacket& p) {
             // Cur_HP caps it). A local prediction until the server's HP update.
             if (d->target == me && d->source != me) {
                 if (d->damage > 0) {
+                    if (d->source && !game::is_environment_hit(d->type)) presentation_.player_events.attacked = true;
                     if (spell_book_open_) spell_book_closed_by_game(true);
                     if (d->type != 231) pstatus_.hp -= d->damage;
                 } else if (d->damage < 0 && d->type == 231) {

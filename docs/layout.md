@@ -369,6 +369,9 @@ and hash counts (mapped bytes are address space, not resident memory). Design an
 From entering the world until leaving it (camp, logout, a lost connection), a character plays with its own
 `servers/<profile>/characters/<world>/<character>/hailstone.ini` (`Config::attach_character`).
 
+Controller bindings and [vibration settings](gamepad.md#controller-vibration) follow the character in
+`gamepad.*`. Both interface packs use the same settings. Gameplay alerts start disabled.
+
 Click casting saves `click_cast.enabled` (off by default), `click_cast.group` and `click_cast.raid`
 (both on by default) in that file. `click_cast.bindings` lists comma-separated `button:modifiers:spellID`
 entries. The numbers match the [spell UI API](ui-api.md#click-casting). Empty or malformed entries and

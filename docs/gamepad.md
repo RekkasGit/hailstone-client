@@ -109,7 +109,8 @@ D-pad Up cycles placement modes, LB and RB rotate, and the right stick adjusts h
 
 ## 4. Settings
 
-The bindings are client-wide, in `hailstone.ini`:
+The bindings and vibration settings use the character's `hailstone.ini` while playing
+([settings layout](layout.md#a-characters-settings)). The shared file supplies initial values.
 
 ```
 gamepad.enabled = 1
@@ -118,6 +119,10 @@ gamepad.trigger_threshold = 0.5
 gamepad.camera_speed = 2.5        ; radians per second at full right-stick deflection
 gamepad.invert_y = 0
 gamepad.rumble = 1
+gamepad.rumble_intensity = 100
+gamepad.rumble_preset = 0
+gamepad.rumble_hp = 25
+gamepad.rumble_mana = 20
 gamepad.move_threshold = 0.35     ; the left stick's forward / back
 gamepad.strafe_threshold = 0.5    ; and strafe
 gamepad.cursor_speed = 900        ; cursor mode: pixels per second at full left-stick deflection (100% UI scale)
@@ -142,6 +147,51 @@ The gamepad pack's Options page edits them. The numbers are also client options 
 
 Interact (A) uses the target's right-click action within 15 units, else USE on what is at the screen's middle, else
 the nearest door in front.
+
+### Controller vibration
+
+Open **Options → Controls → Controller Vibration** in Modern or **Options → Vibration** in Gamepad. Check the
+controller name and use **Test vibration** to send a short pulse. A successful send means the driver accepted
+it. If you feel nothing, check the device's own vibration setting. **Rumble** turns off all vibration, including
+scripts and tests. **Overall strength** scales all output from 0 to 100%. Visual and audio cues still work.
+
+Automatic alerts start disabled. Pick an **Alert preset** (`gamepad.rumble_preset`).
+
+| Value | Preset | Events |
+|---|---|---|
+| 0 | Disabled | No gameplay alerts. Tests and scripts still follow Rumble. |
+| 1 | Essential | Low health and crowd control |
+| 2 | Balanced | Essential plus an interrupted cast, the first hit after eight quiet seconds, group and raid invitations, resurrection offers and levels gained |
+| 3 | Immersive | Balanced plus low mana, a fizzle or missed note, incoming tells, a group member's low health, achievements, artifact loot and successful fishing |
+| 4 | Custom | Your own event selection |
+
+Changing an event selects Custom. In Gamepad press the select button to toggle a row, and left or right to adjust
+its strength. Event strengths apply in addition to overall strength. Switching presets keeps the saved custom
+selection. **Vibration defaults** resets only vibration settings, including the master switch and the preset.
+
+The health and mana thresholds are percentages from 5 to 90. Health applies to you and, if enabled, to group members
+with known health. A warning fires once on crossing the threshold and rearms five percentage points above it.
+Joining a group or entering a zone below the threshold does not count. Crowd control includes stuns and detrimental
+mesmerize, charm, fear, root and silence effects. Artifact loot uses the item's explicit artifact flag. The client
+does not infer drop rates. Repeated alerts have cooldowns. An urgent warning can replace a less important pattern.
+
+In `hailstone.ini`, `gamepad.rumble_<event>` saves each Custom switch. `gamepad.rumble_<event>_intensity` is
+its strength from 0 to 100, initially 100. Event names are `health`, `low_mana`, `interrupt`, `fizzle`,
+`crowd_control`, `attacked`, `group_health`, `group_invite`, `raid_invite`, `tell`, `resurrection`, `level`,
+`achievement`, `rare_loot` (artifacts) and `fishing`. Scripts can read `hs.UI.gamepad.Setting("rumble_supported")`
+(1 or 0) and reset vibration with `hs.UI.gamepad.SetSetting("rumble_reset", 1)`.
+
+Only the focused game window sends pulses. Leaving play, changing characters, losing focus or replacing the pad
+cancels the pattern. The most recently connected input pad receives vibration, including when docking a handheld.
+
+- For DualShock 4 or DualSense, try USB first. Bluetooth requires SDL enhanced reports. Use direct SDL input to
+  keep Sony labels when available. Steam Input may present an Xbox controller instead.
+- On Steam Deck LCD or OLED, use a gamepad layout in Steam Input or the native SDL gamepad.
+- On Windows, Xbox controllers and the ROG Ally family use the same two-channel rumble. On Ally check Gamepad
+  Mode, the embedded controller and vibration levels in Armoury Crate SE.
+
+SDL reports the active pad's capabilities. These alerts use ordinary rumble. No adaptive triggers, audio-driven
+DualSense effects or separate Steam output are used.
 
 ### The client's pre-game screens
 
@@ -234,8 +284,9 @@ Notes:
 2. With or without the `gamepad.` prefix; booleans 0 / 1. `set_setting` also takes true / false, clamps, saves and
    returns bool (false for NaN or infinity). Both give nil for an unknown name. A NaN or infinite value in
    `hailstone.ini` loads as the default.
-3. Strengths are 0..1, clamped; `ms` is at most 5000. It returns false without a pad, without rumble, with
-   `gamepad.rumble = 0`, or for a NaN or infinite strength.
+3. Strengths are clamped to 0..1 and duration to 5000 ms. Nonpositive duration or zero strengths stop the
+   motors. A pulse returns false without a supported, enabled pad, with vibration off or muted, without focus,
+   for a nonfinite strength or if the driver refuses it.
 4. Named by its `ui.Begin` title; focus moves from the next frame once the window exists. As with `set_mode`, a
    plugin needs `commands` (docs/plugins.md "What plugin windows may call"), else its window does not take the focus.
 5. As for a world click, an empty cursor or a refused drop (such as a Keep item) returns false from

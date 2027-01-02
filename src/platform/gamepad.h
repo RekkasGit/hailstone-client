@@ -59,6 +59,8 @@ inline const char* pad_type_name(PadType t) {
 // The pad this frame. LT and RT also count as buttons, held past the trigger threshold (Window::set_gamepad_tuning).
 struct GamepadState {
     bool connected = false;
+    bool rumble_supported = false;
+    std::uint64_t generation = 0; // changes on connection, replacement or removal, even for two identical pads
     std::string name;
     PadType type = PadType::Generic;
     std::array<bool, kPadButtons> down{};

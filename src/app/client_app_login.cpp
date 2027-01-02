@@ -5,6 +5,7 @@
 
 #include "app/client_app_internal.h"
 #include "app/chat_speech_routing.h"
+#include "app/gamepad_alerts.h"
 #include "app/connection_frontend.h"
 #include "app/zone_entry.h"
 #include "app/lua_ui.h"
@@ -1594,6 +1595,7 @@ void ClientApp::update_connection() {
         if (automation_ &&
             automation_->chat_text_filters().hides_game_line(c->text, c->from_code, c->unfiltered, !c->group.empty()))
             continue;
+        if (is_pad_tell(*c, conn_->character_name())) pad_tell_ = true;
         if (chat_speech_.enabled && chat_speech_.volume && !showing_box() && screen_ == Screen::InGame &&
             speech_output_.available()) {
             if (auto message = incoming_chat_speech(*c, *conn_)) {

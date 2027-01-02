@@ -53,7 +53,7 @@ float gamepad_option_scale(std::string_view setting) {
         setting == "strafe_threshold")
         return 100.0f;
     if (setting == "camera_speed") return 10.0f;
-    auto names = game::GamepadSettings::names();
+    const auto& names = game::GamepadSettings::names();
     return std::find(names.begin(), names.end(), setting) != names.end() ? 1.0f : 0.0f;
 }
 
