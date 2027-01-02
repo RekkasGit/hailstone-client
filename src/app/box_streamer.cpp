@@ -161,6 +161,12 @@ void BoxStreamer::send_catchup(Clock::time_point now, const net::box::OwnState& 
     flush(now, own);
 }
 
+void BoxStreamer::clear_chat() {
+    // The stream epoch survives a camp, so keep numbering lines across characters.
+    for (auto& ring : chat_ring_) ring.clear();
+    chat_pending_.clear();
+}
+
 void BoxStreamer::chat(net::ChatEvent line) {
     const std::uint64_t number = ++chat_number_;
     auto& ring = chat_ring_[static_cast<std::size_t>(line.kind)];

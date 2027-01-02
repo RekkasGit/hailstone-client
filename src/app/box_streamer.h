@@ -72,6 +72,7 @@ public:
 
     // One of the box's chat lines (GameConnection::poll_chat), into the ring and, attached, to the display.
     void chat(net::ChatEvent line);
+    void clear_chat(); // at character select, before another character can attach
     static constexpr std::size_t kChatRingPerKind = 100;
     // The ring's lines, oldest first.
     std::vector<net::box::ChatLine> chat_ring() const;

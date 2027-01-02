@@ -2137,16 +2137,26 @@ TEST_CASE("box: a camp detaches it and makes the display's UI again with the sto
     lua_pushboolean(rig.box.lua_ui()->state(), 1);
     lua_setglobal(rig.box.lua_ui()->state(), "before_the_camp");
 
+    const auto has_private_line = [&] {
+        return std::ranges::any_of(rig.box.streamer()->chat_ring(), [](const auto& line) {
+            return line.event.text == "private before camp";
+        });
+    };
+    rig.box.connection()->show_chat("private before camp", 15);
+    rig.step();
+    REQUIRE(has_private_line());
     if (!shown) {
         rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::None));
         rig.step();
         REQUIRE_FALSE(rig.box.attached());
+        CHECK(has_private_line());
     }
     // The zone logs the character out to character select: the box takes it as a camp's end (camped_out() is 0). Not
     // /camp: without the game's files the empty character sheet stands the camper up (the management test above).
     rig.server.zone.send_reliable(net::AppPacket(net::kOpLogoutPlayer));
     REQUIRE(rig.until_status(BoxWindowState::CharacterSelect));
     CHECK_FALSE(rig.box.attached());
+    CHECK_FALSE(has_private_line());
     CHECK(detach_requests == (shown ? 1 : 0)); // (a display that does not show it is asked nothing)
 
     // A Lua UI of its own for the new UiApi. Required: a frame of the old one would use freed memory.
@@ -2183,7 +2193,7 @@ TEST_CASE("box: a camp detaches it and makes the display's UI again with the sto
     // In the world again it attaches as before, over the new windows.
     net::box::Header h;
     h.sequence = 1;
-    rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::EnterCharacter, "Gennro"}));
+    rig.box.stream_request(net::box::encode_command(h, {net::box::CommandKind::EnterCharacter, "gEnNrO"}));
     REQUIRE(rig.until([&] { return rig.box.status().state == BoxWindowState::InWorld && rig.box.body().ready(); }));
     CHECK_FALSE(rig.box.attached()); // (not by itself)
     attach();

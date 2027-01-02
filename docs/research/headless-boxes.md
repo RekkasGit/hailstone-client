@@ -591,7 +591,8 @@ zone (a target picked from the last zone's spawns would name what is gone), and 
 
 ### Character select and switching characters
 
-When a box camps to character select its zone session ends. The display marks that box's copy invalid, as after a
+When a box camps to character select its zone session ends. The box clears its recent chat and report history
+at that point. Detaching and reattaching during the same session keeps the recent chat. The display marks that box's copy invalid, as after a
 crash, and shows the character select state the box reports in its status (`characterSelect`, as box sets do). When
 the box enters a character, its zone-in burst builds a fresh copy by the same path as any zone change or resync.
 

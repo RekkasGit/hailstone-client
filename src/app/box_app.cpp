@@ -2349,6 +2349,9 @@ void BoxLogin::start_connection(const net::WorldTicket& ticket) {
             streamer_->request_detach();
             set_watch(net::box::Watch::Copy);
         }
+        if (streamer_) streamer_->clear_chat();
+        chat_view_.lines.clear(); // /report must not include the previous character's messages
+        ++chat_view_.revision;
         generation_base_ = zone_generation() + 1; // (the stream's generations go on rising)
         body_.actions().save_character(); // (the next character's hot buttons load at its zone-in)
         body_.reset(); // its hooks and its player (which reads the connection's spell table)
