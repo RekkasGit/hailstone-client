@@ -231,6 +231,10 @@ public:
     bool send_ui_input(std::span<const net::box::UiInputEvent> events);
     // The display's options the attached box's windows watch (net/box_stream.h DisplayOptions).
     bool send_display_options(std::span<const net::box::DisplayOption> options);
+    // This window's measured frame rate (ClientApp's perf_ui_), for the attached box's windows that show one: at most
+    // every kDisplayRateEvery, at once after an attach. False: not sent.
+    bool send_display_rate(const net::box::DisplayRate& rate, Clock::time_point now);
+    static constexpr std::chrono::milliseconds kDisplayRateEvery{500};
 
     // Every box's latest own state, by epoch.
     std::map<net::box::Epoch, net::box::OwnState> own_states() const;
@@ -261,6 +265,7 @@ private:
     bool ui_setup_sent_ = false;               // to the attached box since its copy came or the setup changed
     std::optional<Clock::time_point> ui_asked_; // the frame asked for and not yet come
     std::uint64_t ui_answers_ = 0;             // the remote UI's frames and refusals when it was asked
+    std::optional<Clock::time_point> rate_sent_; // send_display_rate's last, to the box attached now
     std::vector<net::ChatEvent> chat_;
 };
 

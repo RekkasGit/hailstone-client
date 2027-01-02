@@ -1622,6 +1622,7 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         if (m->watch != net::box::Watch::Attached) {
             body_.release_display(); // (a detach: the body is the box's again)
             forget_display_ui();     // (an attach again starts whole)
+            forget_display_rate();
             if (imgui_) {
                 // The display's keys and buttons held on the box's windows let go, its mouse gone.
                 const BoxImGui scope(imgui_);
@@ -1649,6 +1650,11 @@ void BoxLogin::stream_request(std::span<const std::byte> bytes) {
         for (const auto& o : m->display_options)
             if (o.value) (void)take_connection_option(body_.config(), conn_.get(), o.name, *o.value);
         core::ui_revision::bump(core::ui_revision::Source::Ui);
+    } else if (m->header.kind == net::box::Kind::DisplayRate && m->display_rate) {
+        // The display's frame rate, for the windows that show it (hs.GetNetworkStats): a box presents no frames.
+        if (!attached()) return;
+        ui_host_.real_fps = m->display_rate->fps;
+        ui_host_.real_frame_ms = m->display_rate->frame_ms;
     } else if (m->header.kind == net::box::Kind::UiInput) {
         // The display's mouse and keys on the box's windows (step 4), for the next frame: attached only.
         if (!attached() || !lua_ui_ || !imgui_) return;
@@ -1929,7 +1935,10 @@ void BoxLogin::display_changed() {
     last_motion_ = 0;
     body_.release_display();
     forget_display_ui();
+    forget_display_rate();
 }
+
+void BoxLogin::forget_display_rate() { ui_host_.real_fps = ui_host_.real_frame_ms = 0.0f; }
 
 BoxLogin::PossessionsKey BoxLogin::possessions_key() const {
     PossessionsKey k;

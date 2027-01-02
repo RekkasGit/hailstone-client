@@ -374,6 +374,7 @@ private:
     // go, then the frame, a change from the one the display holds (ui_have_) or whole.
     void send_ui_frame();
     void forget_display_ui(); // a display that holds none of it: everything whole at the next frame
+    void forget_display_rate(); // no display: its frame rate not known (the windows show a dash)
     bool send_display_request(const net::box::DisplayRequest& request); // (to the attached display)
     // /keypress (AutomationEnv::keypress): a key command by name, tapped (0), held (1) or let go (2); false for a name
     // that is no key command. The movement keys go to the body's controls; any other acts on its press.

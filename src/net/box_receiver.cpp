@@ -116,6 +116,7 @@ StreamReceiver::Result StreamReceiver::receive(std::span<const std::byte> bytes,
     case Kind::UiFrameRequest:
     case Kind::UiInput:
     case Kind::DisplayOptions:
+    case Kind::DisplayRate:
     case Kind::AttachRequest: break; // (none reaches here: the requests and the display's kinds return above)
     }
     return r;

@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
+#include <limits>
 #include <optional>
 #include <random>
 #include <span>
@@ -403,6 +404,24 @@ TEST_CASE("Box stream: a box's request of its display, and the display's options
     CHECK(m->display_options == options);
     for (std::size_t n = box::kHeaderSize; n < bytes.size(); ++n)
         CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+}
+
+TEST_CASE("Box stream: the display's frame rate round trips; a negative or non-finite one is refused") {
+    const box::DisplayRate rate{90.0f, 11.1f};
+    const auto bytes = box::encode_display_rate(header(), rate);
+    const auto m = box::parse_box_message(bytes);
+    REQUIRE(m);
+    CHECK(m->header.kind == box::Kind::DisplayRate);
+    CHECK(box::from_display(box::Kind::DisplayRate));
+    REQUIRE(m->display_rate);
+    CHECK(*m->display_rate == rate);
+    for (std::size_t n = box::kHeaderSize; n < bytes.size(); ++n)
+        CHECK_FALSE(box::parse_box_message(std::span(bytes).first(n)));
+    CHECK(box::parse_box_message(box::encode_display_rate(header(), {})));
+    for (const float bad : {-1.0f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        CHECK_FALSE(box::parse_box_message(box::encode_display_rate(header(), {bad, 11.1f})));
+        CHECK_FALSE(box::parse_box_message(box::encode_display_rate(header(), {90.0f, bad})));
+    }
 }
 
 TEST_CASE("Box stream: a large texture goes in parts of whole rows, the first making it") {

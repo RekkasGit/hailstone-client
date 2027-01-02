@@ -559,6 +559,7 @@ net::box::UiSetup ClientApp::box_ui_setup() const {
 
 void ClientApp::update_box_windows(Clock::time_point now) {
     if (!box_shown_taken_) return;
+    (void)box_copies_->send_display_rate({perf_ui_.real_fps(), perf_ui_.real_frame_ms()}, now);
     // The display's UI, told again when the pack, the fonts or the screen changed (the box draws for it).
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     BoxUiKey ui_key{ui_name_, ui::ui_font_revision(), size.x, size.y};

@@ -43,8 +43,6 @@ display server_management          the server management window
 display server_management_addon_tlos the server management window
 display server_management_available the server management window
 display collect_upscaler_ui_contributions the video options
-display real_fps                   the frame rate readout (the display's frames)
-display real_frame_ms              the frame rate readout (the display's frames)
 display model_for                  the display's 3D models (no UI reader)
 # The display's views of the world (Map, Zone Guide, Find): app/box_windows.h kDisplayPackWindows.
 display maps_dir                   the map

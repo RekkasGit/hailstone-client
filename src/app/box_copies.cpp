@@ -431,6 +431,7 @@ void BoxCopies::attach(std::optional<net::box::Epoch> epoch) {
     chat_.clear();
     ui_setup_sent_ = false; // (the next attached box hears the display's UI when its copy comes)
     ui_asked_.reset();
+    rate_sent_.reset(); // (and its frame rate at once)
     {
         std::lock_guard g(worker_->mutex);
         worker_->attach_in = epoch;
@@ -534,6 +535,15 @@ bool BoxCopies::send_display_options(std::span<const net::box::DisplayOption> op
         const std::size_t n = std::min(net::box::kMaxDisplayOptions, options.size() - at);
         send_to_attached(net::box::encode_display_options(h, options.subspan(at, n)));
     }
+    return true;
+}
+
+bool BoxCopies::send_display_rate(const net::box::DisplayRate& rate, Clock::time_point now) {
+    if (!attached_box_ || !attached_ || (rate_sent_ && now - *rate_sent_ < kDisplayRateEvery)) return false;
+    rate_sent_ = now;
+    net::box::Header h;
+    h.epoch = *attached_box_;
+    send_to_attached(net::box::encode_display_rate(h, rate));
     return true;
 }
 

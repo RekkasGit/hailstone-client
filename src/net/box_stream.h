@@ -92,6 +92,9 @@ enum class Kind : std::uint16_t {
     // generation unused. The machine's options are the display's (it applies and saves them); the box's Options
     // window shows and changes them (DisplayRequest SetOption).
     DisplayOptions = 23,
+    // Display to box: how fast the display draws (DisplayRate below), at most every half second while attached, for the
+    // box's windows that show it: a box presents no frames. The header's sequence and zone generation unused.
+    DisplayRate = 24,
 };
 
 // What the display wants of a box (docs/research/headless-boxes.md, "The stream").
@@ -103,7 +106,7 @@ enum class Watch : std::uint8_t {
 // Display-to-box kinds, which the display's receiver never takes as part of a stream.
 inline bool from_display(Kind k) {
     return k == Kind::Resync || k == Kind::Watch || k == Kind::Command || k == Kind::Motion || k == Kind::UiSetup ||
-           k == Kind::UiFrameRequest || k == Kind::UiInput || k == Kind::DisplayOptions;
+           k == Kind::UiFrameRequest || k == Kind::UiInput || k == Kind::DisplayOptions || k == Kind::DisplayRate;
 }
 // Box-to-display requests, which are not part of the stream either: a receiver leaves them alone (no gap).
 inline bool box_request(Kind k) { return k == Kind::AttachRequest; }
@@ -421,6 +424,14 @@ struct DisplayRequest {
     bool operator==(const DisplayRequest&) const = default;
 };
 
+// The display's measured rate (Kind::DisplayRate): its real presents a second and the last one's interval; 0 before
+// they are measured. Neither is negative, infinite or NaN (such a message is refused).
+struct DisplayRate {
+    float fps = 0.0f;
+    float frame_ms = 0.0f;
+    bool operator==(const DisplayRate&) const = default;
+};
+
 struct Message {
     Header header;
     std::vector<StreamPacket> packets; // Kind::Packets, Kind::CatchupPart
@@ -442,6 +453,7 @@ struct Message {
     bool ui_settings_whole = false;                              // Kind::UiSettings: every setting, not changes
     std::optional<DisplayRequest> display_request;               // Kind::DisplayRequest
     std::vector<DisplayOption> display_options;                  // Kind::DisplayOptions
+    std::optional<DisplayRate> display_rate;                     // Kind::DisplayRate
 };
 
 // header.kind is set by each. A batch whose encoding would pass kMaxMessage is the caller's to split
@@ -484,6 +496,7 @@ std::vector<std::byte> encode_ui_settings(Header header, bool whole,
 std::vector<std::byte> encode_display_request(Header header, const DisplayRequest& request);
 // Options past kMaxDisplayOptions, and choices past kMaxOptionChoices, are left out.
 std::vector<std::byte> encode_display_options(Header header, std::span<const DisplayOption> options);
+std::vector<std::byte> encode_display_rate(Header header, const DisplayRate& rate);
 // Events past kMaxUiInputEvents are left out.
 std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events);
 // A texture's whole pixels (Create, or an Update of rectangle x, y, w, h) as parts of whole rows of at most

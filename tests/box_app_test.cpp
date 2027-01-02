@@ -594,6 +594,32 @@ TEST_CASE("box: the display moves the body: the box takes its motion, reports it
     CHECK_FALSE(rig.box.own_state().box_moves); // (no /nav, /stick or /follow on)
 }
 
+TEST_CASE("box: the attached display's frame rate is the box's windows'; none once it lets go") {
+    BoxRig rig("Gennro");
+    rig.box.set_stream_sink([](std::vector<std::byte>) {});
+    rig.box.start();
+    REQUIRE(rig.until_status(BoxWindowState::InWorld));
+    const auto rate = net::box::encode_display_rate({}, {90.0f, 11.0f});
+    // Not attached: not taken.
+    rig.box.stream_request(rate);
+    CHECK(rig.box.ui_host().real_fps == 0.0f);
+    const auto attach = [&] {
+        rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Attached));
+        REQUIRE(rig.box.attached());
+        rig.box.stream_request(rate);
+        CHECK(rig.box.ui_host().real_fps == doctest::Approx(90.0f));
+        CHECK(rig.box.ui_host().real_frame_ms == doctest::Approx(11.0f));
+    };
+    attach();
+    rig.box.stream_request(net::box::encode_watch({}, net::box::Watch::Copy));
+    CHECK(rig.box.ui_host().real_fps == 0.0f);
+    CHECK(rig.box.ui_host().real_frame_ms == 0.0f);
+    attach();
+    rig.box.display_changed();
+    CHECK(rig.box.ui_host().real_fps == 0.0f);
+    CHECK(rig.box.ui_host().real_frame_ms == 0.0f);
+}
+
 TEST_CASE("box: a mount is ridden without actors, whoever moves the body, and /dismount gets off") {
     constexpr std::uint32_t kMount = 103, kSummonSpell = 1130, kSummonSlot = 2;
     constexpr std::uint8_t kLevel = 60;

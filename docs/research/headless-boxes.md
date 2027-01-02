@@ -1693,6 +1693,8 @@ Measurements are made in the step whose decision they inform, not before any cod
        tick links rider and mount. `BoxBody::follow_controlled` keeps the riding state and the body's size before each
        step, the display's too. While the display moves the body the room test is the display's copy's.
      - Open: a copy that finds no room to mount cannot tell the box, which stays mounted.
+     - `DisplayRate` (kind 24, display to box): the window's frame rate, at most every 500 ms while attached, for the
+       box's windows that show one; the box forgets it on a detach.
      - Not checked: the box's movers keeping the body (the mock has no group to /follow), boats while the display moves
        the body.
    - 4e, the UI windows' actions. In part: spawn clicks and the ground's drop are built (`WorldClick`, "World

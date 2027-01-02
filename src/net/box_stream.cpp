@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <limits>
 #include <stdexcept>
 
@@ -564,6 +565,15 @@ std::vector<std::byte> encode_display_options(Header header, std::span<const Dis
     return w.take();
 }
 
+std::vector<std::byte> encode_display_rate(Header header, const DisplayRate& rate) {
+    header.kind = Kind::DisplayRate;
+    ByteWriter w;
+    put_header(w, header);
+    w.f32(rate.fps);
+    w.f32(rate.frame_ms);
+    return w.take();
+}
+
 std::vector<std::byte> encode_ui_input(Header header, std::span<const UiInputEvent> events) {
     header.kind = Kind::UiInput;
     ByteWriter w;
@@ -936,6 +946,14 @@ std::optional<Message> parse_box_message(std::span<const std::byte> bytes) {
                 }
                 m.display_options.push_back(std::move(o));
             }
+        } else if (kind == static_cast<std::uint16_t>(Kind::DisplayRate)) {
+            h.kind = Kind::DisplayRate;
+            DisplayRate rate;
+            rate.fps = r.f32();
+            rate.frame_ms = r.f32();
+            for (const float v : {rate.fps, rate.frame_ms})
+                if (!std::isfinite(v) || v < 0.0f) return std::nullopt;
+            m.display_rate = rate;
         } else if (kind == static_cast<std::uint16_t>(Kind::UiNames)) {
             h.kind = Kind::UiNames;
             const auto n = r.le<std::uint16_t>();
