@@ -252,13 +252,14 @@ std::array<int, 4> map_label_rect(unsigned anchor, int x, int y, int w, int h) {
 // ---------------------------------------------------------------- zoom and extents
 
 void MapView::set_zone_extents(int lo_x, int hi_x, int lo_y, int hi_y) {
-    int width = std::abs(hi_x - lo_x);
+    const auto span = std::abs(static_cast<long long>(hi_x) - lo_x);
+    const int width = static_cast<int>(std::clamp<long long>(span, 1, INT_MAX));
     if (zoom == 0.0f) {
         range = 200;
         zoom = static_cast<float>(width) * 0.005f;
     } else if (zoom != 1.0f) {
         // Keep the range: the units across the view stay as they were.
-        float shown = std::fabs(max_x - min_x) / zoom;
+        float shown = std::max(1.0f, std::fabs(max_x - min_x)) / zoom;
         float w = static_cast<float>(width);
         if (w <= shown) {
             range = width;
@@ -279,11 +280,11 @@ void MapView::set_zone_extents(int lo_x, int hi_x, int lo_y, int hi_y) {
 
 void MapView::set_zoom(float z) {
     zoom = z;
-    float width = std::fabs(max_x - min_x);
-    if (z == 1.0f || z == 0.0f) {
-        range = ftol(width);
-    } else {
-        range = ftol(width / z);
+    float width = std::max(1.0f, std::fabs(max_x - min_x));
+    // A full-width integer map can span more than INT_MAX units, even at normal zoom.
+    const float shown = z == 0.0f ? width : width / z;
+    range = shown >= static_cast<float>(INT_MAX) ? INT_MAX : ftol(shown);
+    if (z != 1.0f && z != 0.0f) {
         if (range < 5) {
             range = 5;
             zoom = width * 0.2f;
@@ -538,7 +539,8 @@ MapLabel* MapView::label_by_id(int id) {
 
 void MapView::precalc(const std::optional<glm::vec2>& player, const std::optional<glm::vec4>& label_box,
                       const std::optional<glm::vec4>& find_box) {
-    float w = max_x - min_x, h = max_y - min_y;
+    const float w = std::max(1.0f, std::fabs(max_x - min_x));
+    const float h = std::max(1.0f, std::fabs(max_y - min_y));
     scale_x = 472.0f / w;
     scale_y = 360.0f / h;
     scale_diff_x = scale_diff_y = 0.0f;
@@ -596,6 +598,7 @@ glm::vec2 MapView::world_coordinates(float px, float py, float cw, float ch) con
         x -= cw * 0.5f;
         y -= ch * 0.5f;
     }
+    if (scale_x == 0 || scale_y == 0 || zoom == 0) return {}; // no projection yet
     x /= scale_x;
     y /= scale_y;
     if (zoom != 1.0f) {
@@ -724,7 +727,7 @@ void MapView::zoom_to_fit(float lo_y, float hi_y, float lo_x, float hi_x, bool f
         float z = zoom / (f / out);
         set_zoom(z < 1.0f ? 1.0f : z);
     } else if (f < in) {
-        float z = zoom / (f / in);
+        float z = f > 0 ? zoom / (f / in) : most;
         set_zoom(most < z ? most : z);
     }
 }

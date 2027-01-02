@@ -28,7 +28,14 @@ float smooth(float a, float b, float x) {
 }
 } // namespace
 
-std::uint32_t lawn_lod_blades(std::size_t k, LawnDensity density) {
+float lawn_snowed(float snow) { return smooth(0.1f, 0.5f, snow); }
+
+float lawn_snow_lies(glm::vec2 slope) {
+    return smooth(0.55f, 0.9f, 1.0f / std::sqrt(1.0f + slope.x * slope.x + slope.y * slope.y));
+}
+
+// lawn_lod_blades without snow.
+static std::uint32_t bare_lod_blades(std::size_t k, LawnDensity density) {
     if (k >= kLawnLods.size()) return 0;
     const auto blades = [k](float share, float least) {
         share = std::isnan(share) ? 1.0f : std::clamp(share, least, kMaxGrassDensity);
@@ -37,13 +44,25 @@ std::uint32_t lawn_lod_blades(std::size_t k, LawnDensity density) {
         return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(n)));
     };
     if (k == 0) return blades(density.full, kMinGrassDensity);
-    return std::min(lawn_lod_blades(0, density), blades(density.far_off, 0.0f));
+    return std::min(bare_lod_blades(0, density), blades(density.far_off, 0.0f));
 }
 
-// lawn_shape.glsl's lawn_standing (the push block's counts are lawn_lod_blades').
+float lawn_lod_count(std::size_t k, LawnDensity density) {
+    const auto bare = static_cast<float>(bare_lod_blades(k, density));
+    if (!(density.snowed > 0.0f) || bare <= 0.0f) return bare;
+    std::uint32_t far_off = bare_lod_blades(1, density);
+    if (far_off == 0) far_off = std::min(bare_lod_blades(0, density), kLawnLods[1].blades);
+    const float even = std::max(static_cast<float>(far_off) * kSnowGrassDensity, 1.0f);
+    return std::lerp(bare, even, std::min(density.snowed, 1.0f));
+}
+
+std::uint32_t lawn_lod_blades(std::size_t k, LawnDensity density) {
+    return static_cast<std::uint32_t>(std::ceil(lawn_lod_count(k, density)));
+}
+
+// lawn_shape.glsl's lawn_standing (the push block's counts are lawn_lod_count's).
 float lawn_blades(float d, LawnDensity density) {
-    const auto n0 = static_cast<float>(lawn_lod_blades(0, density)), n1 = static_cast<float>(lawn_lod_blades(1, density)),
-               n2 = static_cast<float>(lawn_lod_blades(2, density));
+    const float n0 = lawn_lod_count(0, density), n1 = lawn_lod_count(1, density), n2 = lawn_lod_count(2, density);
     if (!(d > kLawnFull)) return n0;
     if (d <= kLawnNear) return n0 + (n1 - n0) * smooth(kLawnFull, kLawnNear, d);
     if (d <= kLawnMid) return n1 + (n2 - n1) * smooth(kLawnNear, kLawnMid, d);
@@ -56,7 +75,7 @@ float lawn_length(float d, float full, float far_off) {
 
 float lawn_blade_width(float d, LawnDensity density) {
     // lawn_shape.glsl's lawn_widening, line for line.
-    const float full = static_cast<float>(lawn_lod_blades(0, density)), shown = lawn_blades(d, density);
+    const float full = lawn_lod_count(0, density), shown = lawn_blades(d, density);
     const float usual_full = static_cast<float>(kLawnLods[0].blades), usual = lawn_blades(d);
     return kLawnBladeWidth * std::sqrt(std::min(full / std::max(shown, 1.0f), usual_full / usual));
 }

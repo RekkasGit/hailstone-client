@@ -1,4 +1,4 @@
-// An adventure recruiter's Request (net/game_connection_adventure.cpp): Send_OP_AdventureRequest @0x4209f0 refuses a
+// An adventure recruiter's Request (connection/game_connection_adventure.cpp): Send_OP_AdventureRequest @0x4209f0 refuses a
 // player in no group or a group of one, or in a raid or group they do not lead, with its own line in the window; a
 // server extension's solo_adventure switch (game/server_ext.h) lets a player with no group ask.
 #include <doctest/doctest.h>

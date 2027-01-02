@@ -6,7 +6,7 @@
 #include <cstdint>
 
 #include "assets/character.h"
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/spawn_animation.h" // game::kBaseStyleColumn
 #include "game/spell_book.h"      // game::kStandDead
 #include "render/actor_layers.h"

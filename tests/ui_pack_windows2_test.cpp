@@ -3872,6 +3872,9 @@ TEST_CASE("UI packs: the Lua Scripts window and hs.Scripts*: list, run, pause, s
                                              "#info.folders") == "1 loop 0");
             CHECK(s.lua.run_for_test("plugin:x", "local l, info = hs.Scripts() return #l .. ' ' .. #info.folders") ==
                   "0 0");
+            s.lua.set_folders({{"script:loop", dir / "pf" / "a"}, {"plugin:loop", dir / "pf" / "b"}});
+            CHECK(s.lua.run_for_test("script:loop", "return hs.Scripts()[1].name") == "loop");
+            CHECK(s.lua.run_for_test("plugin:loop", "return #hs.Scripts()") == "0");
             run("local l, info = hs.Scripts(); assert(#l == 2 and #info.folders >= 1)"); // the pack: all, as before
             run("assert(hs.ScriptRun('loop', 'a \\\"b c\\\"'))");
             CHECK(scripts.running("loop"));

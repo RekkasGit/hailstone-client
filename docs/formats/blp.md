@@ -3,7 +3,7 @@
 BLP is the texture format of M2 and WMO models ([m2-models.md](../m2-models.md)). Hailstone reads version 2, the
 `BLP2` files, into the engine's own images ([src/assets/blp/blp.h](../../src/assets/blp/blp.h)). The M2
 extension registers the decoder with `decode_texture` ([extensions.md](../extensions.md) "Hooks"), so a BLP
-decodes wherever a texture does.
+decodes wherever a texture does. The top mip level is limited to 67,108,864 texels (8192 × 8192).
 
 Sources: the community's BLP documentation, as format knowledge only ([THIRD_PARTY.md](../../THIRD_PARTY.md)),
 checked against the BLP files of a reference data folder.

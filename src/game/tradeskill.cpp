@@ -188,6 +188,7 @@ void for_each_carried(const Inventory& inv, F&& f) {
         const net::Item* top = inv.at(net::ItemSlot::possessions(s));
         if (!top) continue;
         f(net::ItemSlot::possessions(s), *top);
+        if (!top->is_bag()) continue; // contents on equipment are socketed augments
         for (const net::BagItem& b : top->contents)
             f(net::ItemSlot::possessions(s, static_cast<std::int16_t>(b.index)), b.item);
     }

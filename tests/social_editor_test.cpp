@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <format>
 #include <string>
@@ -16,15 +17,42 @@
 #include "app/actions_ui.h"
 #include "app/lua_ui.h"
 #include "core/config.h"
+#include "core/file_writer.h"
 #include "core/game_dir.h"
 #include "game/hot_button_press.h"
 #include "game/hotbuttons.h"
 #include "game/lua_social.h"
 #include "mq/lua_mq.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;
+
+TEST_CASE("Lua social files: a display cannot remove or replace the box's saved buttons") {
+    test::ScratchDir dir("social_box");
+    const auto folder = dir.path() / "socials";
+    auto store = std::make_unique<game::HotButtonStore>();
+    for (int i : {0, 1}) {
+        auto& social = store->social(i);
+        social.name = "Original";
+        social.lua.press = "return 1";
+    }
+    REQUIRE(store->save_lua(folder));
+    store->social(0) = {};
+    store->social(1).lua.press = "return 2";
+    auto& writer = core::file_writer();
+    writer.set_read_only_folder(dir.path());
+    const bool accepted = store->save_lua(folder);
+    writer.set_read_only_folder({});
+    CHECK_FALSE(accepted);
+    store->load_lua(folder);
+    CHECK(store->social(0).lua.press == "return 1");
+    CHECK(store->social(1).lua.press == "return 1");
+    store->social(0) = {};
+    REQUIRE(store->save_lua(folder));
+    store->load_lua(folder);
+    CHECK_FALSE(store->social(0).is_lua());
+}
 
 namespace {
 

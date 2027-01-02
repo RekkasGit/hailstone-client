@@ -852,12 +852,12 @@ void unretain(WldFile::Deferred& state) {
 }
 
 // Releases the least recently released payloads until the set is within its budget.
-void trim_retained() {
+void trim_retained(bool release_all = false) {
     auto& set = retained_set();
     std::vector<std::pair<std::shared_ptr<WldFile::Deferred>, std::uint64_t>> victims;
     {
         std::lock_guard lock(set.mutex);
-        while (set.total > set.budget && !set.nodes.empty()) {
+        while ((release_all || set.total > set.budget) && !set.nodes.empty()) {
             RetainedNode& n = set.nodes.back();
             n.raw->retained = false;
             set.total -= n.bytes;
@@ -898,19 +898,7 @@ std::size_t WldFile::retained_total() {
     return set.total;
 }
 
-void WldFile::release_retained() {
-    std::size_t budget = 0;
-    {
-        auto& set = retained_set();
-        std::lock_guard lock(set.mutex);
-        budget = set.budget;
-        set.budget = 0;
-    }
-    trim_retained();
-    auto& set = retained_set();
-    std::lock_guard lock(set.mutex);
-    set.budget = budget;
-}
+void WldFile::release_retained() { trim_retained(true); }
 
 thread_local WldFile::ReadScope* WldFile::ReadScope::current_ = nullptr;
 

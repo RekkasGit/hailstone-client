@@ -20,6 +20,7 @@
 #include "game/doors.h"
 #include "game/world_state.h"
 #include "nav/zone_nav.h"
+#include "platform/local_time.h"
 
 namespace hailstone::app {
 
@@ -863,7 +864,8 @@ void Navigator::trace_frame(const Frame& f, const nav::SteerOutput& out) {
     const auto wall = std::chrono::system_clock::now();
     const std::time_t tt = std::chrono::system_clock::to_time_t(wall);
     char clock[16] = "?";
-    if (const std::tm* tm = std::localtime(&tt)) std::strftime(clock, sizeof clock, "%H:%M:%S", tm);
+    const auto tm = platform::local_time(tt);
+    if (tm && !std::strftime(clock, sizeof clock, "%H:%M:%S", &*tm)) clock[0] = 0;
     const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(wall.time_since_epoch()).count() % 1000;
     std::string line = std::format(
         "afollow trace: {}.{:03} t={:.3f} {} feet=({:.1f}, {:.1f}, {:.1f}) v=({:.2f}, {:.2f}, {:.2f}) swim={:d} "

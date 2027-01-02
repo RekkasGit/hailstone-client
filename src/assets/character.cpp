@@ -40,8 +40,8 @@
 #include "core/log.h"
 #include "core/profile.h"
 #include "core/worker_pool.h"
-#include "game/appearance_data.h"
-#include "game/race_models.h"
+#include "assets/appearance_data.h"
+#include "assets/race_models.h"
 
 namespace hailstone::assets {
 
@@ -911,6 +911,17 @@ std::vector<std::string> zone_character_archives(const GameDir& game, std::strin
             if (f.size() < 2 || f[1].empty()) continue;
             if (!chr_txt_entry_is_s3d(game, f[0], f[1])) continue; // EQG
             add(lower(f[1]) + ".s3d");
+        }
+    }
+    if (auto data = game.read(zone + "_assets.txt")) {
+        for (auto line : text_lines(*data)) {
+            while (!line.empty() && (line.back() == ' ' || line.back() == '\t')) line.pop_back();
+            std::string file = lower(line);
+            if (file.empty() || file.find('/') != std::string::npos || file.find('\\') != std::string::npos ||
+                file.find("..") != std::string::npos)
+                continue;
+            if (file.find('.') == std::string::npos) file += ".s3d";
+            if (file.ends_with(".s3d")) add(file);
         }
     }
     return out;

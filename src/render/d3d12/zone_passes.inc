@@ -526,12 +526,12 @@ void Renderer::draw_lamps(const Slot& slot, const Effects& effects, LampRead* re
         }
     }
     if (actors_ && actors_->lamp_face_count && actor_pipelines_.lamp) {
-        bind_actors(slot, false);
+        bind_actors(slot.models, false);
         for (UINT i = 0; i < actors_->lamp_face_count; ++i) {
             const auto& f = actors_->lamp_faces[i];
             if (f.cube >= lamp_cubes_ || !f.parts.count) continue;
             face_target(f.cube, f.face);
-            draw_actor_parts(slot, f.parts, actor_pipelines_.lamp.Get(), false, true, 1);
+            draw_actor_parts(slot.models, f.parts, actor_pipelines_.lamp.Get(), false, true, 1);
         }
     }
     // The cache the host asked to read, as it stands now (rhi::LampRead).

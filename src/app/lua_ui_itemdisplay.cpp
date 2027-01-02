@@ -29,7 +29,7 @@
 #include "game/mechanics/character.h"
 #include "game/server_ext.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/evolving_packets.h"
 #include "ui/lua/lua_host.h"
 

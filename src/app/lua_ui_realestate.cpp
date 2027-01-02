@@ -1,6 +1,6 @@
 // The real estate windows (CRealEstatePurchaseWnd, CRealEstateManageWnd, CRealEstateItemsWnd,
 // CRealEstateNeighborhoodWnd, CRealEstatePlotSearchWnd) over the connection's real estate state
-// (net/game_connection_real_estate.cpp, game/real_estate.h). What each shows and sends follows the original's
+// (connection/game_connection_real_estate.cpp, game/real_estate.h). What each shows and sends follows the original's
 // functions named below; the packs draw them
 // (ui/<pack>/realestate*.lua). Child ids are this client's, the windows being the packs' own.
 
@@ -22,7 +22,7 @@
 #include "game/inventory.h"
 #include "game/merchant.h"
 #include "game/quantity_dialog.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

@@ -8,8 +8,7 @@ into `tools/checks.sh`, not into the workflow alone.
 - `core-names`: `tools/check_core_names.py` checks that the client's sources name no server outside comments. Lua
   long strings and C++ raw strings count as code, and Objective-C++ and the ini, JSON and text files under those
   folders are scanned too.
-  - The old names pass only in their own spellings (`nmsc`, `NMSC_`,
-    `nms-client`), so `NMSChat`, `kNmsCombatOp`, `HSNMS_OP` or `kHSNMSFlag` fails (tests/server_tools_test.cpp).
+  - Old window identifiers and environment prefixes fail this check too (tests/server_tools_test.cpp).
   - A digit separator (`1'000`) opens no character literal, so a comment after it is still one.
   - The build files and `tools/` are not scanned: `CMakeLists.txt` names the NMS plugin's clone on purpose
     (`plugins/nms`, `HAILSTONE_NMS_*`), to build and test it beside the client.
@@ -19,11 +18,10 @@ into `tools/checks.sh`, not into the workflow alone.
     and that file decides every RoF2 opcode (a headless box's forwarding table, docs/research/headless-boxes.md).
 - `layers`: four debt checks, each with its list, and their Python tests (`tests/test_debt_checks.py`,
   `tests/test_check_comment_paths.py`, `tests/test_check_unused_functions.py`).
-  - `tools/check_layers.py`: no source under `src/` includes a header from a higher row of the layers
-    (docs/plan.md "Architecture"). Comments do not count. The upward includes made before the check are listed in
-    `tools/data/layer_exceptions.txt`, `<file> <header>` per line. An include not listed fails, and so does a listed
-    one that is gone: a fix removes its line (`tools/check_layers.py --update` removes every such line and never adds
-    one). A new folder under `src/` fails until it is given a row.
+  - `tools/check_layers.py` checks every source folder against the [layer order](plan.md#2-architecture).
+    Upward includes and unclassified folders fail. The regression tests require the exception list to stay empty.
+  - `tests/test_local_time.py` checks that local calendar conversions outside `src/platform/` use
+    `platform::local_time`, which gives each caller a separate result and reports out-of-range times.
   - `tools/check_path_strings.py`: `path::string()` and `generic_string()` throw on Windows for a character the ANSI
     code page lacks (`core/path_utf8.h`). The calls already there are counted per file in
     `tools/data/path_string_counts.txt`. A file with more fails, and a file with fewer fails until its count is

@@ -20,6 +20,7 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
+#include "assets/eqg_character.h"
 #include "core/file_writer.h"
 #include "core/float_chars.h"
 #include "core/game_dir.h"
@@ -121,7 +122,7 @@ struct Channel {
 };
 
 bool read_channel(const cgltf_animation_sampler& s, int width, Channel& out) {
-    if (!s.input || !s.output) return false;
+    if (!s.input || !s.output || s.input->count > eqg_character::kMaxModelPoses) return false;
     out.width = width;
     out.interpolation = s.interpolation;
     out.times.resize(s.input->count);
@@ -137,8 +138,8 @@ bool read_channel(const cgltf_animation_sampler& s, int width, Channel& out) {
     for (float v : out.values)
         if (!std::isfinite(v)) return false;
     for (float v : out.times)
-        if (!std::isfinite(v)) return false;
-    return true;
+        if (!std::isfinite(v) || v < 0) return false;
+    return std::is_sorted(out.times.begin(), out.times.end());
 }
 
 // The channel's value at `t` seconds: held before the first key and after the last.
@@ -221,6 +222,9 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
     cgltf_data* raw = nullptr;
     if (cgltf_parse(&options, glb.data(), glb.size(), &raw) != cgltf_result_success) return refuse("not a glTF file");
     std::unique_ptr<cgltf_data, CgltfFree> data(raw);
+    if (data->file_type != cgltf_file_type_glb) return refuse("an animation pack needs a binary GLB");
+    for (cgltf_size i = 0; i < data->buffers_count; ++i)
+        if (data->buffers[i].uri) return refuse("a pack must embed its buffers in the GLB");
     if (cgltf_load_buffers(&options, data.get(), nullptr) != cgltf_result_success ||
         cgltf_validate(data.get()) != cgltf_result_success)
         return refuse("the glTF file's buffers do not load");
@@ -367,6 +371,8 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
         c.name = std::move(name);
     }
     // Reads the file, the model and what was worked out above; writes `to` alone.
+    // Workers share one pose budget. Refuse the file as a whole on exhaustion so worker order cannot pick clips.
+    std::atomic<std::uint64_t> poses{0};
     auto convert = [&](Conversion& to) {
         const cgltf_animation& anim = *to.animation;
         // Each node's rotation and translation channels.
@@ -409,9 +415,18 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
             clip.frame_ms = 100;
             clip.frame_count = 1;
         } else {
-            clip.frame_ms = std::max<std::uint32_t>(1, static_cast<std::uint32_t>(std::lround(step * 1000.0f)));
-            clip.frame_count = static_cast<std::uint32_t>(std::lround(end * 1000.0f / static_cast<float>(clip.frame_ms))) + 1;
+            const double ms = std::max(1.0, std::round(static_cast<double>(step) * 1000));
+            const double frames = std::round(static_cast<double>(end) * 1000 / ms) + 1;
+            if (ms > std::numeric_limits<std::uint32_t>::max() || frames > eqg_character::kMaxClipFrames ||
+                frames * ms > std::numeric_limits<std::uint32_t>::max()) {
+                to.skipped = "animation duration or frame count exceeds the limit";
+                return;
+            }
+            clip.frame_ms = static_cast<std::uint32_t>(ms);
+            clip.frame_count = static_cast<std::uint32_t>(frames);
         }
+        const auto count = std::uint64_t{clip.frame_count} * bones;
+        if (poses.fetch_add(count) + count > eqg_character::kMaxModelPoses) return;
         std::vector<std::vector<BonePose>> keys(bones, std::vector<BonePose>(clip.frame_count));
         std::vector<glm::mat4> local(nodes), world;
         std::vector<glm::mat4> full(bones);
@@ -473,6 +488,7 @@ PackClips read_pack_clips(std::span<const std::byte> glb, const CharacterModel& 
     // One at a time to a worker: a clip takes about a millisecond, and a frame may be waiting for the same workers.
     if (use_workers) core::parallel_for_nested(conversions.size(), 1, convert_range);
     else convert_range(0, conversions.size());
+    if (poses.load() > eqg_character::kMaxModelPoses) return refuse("pack exceeds the model pose budget");
     std::set<std::string> unknown_joints;
     bool logged_scale = false;
     for (Conversion& c : conversions) {

@@ -46,7 +46,7 @@ std::unique_ptr<Crowd> make_crowd(const Options& o, const assets::Zone& zone,
     auto crowd = std::make_unique<Crowd>();
     GameDir game_dir = open_game_dir(o.game_dir, o.classic_dir);
     crowd->actors = create(crowd->characters.library_for_zone(game_dir, o.zone));
-    // SetHeights' data as the connection reads it (net/game_connection.cpp): racedata.txt and moddat.ini.
+    // SetHeights' data as the connection reads it (connection/game_connection.cpp): racedata.txt and moddat.ini.
     auto text = [&](std::string_view file) {
         auto bytes = game_dir.read(file);
         return bytes ? std::string(reinterpret_cast<const char*>(bytes->data()), bytes->size()) : std::string();

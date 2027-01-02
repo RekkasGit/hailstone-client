@@ -33,7 +33,7 @@
 #include "game/mechanics/tables.h"
 #include "game/pet_buttons.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/pet_packets.h"
 #include "net/spell_packets.h"
 #include "platform/window.h"

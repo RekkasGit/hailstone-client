@@ -5,7 +5,7 @@
 
 #include <imgui.h>
 
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/local_time.h"
 
 namespace hailstone::app {

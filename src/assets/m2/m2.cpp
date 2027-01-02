@@ -621,6 +621,7 @@ void read_particles(std::span<const std::byte> data, M2Model& m, Decoding& d) {
         e.follow_speed2 = r.f32();
         e.follow_scale2 = r.f32();
         const Array spline = read_array(r, 12, data.size(), "particle spline");
+        d.spend(std::uint64_t{spline.count} * sizeof(glm::vec3));
         e.spline.resize(spline.count);
         ByteReader sr = reader_at(data, spline.offset);
         for (glm::vec3& p : e.spline) p = vec3(sr);
@@ -636,6 +637,7 @@ void read_particles(std::span<const std::byte> data, M2Model& m, Decoding& d) {
         b.position = vec3(r);
         for (auto* list : {&b.textures, &b.materials}) {
             const Array a = read_array(r, 2, data.size(), "ribbon textures");
+            d.spend(std::uint64_t{a.count} * sizeof(std::uint16_t));
             list->resize(a.count);
             ByteReader lr = reader_at(data, a.offset);
             for (auto& x : *list) x = lr.le<std::uint16_t>();

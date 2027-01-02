@@ -55,7 +55,7 @@
 #include "ui/lua/paint_tracking.h"
 #include "game/augments.h"
 #include "game/spell_display.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 #include "ui/ui_textures.h"
 

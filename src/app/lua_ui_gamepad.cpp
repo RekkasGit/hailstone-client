@@ -16,7 +16,7 @@
 #include "app/gamepad.h"
 #include "app/lua_ui.h"
 #include "core/lua_keep.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {
@@ -186,6 +186,7 @@ int SetBinding(lua_State* L) {
 }
 
 // hs.gamepad.setting(name): the gamepad.* number ("deadzone" or "gamepad.deadzone"; booleans 0 / 1), nil if none.
+// rumble_supported is read-only and reports the current pad's vibration capability.
 int Setting(lua_State* L) {
     Gamepad* g = pad(L);
     auto v = g ? g->setting(luaL_checkstring(L, 1)) : std::nullopt;
@@ -210,7 +211,7 @@ int SetSetting(lua_State* L) {
 }
 
 // ok = hs.gamepad.rumble(low, high, ms): strengths 0..1, ms at most Gamepad::kMaxRumbleMs; false without a pad,
-// rumble, with gamepad.rumble off, or for a NaN or infinite strength.
+// rumble, with gamepad.rumble off, or for a NaN or infinite strength. Nonpositive ms stops both motors.
 int Rumble(lua_State* L) {
     Gamepad* g = pad(L);
     const lua_Integer ms = std::clamp<lua_Integer>(luaL_optinteger(L, 3, 200), 0, Gamepad::kMaxRumbleMs);

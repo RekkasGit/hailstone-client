@@ -157,10 +157,6 @@ std::string race_name(std::uint32_t race_id) {
     return "Race " + std::to_string(race_id);
 }
 
-bool is_playable_race(std::uint32_t race_id) {
-    return (race_id >= 1 && race_id <= 12) || race_id == 128 || race_id == 130 || race_id == 330 || race_id == 522;
-}
-
 std::string stock_class_name(std::uint32_t class_id) {
     if (class_id >= 1 && class_id <= std::size(kClasses)) return std::string(kClasses[class_id - 1].name);
     if (class_id >= kGmClassFirst && class_id <= kGmClassLast)

@@ -13,7 +13,7 @@
 // An end of another resync id is ignored. Its spawns_sent and id_hash are compared with what the client counted and
 // what its table holds after the sweep; a mismatch is reported, never acted on.
 //
-// Pure bookkeeping: the connection (net/game_connection_resume.cpp) does the removals the sweep names.
+// Pure bookkeeping: the connection (connection/game_connection_resume.cpp) does the removals the sweep names.
 
 #include <chrono>
 #include <cstdint>

@@ -304,6 +304,7 @@ void MpqArchive::read_header_and_tables() {
         const std::uint64_t expected = std::uint64_t{block_count} * 2;
         if (hiblock_stored != 0 && hiblock_stored < expected)
             throw MpqError(where({}) + "a compressed hi-block table, which is not supported");
+        if (hiblock_pos > storage_size() - header_offset_) throw MpqError(where({}) + "invalid hi-block offset");
         hiblocks = copy(header_offset_ + hiblock_pos, expected);
     }
 

@@ -21,22 +21,20 @@ The steps are in `docs/plan.md` "Road to 1.0". This section maps items to steps;
 - [x] **Plugin ABI: declare `HAILSTONE_PLUGIN_ABI` stable.**
   - Make the last breaking change, if any, first.
   - Write down how it grows after 1.0: new functions at the end of the tables, no changed layouts.
-- [ ] **Remove the `nmsc` compatibility layer.**
+- [x] **Remove the `nmsc` compatibility layer.**
   - [x] Remove the old plugin headers, exports and loader fallback (docs/plugins.md).
-  - The `NMSC_*` environment variables (`core/env.h`) and CMake settings.
-  - The saved window names renamed at start (`core/old_ui_settings`).
-  - The rule about them in AGENTS.md.
+  - [x] Drop old environment and CMake aliases and startup window ID rewrites. See [migration steps](layout.md).
 - [x] Remove the client UI's old `eq` global. [Migrate existing files to `hs`](ui-api.md#data-and-actions).
-- [ ] **Remove the older builds' fallbacks.**
+- [x] **Remove the older builds' fallbacks.**
   - [x] Capture chat filters and colours once and read `chat.ini` over Hailstone's saved defaults.
-  - Unsorted character folders adopted per world (docs/layout.md).
+  - [x] Leave unsorted character folders untouched. See [moving old settings](layout.md).
 - [x] **Add-on safety** ("Add-ons" and "Code health").
   - Wrap the plugin functions and tables passed to pack functions.
   - The arming delay on the client's own consent prompt.
   - The pack's consent window guarded from before its first draw.
   - `server_file_destination` refusing `.so.N` as `make_addon.py` does.
-- [ ] Layer order: `net` and `assets` stop including `game/` headers ("Code health").
-- [ ] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
+- [x] Layer order: `net` and `assets` stop including `game/` headers ("Code health").
+- [x] Local-time calls outside `src/platform/` go through `platform::local_time` ("UI").
 
 ### 0.9, platforms and releases
 
@@ -679,7 +677,8 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     - [ ] Marks on the ground (footprints, ripples) and add-on geometry.
     - [x] The world's objects' and doors' full materials and wetness: they have had Vulkan's build, plan and
       object.frag, with the light grid, since `b0fcdf70` and `5295cdaf`; the gap table had not said so.
-    - [ ] First-person items' particles and glows; 3D item previews.
+    - [ ] First-person items' particles and glows.
+    - [x] 3D equipment, Marketplace and Armor Dye previews on Direct3D 12 and OpenGL.
     - [x] Nameplates hidden by depth, pixel by pixel, with Vulkan's `plate_depth` shaders (`rhi::kDepthTestsPlates`,
       docs/graphics.md "Name plates: hidden by geometry"). Checked in game.
     - [x] The fires in the water's planar reflection (Vulkan's `FireRenderer::draw_reflection`; the module's from
@@ -837,6 +836,9 @@ Fog, weather, sky, EQG surfaces, lighting and spell particles are a look-and-fee
     reports one its Options window set (kept for the run). The plugins' EQ menu entries in the box's menu are the box's
     plugins'. A pack-wide setting a box window sets goes to the display, which saves it (`SetPackSetting`). Box tests.
   - [ ] The forwarding table's opcodes still `unknown` (`tools/data/forwarding_rof2.txt`, 288 of 589): check each one's handler and make it `state`, `presentation`, `local` or `sent`. Unknown is forwarded and kept for the whole login, so each costs bandwidth and catch-up size, not correctness.
+- [ ] **A box saves its character's chat history** (docs/research/headless-boxes.md, "Which windows are the box's (decided 2026-12-20)"): nobody writes `chat_history.txt`
+  while a box plays the character. Settle first: the box's ring and the file overlap when a display shows it (each line
+  once), and a whole write at a camp must not cut a longer file to the box's 1000 lines.
 - [ ] A lock between Hailstone windows the client did not start (two copies opened by hand): each still has its own updater and add-on manager on the same `download/` and `addons/` files.
 - [ ] A release job in CI (packages, manifest, signature, upload).
 - [x] **Crash reports of release builds name functions:** release and nightly builds keep their debug information aside (`HAILSTONE_SEPARATE_SYMBOLS`, `release-symbols/<version>/<platform>/`), Linux reports carry the build ID, and `tools/symbolize_crash.py` names their frames (docs/hardening.md "Crash reports from release builds").
@@ -999,6 +1001,10 @@ The lists below name only what is still missing (checked against the registered 
 
 ## 3. UI
 
+- [x] [Controller vibration](gamepad.md#controller-vibration) in Modern and Gamepad, including per-event alerts and a test pulse.
+- [ ] Check physical vibration and controller handoff on DualShock 4, DualSense, Xbox, Steam Deck and ROG Ally devices (docs/unknowns.md "Controller vibration").
+- [x] Search chat history across tabs and jump to matching messages in Modern and Gamepad.
+
 - [x] **Keybinding Diagnostics** in both packs. Remap shared shortcuts and repair broken hotbuttons from Options, Help or `/keydiagnostics`.
 
 - [ ] Verify [Vulkan Streamer Mode](graphics.md#streamer-mode-vulkan-only) in OBS across login, zoning, resize,
@@ -1112,9 +1118,7 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] **Scripts' and plugins' pages, open.**
   - A public host name whose DNS answer is a private address is not refused (it would need the helper to check the address it connects to).
   - Whether CEF hands WebSocket handshakes to `OnBeforeResourceLoad` was not checked.
-- [ ] **The other local-time calls outside `src/platform/` go through `platform::local_time`.** Bug reports already do.
-  - `localtime_r` / `localtime_s` in `net/game_connection_social.cpp` and `mq/tlo_game.cpp`.
-  - `std::localtime`, which shares one buffer between threads, in several `app/lua_ui_*.cpp`, `market_ui.cpp`, `client_app_info.cpp` and `net/game_connection_market.cpp`.
+- [x] Local calendar calls outside `src/platform/` use `platform::local_time`. Checked by `tests/test_local_time.py`.
 
 ## Navigation (docs/navigation.md)
 - [x] Navigation meshes built from the zone's collision on worker threads, cached per server and zone; areas from the regions (water, lava, zone lines, PvP).
@@ -1130,10 +1134,10 @@ The lists below name only what is still missing (checked against the registered 
 - [ ] Walks across zones (`/travel <zone>`) over the zone lines and zone points.
 - [x] **The map's World view and zone finder** (docs/navigation.md "Zone atlas"; modern pack). Atlas pages zoomed and panned; zones searched by name; another zone's map; routes over the server script's zone links or the zone points learned per server; the exits on the map and "Walk there" through the next zone line. Not tried live.
 - [x] **The World view in the gamepad pack** (docs/gamepad.md "Map"): the atlas pages panned and zoomed with the pad, a cross picking regions and zones, a zone's map and its route, Find a zone on the keys. UI pack test with stand-in atlas pages; not tried live or with a real game folder's atlas.
+- [x] The minimap keeps showing your zone while you browse another zone's map in Modern and Gamepad.
 - [ ] **Zone atlas, open.**
   - Live against a server with the script and a stock one.
   - The route going on by itself after each zone (with `/travel`).
-  - While another zone's map is shown the minimap draws it too (they share the map state).
 - [x] `/stick` (distance, behind, id; the `Stick` TLO), the `LineOfSight` TLO and `Spawn.LineOfSight` (the abilities' own check). Not tried live.
 - [x] **The Find window** (Hailstone's, in place of FindLocationWnd; docs/navigation.md "Find"): the zone's merchants, bankers, guildmasters, other services and the findable list (OP_SendFindableNPCs), as the modern map's Find page and a gamepad window; search, kinds, target, the find path, NPC marks on the map. Not tried live.
 - [x] **Find: the guide path over the client's own mesh** (`app/guide_path.h`), found again as the player strays or the NPC moves; shared terrain support for both trail styles (`game/path_trail.h`). Not tried live.
@@ -1413,16 +1417,10 @@ The lists below name only what is still missing (checked against the registered 
   - Driver recovery during loading and repeated resets during a rebuild require hardware verification.
   - Driver restart times per vendor, and whether the external upscaler provider can be started again (its `create` is called once).
 
-- [ ] **The layer order does not hold for `net`, `assets` and `platform`: they include headers from above.**
-  - The documented order: `app` -> `game` / ... -> `assets` / `net` / `web` -> `core` / `platform` (docs/plan.md and AGENTS.md).
-  - In `net`: every `game_connection*.cpp` (GameConnection keeps the game state); the packet codecs `zone_packets.cpp` (`game/mechanics/remote_spawns.h`: the bit-packed positions), `spell_packets.h` (`game::mechanics::cast::Packet`), `task_packets.h` (`game::Task`), `training_packets.h` (`game::kTrainSkills`, `kTrainLanguages`), `aa_packets.h` (`game/alt_adv.h`) and `ability_packets.h` (`game/mechanics/abilities.h`).
-  - In `assets`: `wld_zone.cpp` (`game/zone_names.h`), `model_points.cpp` (`game/sine_table.h`); `eqg_character.cpp` (`game/mechanics/anim_select.h`, `game/race_models.h`); `character.cpp`, `character_parts.cpp` and `character_dress.cpp` (`game/appearance*.h`, `game/actor_look.h`, `game/race_models.h`).
-  - `net` also includes `plugin/` (`plugin/hooks.h` in `game_connection.cpp` and `game_connection_social.cpp`, `plugin/policy.h` in `game_connection.h` and `server_files.*`), and `platform/window.cpp` includes `game/mouse_look.h`.
-  - All of it builds into the one `hailstone_engine` library, so nothing fails to link.
-  - [x] A check: `tools/check_layers.py` (CI's `layers` job) fails on any new upward include and on a listed one that is fixed. The 235 above are listed in `tools/data/layer_exceptions.txt`; remove each line as it is fixed.
-  - Fix, one of:
-    - move the shared pieces down: the position unpacking, race and appearance tables, zone names and the sine table into `core/` or the layer that reads them, and the packet structs out of `game::` types;
-    - or write the real order into docs/plan.md and AGENTS.md: GameConnection above `game`; the tables `assets` reads as a lower part of `game`.
+- [x] **Enforce the [layer order](plan.md#2-architecture) with no upward includes.**
+  - `connection/` owns game dispatch and server file policy. The codecs in `net/` share record definitions with gameplay.
+  - `assets/` owns the shared model and lookup tables. Mouse look and shared math live in `core/`.
+  - `tools/check_layers.py` and `tests/test_debt_checks.py` check the include order and the empty exception list.
 - [ ] Far shadow cascades are redrawn every frame; reusing them needs per-cascade tracking of moving casters first.
 - [x] Queue first-seen world race models and sweep unused appearance meshes from the zone and shared caches together.
 - [x] Prioritize player, target and in-range models. Retire stale appearances, poses and motion on spawn id reuse.

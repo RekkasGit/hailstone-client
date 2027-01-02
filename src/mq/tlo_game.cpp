@@ -36,14 +36,15 @@
 #include "game/spell_effect_text.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/xtarget.h"
 #include "mq/buff_search.h"
 #include "mq/calc.h"
 #include "mq/spawn_search.h"
 #include "mq/tlo.h"
 #include "nav/nav_control.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
+#include "platform/local_time.h"
 
 namespace hailstone::mq {
 
@@ -700,7 +701,10 @@ void register_spawn() {
         return seen ? V::boolean(*seen) : V::nil();
     });
     spawn_member("Named", [](const Context&, const game::Spawn& s, std::string_view) { return V::boolean(is_named(s)); });
-    spawn_member("Height", [](const Context&, const game::Spawn& s, std::string_view) { return V::number(s.size); });
+    // MQ2SpawnType's Height is AvatarHeight (+0x138, the z above the feet), not the server's size (Height, +0x13c).
+    spawn_member("Height", [](const Context&, const game::Spawn& s, std::string_view) {
+        return V::number(s.heights.avatar_height);
+    });
     spawn_member("MaxRangeTo", [](const Context&, const game::Spawn& s, std::string_view) {
         return V::number(std::max(s.melee_radius, 14.0f));
     });
@@ -1582,23 +1586,18 @@ void register_misc_types() {
     });
 
     // Time: the computer's local time (MQ's Time TLO); i = Unix seconds.
-    auto tm_of = [](const Value& v) {
-        std::time_t t = static_cast<std::time_t>(v.i);
-        std::tm out{};
-#ifdef _WIN32
-        localtime_s(&out, &t);
-#else
-        localtime_r(&t, &out);
-#endif
-        return out;
-    };
+    auto tm_of = [](const Value& v) { return platform::local_time(static_cast<std::time_t>(v.i)); };
     Type& time = const_cast<Type&>(*g.time);
     time.to_value = [tm_of](const Context&, const Value& v) {
-        std::tm t = tm_of(v);
-        return V::string(std::format("{:02}:{:02}:{:02}", t.tm_hour, t.tm_min, t.tm_sec));
+        const auto t = tm_of(v);
+        if (!t) return V::nil();
+        return V::string(std::format("{:02}:{:02}:{:02}", t->tm_hour, t->tm_min, t->tm_sec));
     };
     auto tf = [tm_of](const char* name, auto fn) {
-        add(g.time, name, [tm_of, fn](const Context&, const Value& v, std::string_view) { return fn(tm_of(v)); });
+        add(g.time, name, [tm_of, fn](const Context&, const Value& v, std::string_view) {
+            const auto t = tm_of(v);
+            return t ? fn(*t) : V::nil();
+        });
     };
     tf("Hour", [](const std::tm& t) { return V::integer(t.tm_hour); });
     tf("Minute", [](const std::tm& t) { return V::integer(t.tm_min); });
@@ -1610,10 +1609,7 @@ void register_misc_types() {
     tf("Time24", [](const std::tm& t) { return V::string(std::format("{:02}:{:02}:{:02}", t.tm_hour, t.tm_min, t.tm_sec)); });
     tf("Date", [](const std::tm& t) { return V::string(std::format("{:02}/{:02}/{:04}", t.tm_mon + 1, t.tm_mday, t.tm_year + 1900)); });
     tf("SecondsSinceMidnight", [](const std::tm& t) { return V::integer(t.tm_hour * 3600 + t.tm_min * 60 + t.tm_sec); });
-    add(g.time, "Night", [tm_of](const Context&, const Value& v, std::string_view) {
-        std::tm t = tm_of(v);
-        return V::boolean(t.tm_hour < 6 || t.tm_hour >= 19);
-    });
+    tf("Night", [](const std::tm& t) { return V::boolean(t.tm_hour < 6 || t.tm_hour >= 19); });
 
     // GameTime: Norrath's clock, advancing between OP_TimeOfDay packets.
     Type& gt = const_cast<Type&>(*g.gametime);

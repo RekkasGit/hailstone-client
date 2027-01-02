@@ -5,7 +5,7 @@
 
 #include "app/drawn_actors.h"
 #include "game/group.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/social.h"
 #include "game/world_state.h"
 #include "render/corpse_pose.h"

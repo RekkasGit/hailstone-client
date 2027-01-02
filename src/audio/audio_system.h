@@ -244,6 +244,7 @@ private:
     std::optional<std::int32_t> special_room_;
     std::shared_ptr<SoundFont> font_;
     bool font_tried_ = false;
+    std::future<std::shared_ptr<SoundFont>> pending_font_;
 
     glm::vec3 listener_{0.0f};
     float yaw_ = 0.0f;

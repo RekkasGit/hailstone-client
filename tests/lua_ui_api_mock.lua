@@ -59,8 +59,10 @@ local descriptors = {
   {"ChatHitModes", "chat", "HitModes", "function", 0, false},
   {"ChatInfo", "chat", "Info", "function", 0, false},
   {"ChatJoinTab", "chat", "JoinTab", "function", 2, false},
+  {"ChatJump", "chat", "Jump", "function", 2, false},
   {"ChatLink", "chat", "Link", "function", 2, false},
   {"ChatLinkColors", "chat", "LinkColors", "function", 0, false},
+  {"ChatLocate", "chat", "Locate", "function", 0, false},
   {"ChatManagerAction", "chat", "ManagerAction", "function", 2, false},
   {"ChatManagerFilters", "chat", "ManagerFilters", "function", 0, false},
   {"ChatManagerPreview", "chat", "ManagerPreview", "function", 0, false},
@@ -72,6 +74,7 @@ local descriptors = {
   {"ChatRemoveTextFilter", "chat", "RemoveTextFilter", "function", 2, false},
   {"ChatReorderTab", "chat", "ReorderTab", "function", 2, false},
   {"ChatReplyNames", "chat", "ReplyNames", "function", 0, false},
+  {"ChatSearch", "chat", "Search", "function", 0, false},
   {"ChatSelectTab", "chat", "SelectTab", "function", 2, false},
   {"ChatSetAlwaysHere", "chat", "SetAlwaysHere", "function", 2, false},
   {"ChatSetBubbleSetting", "chat", "SetBubbleSetting", "function", 2, false},
@@ -90,6 +93,7 @@ local descriptors = {
   {"ChatSetWindowTitle", "chat", "SetWindowTitle", "function", 2, false},
   {"ChatSplitTab", "chat", "SplitTab", "function", 2, false},
   {"ChatSubmit", "chat", "Submit", "function", 0, false},
+  {"ChatSubmitDraft", "chat", "SubmitDraft", "function", 2, false},
   {"ChatTakeFocus", "chat", "TakeFocus", "function", 0, false},
   {"ChatTellWindows", "chat", "TellWindows", "function", 0, false},
   {"ChatText", "chat", "Text", "function", 0, false},
@@ -470,7 +474,7 @@ return function(root)
     end
     return value
   end
-  local API, modules = {version={major=1,minor=37}}, {}
+  local API, modules = {version={major=1,minor=38}}, {}
   for _, row in ipairs(descriptors) do
     local module = modules[row[2]]
     if not module then module={};modules[row[2]]=module end
@@ -511,7 +515,7 @@ return function(root)
       if member~=nil then local row=modules[module][member];return row and describeMember(row) or nil end
       return describeModule(module)
     end
-    local names,result={}, {version={major=1,minor=37},modules={}}
+    local names,result={}, {version={major=1,minor=38},modules={}}
     for name in pairs(modules) do names[#names+1]=name end
     table.sort(names)
     for _, name in ipairs(names) do result.modules[#result.modules+1]=describeModule(name) end

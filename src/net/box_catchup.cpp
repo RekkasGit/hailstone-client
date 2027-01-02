@@ -71,7 +71,20 @@ void CatchupLog::erase(std::size_t i) {
     if (e.erased) return;
     e.erased = true;
     --live_;
-    if (e.key) latest_.erase(*e.key);
+    Budget& used = budget(e.scope);
+    --used.entries;
+    used.bytes -= e.packet.packet.data.size();
+    e.packet.packet.data = std::vector<std::byte>{};
+    if (e.key) {
+        latest_.erase(*e.key);
+        if (e.spawn) {
+            auto it = spawn_keys_.find(*e.spawn);
+            if (it != spawn_keys_.end()) {
+                it->second.erase(*e.key);
+                if (it->second.empty()) spawn_keys_.erase(it);
+            }
+        }
+    }
 }
 
 void CatchupLog::compact() {
@@ -92,29 +105,43 @@ void CatchupLog::record(Stream stream, const AppPacket& p, std::uint32_t zone_ge
     if (any_ && zone_generation != generation_) {
         for (std::size_t i = 0; i < entries_.size(); ++i)
             if (entries_[i].scope == LogScope::Zone) erase(i);
+        zone_ = {};
     }
     any_ = true;
     generation_ = zone_generation;
     const ForwardRule rule = forward_rule_for_wire(p.opcode);
     if (rule.log != LogPolicy::Keep && rule.log != LogPolicy::Latest) return;
     if (rule.cls != ForwardClass::State && rule.cls != ForwardClass::Unknown) return;
-    // A spawn gone: its keyed entries go too (its last position, hit points, appearance).
+    Budget& used = budget(rule.scope);
+    if (used.full) return;
+    // A deletion must survive replay even if the original spawn was part of a batch.
     if (from_wire(p.opcode) == Op::DeleteSpawn) {
-        if (auto id = decode_delete_spawn(p))
-            for (std::size_t i = 0; i < entries_.size(); ++i)
-                if (!entries_[i].erased && entries_[i].spawn == *id) erase(i);
+        if (auto id = decode_delete_spawn(p)) {
+            auto keys = spawn_keys_.extract(*id);
+            if (keys)
+                for (auto key : keys.mapped()) erase(latest_.at(key));
+        }
     }
     Entry e;
-    e.packet = {stream, p};
     e.scope = rule.scope;
     if (rule.log == LogPolicy::Latest) {
         if (auto k = log_key(p, rule)) {
             e.key = k->key;
             e.spawn = k->spawn;
             if (auto it = latest_.find(k->key); it != latest_.end()) erase(it->second);
-            latest_[k->key] = entries_.size();
         }
     }
+    if (used.entries >= kMaxEntries || p.data.size() > kMaxBytes - used.bytes) {
+        used.full = true;
+        return;
+    }
+    if (e.key) {
+        latest_[*e.key] = entries_.size();
+        if (e.spawn) spawn_keys_[*e.spawn].insert(*e.key);
+    }
+    ++used.entries;
+    used.bytes += p.data.size();
+    e.packet = {stream, p};
     entries_.push_back(std::move(e));
     ++live_;
     compact();
@@ -122,6 +149,7 @@ void CatchupLog::record(Stream stream, const AppPacket& p, std::uint32_t zone_ge
 
 std::vector<StreamPacket> CatchupLog::packets() const {
     std::vector<StreamPacket> out;
+    if (!complete()) return out;
     out.reserve(live_);
     for (const auto& e : entries_)
         if (!e.erased) out.push_back(e.packet);
@@ -131,6 +159,8 @@ std::vector<StreamPacket> CatchupLog::packets() const {
 void CatchupLog::clear() {
     entries_.clear();
     latest_.clear();
+    spawn_keys_.clear();
+    login_ = zone_ = {};
     live_ = 0;
     any_ = false;
 }

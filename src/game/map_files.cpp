@@ -8,6 +8,7 @@
 #include "core/byte_io.h"
 #include "core/game_dir.h"
 #include "core/native_world.h"
+#include "core/path_utf8.h"
 #include "game/map_data.h"
 
 namespace hailstone::game {
@@ -29,7 +30,7 @@ std::optional<fs::path> find_in(const fs::path& dir, const std::string& name) {
     if (!fs::is_directory(dir, ec)) return std::nullopt;
     std::string want = lower(name);
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_regular_file(ec) && lower(e.path().filename().string()) == want) return e.path();
+        if (e.is_regular_file(ec) && lower(path_utf8(e.path().filename())) == want) return e.path();
     return std::nullopt;
 }
 
@@ -40,7 +41,7 @@ std::optional<fs::path> subdir(const fs::path& dir, std::string_view name) {
     if (name.empty()) return dir;
     std::string want = lower(std::string(name));
     for (const auto& e : fs::directory_iterator(dir, ec))
-        if (e.is_directory(ec) && lower(e.path().filename().string()) == want) return e.path();
+        if (e.is_directory(ec) && lower(path_utf8(e.path().filename())) == want) return e.path();
     return std::nullopt;
 }
 
@@ -196,7 +197,7 @@ std::vector<std::string> map_skins(const MapFolders& f) {
     for (const fs::path& root : {f.own, f.global})
         if (!root.empty() && fs::is_directory(root, ec))
             for (const auto& e : fs::directory_iterator(root, ec))
-                if (e.is_directory(ec)) add(e.path().filename().string());
+                if (e.is_directory(ec)) add(path_utf8(e.path().filename()));
     if (f.game)
         for (auto& d : f.game->list_dirs("maps")) add(std::move(d));
     std::vector<std::string> out;

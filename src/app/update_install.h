@@ -28,6 +28,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <vector>
 
 #include "core/sha256.h"
@@ -37,6 +38,21 @@
 namespace hailstone::app {
 
 std::filesystem::path update_dir(const std::filesystem::path& install_dir);
+
+// A streaming update or add-on download. Each writer has its own temporary file next to the
+// destination. Destruction removes an incomplete download, including on cancellation.
+class DownloadPart {
+public:
+    explicit DownloadPart(const std::filesystem::path& destination);
+    DownloadPart(const DownloadPart&) = delete;
+    DownloadPart& operator=(const DownloadPart&) = delete;
+    ~DownloadPart();
+    const std::filesystem::path& path() const { return path_; }
+    bool publish(std::error_code& ec);
+
+private:
+    std::filesystem::path destination_, path_;
+};
 
 // Whether the file at `path` has this size and SHA-256 (a downloaded package).
 bool package_file_matches(const std::filesystem::path& path, std::uint64_t size, const Sha256Digest& sha256);

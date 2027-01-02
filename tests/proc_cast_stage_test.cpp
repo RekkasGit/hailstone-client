@@ -8,7 +8,7 @@
 #include <string>
 #include <vector>
 
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/spells.h"
 #include "mock_server/harness.h"
 #include "net/spell_packets.h"

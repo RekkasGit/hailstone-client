@@ -315,17 +315,22 @@ Fsr3Upscaler::Image Fsr3Upscaler::make_image(VkFormat format, VkExtent2D extent,
     VmaAllocationCreateInfo ai{};
     ai.usage = VMA_MEMORY_USAGE_AUTO;
     vk_check(vmaCreateImage(allocator_, &ii, &ai, &out.image, &out.alloc, nullptr), "create FSR 3 image");
-    out.view = create_image_view(device_, out.image, format, VK_IMAGE_ASPECT_COLOR_BIT, levels);
-    if (!lut)
-        for (std::uint32_t m = 0; m < out.mips.size(); ++m) {
-            VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-            vi.image = out.image;
-            vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-            vi.format = format;
-            // Past the chain, the last mip (as the SDK's backend binds it).
-            vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, std::min(m, levels - 1), 1, 0, 1};
-            vk_check(vkCreateImageView(device_, &vi, nullptr, &out.mips[m]), "vkCreateImageView (FSR 3 mip)");
-        }
+    try {
+        out.view = create_image_view(device_, out.image, format, VK_IMAGE_ASPECT_COLOR_BIT, levels);
+        if (!lut)
+            for (std::uint32_t m = 0; m < out.mips.size(); ++m) {
+                VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+                vi.image = out.image;
+                vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+                vi.format = format;
+                // Past the chain, the last mip (as the SDK's backend binds it).
+                vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, std::min(m, levels - 1), 1, 0, 1};
+                vk_check(vkCreateImageView(device_, &vi, nullptr, &out.mips[m]), "vkCreateImageView (FSR 3 mip)");
+            }
+    } catch (...) {
+        destroy_image(out);
+        throw;
+    }
     return out;
 }
 

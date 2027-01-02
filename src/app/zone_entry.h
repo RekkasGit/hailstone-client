@@ -7,7 +7,7 @@
 // and start the settle that the load then cancels. So an InZone (or Camping) with a zone still to load counts as the
 // last step of the zone-in: the zone loads this frame and the world is entered on the next. Hailstone's own.
 
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

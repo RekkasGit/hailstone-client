@@ -11,7 +11,7 @@
 #include "game/appearance.h"
 #include "game/coords.h"
 #include "game/mechanics/anim_select.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 
 namespace hailstone::game {
 

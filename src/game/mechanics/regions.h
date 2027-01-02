@@ -14,7 +14,7 @@
 #include <cstdint>
 #include <optional>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 #include "game/sound_rules.h"
 
 namespace hailstone::game::mechanics {

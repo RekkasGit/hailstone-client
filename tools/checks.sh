@@ -20,6 +20,7 @@ core_names() {
 
 layers() {
   run python3 tools/check_layers.py
+  run python3 -m unittest discover -s tests -p 'test_local_time.py'
   run python3 tools/check_path_strings.py
   run python3 tools/check_comment_paths.py
   run python3 tools/check_unused_functions.py

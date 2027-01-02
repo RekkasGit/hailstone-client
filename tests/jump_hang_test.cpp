@@ -11,7 +11,7 @@
 #include "core/game_dir.h"
 #include "game/collision.h"
 #include "game/mechanics/collision_movement.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "mock_server/harness.h"
 #include "net/movement_packets.h"
 #include "net/packet_io.h"

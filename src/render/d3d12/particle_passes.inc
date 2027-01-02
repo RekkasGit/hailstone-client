@@ -3,10 +3,8 @@
 // stream from the frame's vertices, its runs each one draw, at its place in the scene's draws. The modern stream reads
 // the opaque scene's depth (reverse Z, the copy the zone's water reads too, made here when nothing made it yet).
 
-void Renderer::prepare_particles(const Frame& frame, Slot& slot, UINT samples) {
-    particles_ = nullptr;
-    particle_streams_drawn_ = 0;
-    depth_copied_ = false;
+void Renderer::prepare_particles(const Frame& frame, ModelSlot& slot, UINT samples) {
+    slot.particles = nullptr;
     const Particles* p = frame.particles;
     // Not tied to the scene's own draws: a frame the module draws all of itself (a zone without fires, its sky, water
     // and land the module's) has none, and its streams still draw from the last scene hook (draw_batches).
@@ -41,10 +39,12 @@ void Renderer::prepare_particles(const Frame& frame, Slot& slot, UINT samples) {
     for (UINT i = 0; i < p->texture_count; ++i) {
         const auto id = p->textures[i].id;
         const auto index = static_cast<UINT>(id);
-        if (!id || index >= resources_.size() || resources_[index].id != id || resources_[index].kind != Kind::Texture)
+        if (!id || index >= resources_.size() || resources_[index].id != id ||
+            resources_[index].kind != Kind::Texture || resources_[index].preview)
             fail("invalid or expired particle texture");
     }
-    for (UINT i = 0; i < p->run_count; ++i) particle_pipelines_.ensure(device_.Get(), pipelines_, p->runs[i].pass, samples);
+    for (UINT i = 0; i < p->run_count; ++i)
+        particle_pipelines_.ensure(device_.Get(), pipelines_, p->runs[i].pass, samples, slot.preview());
     if (modern) ensure_depth_copy(samples);
 
     // This slot's copy of the vertices (retired with it before this frame reuses it), grown as both renderers grow
@@ -66,7 +66,7 @@ void Renderer::prepare_particles(const Frame& frame, Slot& slot, UINT samples) {
         cpu.ptr += static_cast<SIZE_T>(index) * stride_;
         return cpu;
     };
-    const UINT index = static_cast<UINT>(&slot - slots_.data());
+    const UINT index = slot.table;
     auto& made = particle_images_[index];
     const UINT images = kParticleImages + Particles::kMaxTextures * index;
     const auto image_view = [&](ID3D12Resource* image, UINT at) {
@@ -94,7 +94,7 @@ void Renderer::prepare_particles(const Frame& frame, Slot& slot, UINT samples) {
     }
     particle_tables_made_[index] = true;
     particle_image_counts_[index] = p->texture_count;
-    particles_ = p;
+    slot.particles = p;
 }
 
 bool Renderer::particles_due(UINT index) const {
@@ -108,37 +108,40 @@ bool Renderer::particles_due(UINT index) const {
 // as the scene's draws are (draw_batches).
 void Renderer::draw_particles(UINT index) {
     auto* cmd = list();
-    const auto& p = *particles_;
     const auto& bind = scene_bind_;
-    const bool modern = bind.modern;
-    if (modern && !depth_copied_) copy_scene_depth();
-    const auto gpu = [&](UINT at) {
-        auto handle = views_->GetGPUDescriptorHandleForHeapStart();
-        handle.ptr += static_cast<UINT64>(at) * stride_;
-        return handle;
-    };
-    const UINT slot = static_cast<UINT>(bind.slot - slots_.data());
+    if (bind.modern && !depth_copied_) copy_scene_depth();
     const D3D12_VIEWPORT viewport{0, 0, static_cast<float>(width_), static_cast<float>(height_), 0, 1};
     const D3D12_RECT full{0, 0, static_cast<LONG>(width_), static_cast<LONG>(height_)};
     cmd->RSSetViewports(1, &viewport);
     cmd->RSSetScissorRects(1, &full);
     cmd->OMSetRenderTargets(1, &bind.color, FALSE, &bind.depth->attachment);
+    particle_streams(bind.slot->models, bind.modern, bind.samples, index, particle_streams_drawn_);
+}
+
+void Renderer::particle_streams(const ModelSlot& slot, bool modern, UINT samples, UINT index, UINT& drawn) {
+    auto* cmd = list();
+    const auto& p = *slot.particles;
+    const auto gpu = [&](UINT at) {
+        auto handle = views_->GetGPUDescriptorHandleForHeapStart();
+        handle.ptr += static_cast<UINT64>(at) * stride_;
+        return handle;
+    };
     cmd->SetGraphicsRootSignature(particle_pipelines_.root.Get());
     cmd->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->SetGraphicsRootDescriptorTable(1, gpu(kParticleImages + Particles::kMaxTextures * slot));
+    cmd->SetGraphicsRootDescriptorTable(1, gpu(kParticleImages + Particles::kMaxTextures * slot.table));
     cmd->SetGraphicsRootDescriptorTable(2, modern ? post_.images[ZoneDepth].sample : null_color_);
-    const auto& vertices = bind.slot->particle_vertices;
+    const auto& vertices = slot.particle_vertices;
     const D3D12_VERTEX_BUFFER_VIEW stream{vertices.gpu->GetGPUVirtualAddress(),
                                           p.vertex_count * Particles::kVertexBytes, Particles::kVertexBytes};
     cmd->IASetVertexBuffers(0, 1, &stream);
     for (UINT i = 0; i < p.stream_count; ++i) {
         const auto& s = p.streams[i];
-        if ((particle_streams_drawn_ & (1u << i)) || index < s.draw_at) continue;
-        particle_streams_drawn_ |= 1u << i;
+        if ((drawn & (1u << i)) || index < s.draw_at) continue;
+        drawn |= 1u << i;
         if (skipped(kSkipParticles)) continue; // /debug_gpu_skip: due, and left out
         float push[24];
         std::copy_n(s.push, 24, push);
-        if (plan_.temporal) {
+        if (!slot.preview() && plan_.temporal) {
             for (int k = 0; k < 16; k += 4) {
                 push[k] += jitter_x_ * push[k + 3];
                 push[k + 1] += jitter_y_ * push[k + 3];
@@ -149,7 +152,7 @@ void Renderer::draw_particles(UINT index) {
             const auto& run = p.runs[r];
             if (!run.count) continue;
             cmd->SetPipelineState(
-                particle_pipelines_.programs[ParticlePipelines::slot(run.pass, bind.samples)].Get());
+                particle_pipelines_.programs[ParticlePipelines::slot(run.pass, samples, slot.preview())].Get());
             cmd->DrawInstanced(run.count, 1, run.first, 0);
         }
     }

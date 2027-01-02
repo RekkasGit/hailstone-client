@@ -29,11 +29,11 @@ tests link it. `CMakeLists.txt` lists every source by hand: an unlisted `.cpp` c
 
 ## The layers in `src/`
 
-Each folder may include only the folders below it:
+Each folder may include its own row and those below it:
 
 ```
 app                                      the client itself: main loop, screens, hs.* API for the UI packs
- ├─ mq, plugin, nav                      scripts, compiled plugins, navigation
+ ├─ connection, mq, plugin, nav          game dispatch, scripts, compiled plugins, navigation
  ├─ game   ui   render   audio           rules and state, UI host, Vulkan renderers, sound
  ├─ assets   net   web                   game files, network protocol, browser helper protocol
  └─ core   platform                      utilities; every OS call
@@ -67,6 +67,11 @@ folder dialogs and message boxes.
 - `opcodes.h`, `opcodes_rof2.inc` (generated): opcode names and wire values.
 - `*_packets.*` (`item_packets`, `spell_packets`, `group_packets` and about 40 more): one area's packets, pure
   functions over bytes, each in the fuzz list.
+- Shared records for abilities, tasks, training and casting live beside their codecs. Gameplay reads them
+  without making the codecs depend on character state.
+
+### `connection/` handles the game session
+
 - `game_connection.*`: the world and zone connection. `handle_world` and `handle_zone` in `game_connection.cpp`
   dispatch every incoming opcode; each area's handlers and requests are in `game_connection_<area>.cpp` (`_items`,
   `_spells`, `_group`, `_merchant`, `_movement` ...).
@@ -209,7 +214,7 @@ Login, server select, character select, zoning (behind a loading screen), in zon
 
 | Task | Start here |
 |---|---|
-| A packet the client mishandles | the opcode in `handle_zone` (`net/game_connection.cpp`), its decoder in `net/*_packets.h`, the layout in docs/protocol/rof2-packets.md |
+| A packet the client mishandles | the opcode in `handle_zone` (`connection/game_connection.cpp`), its decoder in `net/*_packets.h`, the layout in docs/protocol/rof2-packets.md |
 | A rule (damage, speed, regen, a stat) | `game/mechanics/`, docs/mechanics.md, `tests/*_vectors_test.cpp` |
 | A window's look or layout | `ui/modern/<window>.lua` (and `ui/gamepad/` if it has one) |
 | What a window shows, or what its button does | the `hs.*` function it calls, in `app/lua_ui_<area>.cpp` |

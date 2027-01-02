@@ -4,9 +4,9 @@
 
 #include "app/class_colors.h"
 #include "game/eq_names.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "mq/commands.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "ui/lua/lua_host.h"
 
 namespace hailstone::app {

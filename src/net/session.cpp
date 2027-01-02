@@ -259,14 +259,17 @@ public:
             if (state_ == SessionState::Connecting) {
                 state_ = SessionState::Disconnected;
                 end_ = SessionEnd::Owner;
-                socket_.close();
                 join = true;
             } else if (state_ == SessionState::Connected) {
                 state_ = SessionState::Disconnecting;
                 drain_started_ = now_();
             }
         }
-        if (join) stop_thread();
+        if (join) {
+            stop_thread(); // the service thread may still be waiting on the native handle
+            std::lock_guard lock(mutex_);
+            socket_.close();
+        }
     }
 
 private:
@@ -631,15 +634,14 @@ private:
     // The hold size is min(max packet, Params 0x16), and UdpManager's constructor turns 0x16's default -1 into the
     // max packet size (@0x8c9ab2). Returns the packet's offset in the buffer, or kNoAck when it was sent.
     std::size_t buffered_send(ByteSpan packet) {
-        std::size_t hold_size = params_.max_packet_size;
+        const std::size_t hold_size = params_.max_packet_size - params_.overhead();
         if (packet.size() > 255 || packet.size() + 3 > hold_size) {
             flush_multi();
             send_now(packet);
             return kNoAck;
         }
         // Room in one datagram: the max packet less the encoder's overhead (compression flag, CRC).
-        std::size_t room = params_.max_packet_size - params_.overhead();
-        if (!multi_.empty() && multi_.size() + 1 + packet.size() > room) flush_multi();
+        if (!multi_.empty() && multi_.size() + 1 + packet.size() > hold_size) flush_multi();
         if (multi_.empty()) {
             multi_ = {std::byte{0}, std::byte{soe::op::Combined}};
             multi_started_ = now_();

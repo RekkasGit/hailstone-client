@@ -23,7 +23,7 @@
 #include "game/spells.h"
 #include "mock_server/harness.h"
 #include "net/augment_packets.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "scratch_dir.h"
 #include "ui/item_windows.h"
 #include "stml_plain.h"

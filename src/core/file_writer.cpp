@@ -284,19 +284,20 @@ bool FileWriter::replace_now(const std::filesystem::path& path, std::string text
     return ok;
 }
 
-void FileWriter::post(const std::filesystem::path& path, std::function<void()> job) {
+bool FileWriter::post(const std::filesystem::path& path, std::function<void()> job) {
     {
         auto lock = profile::unique_lock(mutex_, kQueueWait);
-        if (!path.empty() && refused_locked(path)) return;
+        if (!path.empty() && refused_locked(path)) return false;
         ++stats_.jobs;
         if (stopped_) {
             lock.unlock();
             do_run(job);
-            return;
+            return true;
         }
         push_locked({Kind::Run, path, {}, std::move(job), 0});
     }
     wake_.notify_all();
+    return true;
 }
 
 void FileWriter::post_read(std::function<void()> job) {

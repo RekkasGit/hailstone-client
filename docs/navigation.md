@@ -651,8 +651,8 @@ The map window's **World** view draws the game folder's atlas pages (`Atlas\<ski
   with a breadcrumb back to the world.
   - A region click opens its page; a zone click selects it.
   - A double click shows its map in the Zone view, with a bar back to your own (without the player, find path or
-    height fade). While the window is closed the minimap shows your own zone again; reopening it shows the
-    browsed map, until zoning or logging out.
+    height fade). The minimap stays on your own zone while you browse. Closing and reopening the window
+    restores the browsed map and its camera until you zone or log out.
   - The page, zoom and centre stay when the window or the World view closes; zoning or logging out goes back to
     your zone's page and clears the selected zone.
   - Your zone pulses, the selected zone is outlined, and the zones of the route followed are numbered and joined.

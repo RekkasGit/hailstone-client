@@ -1,4 +1,4 @@
-// Item placement and placed objects' menus against the mock server (net/game_connection_real_estate.cpp).
+// Item placement and placed objects' menus against the mock server (connection/game_connection_real_estate.cpp).
 
 #include <doctest/doctest.h>
 

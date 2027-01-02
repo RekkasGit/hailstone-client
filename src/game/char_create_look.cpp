@@ -1,6 +1,6 @@
 #include "game/char_create_look.h"
 
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 
 namespace hailstone::game {
 

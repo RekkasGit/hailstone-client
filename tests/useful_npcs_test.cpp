@@ -14,7 +14,7 @@
 #include "core/process_serial.h"
 #include "game/useful_npcs.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/movement_packets.h"
 #include "net/quest_npc_packets.h"
 #include "net/world_packets.h"

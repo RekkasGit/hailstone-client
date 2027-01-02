@@ -12,6 +12,7 @@
 #endif
 #include <windows.h>
 #include <winhttp.h>
+#include <shlwapi.h>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -39,6 +40,10 @@ std::string_view scheme_of(const std::string& url) {
     if (starts("https://")) return "https";
     if (starts("http://")) return "http";
     return {};
+}
+
+bool is_redirect(int status) {
+    return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
 }
 
 bool is_2xx(int status) { return status >= 200 && status < 300; }
@@ -154,7 +159,7 @@ bool http_available(std::string* why) {
     return true;
 }
 
-HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
+static HttpGetResult get_once(const std::string& url, std::string& next, const HttpGetOptions& options,
                        const std::function<bool(std::span<const std::byte>)>& sink,
                        const std::function<bool(std::uint64_t, std::uint64_t)>& progress) {
     HttpGetResult r;
@@ -228,7 +233,13 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
         if (!ok) r.error = win_error(what);
         return ok != FALSE;
     };
-    // WinHTTP follows redirects itself and by default never from https to http (WINHTTP_OPTION_REDIRECT_POLICY).
+    if (options.allow_url) {
+        DWORD disable = WINHTTP_DISABLE_REDIRECTS;
+        if (!winhttp("WinHttpSetOption", [&](HINTERNET h) {
+                return WinHttpSetOption(h, WINHTTP_OPTION_DISABLE_FEATURE, &disable, sizeof(disable));
+            }))
+            return done(r);
+    }
     if (!winhttp("WinHttpSendRequest", [](HINTERNET h) {
             return WinHttpSendRequest(h, WINHTTP_NO_ADDITIONAL_HEADERS, 0, WINHTTP_NO_REQUEST_DATA, 0, 0, 0);
         }))
@@ -242,6 +253,26 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
         }))
         return done(r);
     r.status = static_cast<int>(status);
+    if (options.allow_url && is_redirect(r.status)) {
+        std::wstring location(16384, 0), combined(16384, 0);
+        DWORD bytes = static_cast<DWORD>(location.size() * sizeof(wchar_t));
+        if (!winhttp("WinHttpQueryHeaders", [&](HINTERNET h) {
+                return WinHttpQueryHeaders(h, WINHTTP_QUERY_LOCATION, WINHTTP_HEADER_NAME_BY_INDEX,
+                                           location.data(), &bytes, WINHTTP_NO_HEADER_INDEX);
+            }))
+            return done(r);
+        DWORD length = static_cast<DWORD>(combined.size());
+        if (SUCCEEDED(UrlCombineW(wurl.c_str(), location.c_str(), combined.data(), &length, URL_DONT_SIMPLIFY))) {
+            const int count = WideCharToMultiByte(CP_UTF8, 0, combined.c_str(), -1, nullptr, 0, nullptr, nullptr);
+            if (count > 1) {
+                next.resize(static_cast<std::size_t>(count));
+                WideCharToMultiByte(CP_UTF8, 0, combined.c_str(), -1, next.data(), count, nullptr, nullptr);
+                next.pop_back();
+            }
+        }
+        r.error = "invalid redirect";
+        return done(r);
+    }
     if (!is_2xx(r.status)) {
         r.error = status_error(r.status);
         return done(r);
@@ -287,8 +318,13 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
             &have_length))
         return done(r);
     if (have_length) {
-        for (const wchar_t* p = length; *p >= L'0' && *p <= L'9'; ++p)
+        for (const wchar_t* p = length; *p; ++p) {
+            if (*p < L'0' || *p > L'9' || total > (UINT64_MAX - static_cast<unsigned>(*p - L'0')) / 10) {
+                r.error = "invalid content length";
+                return done(r);
+            }
             total = total * 10 + static_cast<std::uint64_t>(*p - L'0');
+        }
     }
     if (options.max_bytes && total > options.max_bytes) {
         r.error = "the answer is larger than allowed";
@@ -380,9 +416,10 @@ struct Transfer {
 std::size_t on_write(char* data, std::size_t size, std::size_t count, void* user) {
     auto& t = *static_cast<Transfer*>(user);
     const std::size_t n = size * count;
-    // A redirect's own body never reaches here; any other answer that is not 2xx stops the transfer.
+    // Discard the body when following a redirect manually.
     long status = 0;
     t.c->easy_getinfo(t.h, kInfoResponseCode, &status);
+    if (t.options->allow_url && is_redirect(static_cast<int>(status))) return n;
     if (!is_2xx(static_cast<int>(status))) {
         t.bad_status = true;
         return 0;
@@ -438,7 +475,7 @@ bool http_available(std::string* why) {
     return c.lib != nullptr;
 }
 
-HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
+static HttpGetResult get_once(const std::string& url, std::string& next, const HttpGetOptions& options,
                        const std::function<bool(std::span<const std::byte>)>& sink,
                        const std::function<bool(std::uint64_t, std::uint64_t)>& progress) {
     HttpGetResult r;
@@ -477,7 +514,7 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
     // Downloads run on several threads at once: without this libcurl may use SIGALRM for the resolver timeout,
     // which is not thread safe (the libcurl docs, CURLOPT_NOSIGNAL).
     c.easy_setopt(h, kOptNoSignal, 1L);
-    c.easy_setopt(h, kOptFollowLocation, 1L);
+    c.easy_setopt(h, kOptFollowLocation, options.allow_url ? 0L : 1L);
     c.easy_setopt(h, kOptMaxRedirs, 10L);
     c.easy_setopt(h, kOptConnectTimeout, static_cast<long>(std::max(1, options.connect_timeout_s)));
     c.easy_setopt(h, kOptLowSpeedLimit, 1L);
@@ -494,7 +531,12 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
     long status = 0;
     c.easy_getinfo(h, kInfoResponseCode, &status);
     r.status = static_cast<int>(status);
-    if (t.refused_url) {
+    if (options.allow_url && code == kOk && is_redirect(r.status)) {
+        constexpr int kInfoRedirectUrl = 0x10001f; // CURLINFO_REDIRECT_URL, resolved against this request
+        char* target = nullptr;
+        if (c.easy_getinfo(h, kInfoRedirectUrl, &target) == kOk && target) next = target;
+        r.error = "invalid redirect";
+    } else if (t.refused_url) {
         r.error = "the download was sent to an address it may not come from";
     } else if (t.too_large) {
         r.error = "the answer is larger than allowed";
@@ -524,6 +566,23 @@ HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
 }
 
 #endif
+
+HttpGetResult http_get(const std::string& url, const HttpGetOptions& options,
+                       const std::function<bool(std::span<const std::byte>)>& sink,
+                       const std::function<bool(std::uint64_t, std::uint64_t)>& progress) {
+    std::string current = url;
+    for (int hops = 0; hops <= 10; ++hops) {
+        if (options.allow_url && !options.allow_url(current))
+            return {false, 0, "the download was sent to an address it may not come from"};
+        std::string next;
+        auto result = get_once(current, next, options, sink, progress);
+        if (next.empty() || result.error == "cancelled") return result;
+        if (scheme_of(current) == "https" && scheme_of(next) != "https")
+            return {false, result.status, "refusing insecure redirect"};
+        current = std::move(next);
+    }
+    return {false, 0, "too many redirects"};
+}
 
 } // namespace hailstone::platform
 

@@ -1,4 +1,4 @@
-// The content feed's client side (net/content_feed.h, net/game_connection_content.cpp; docs/protocol/content-feed.md):
+// The content feed's client side (net/content_feed.h, connection/game_connection_content.cpp; docs/protocol/content-feed.md):
 // the transfer state machine against a server in memory, the cache file, the rows over each store, and the feed on a
 // connection to the mock server, with and without the handshake that turns it on. The packets' layouts are pinned
 // in net_packets_test.cpp.
@@ -32,7 +32,7 @@
 #include "game/mechanics/character_sheet.h"
 #include "game/mechanics/tables.h"
 #include "game/spells.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "manual_clock.h"
 #include "mock_server/harness.h"
 #include "game/alt_adv.h"
@@ -243,7 +243,7 @@ void large_content(FakeFeed& f) {
     f.apply();
 }
 
-struct ClearZoneNames { // game/zone_names.h's rows are the process's
+struct ClearZoneNames { // assets/zone_names.h's rows are the process's
     ~ClearZoneNames() { game::clear_zone_name_overrides(); }
 };
 

@@ -15,7 +15,7 @@
 #include "mq/commands.h"
 #include "mq/lua_mq.h"
 #include "mq_test_world.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "plugin/hooks.h"
 #include "plugin/policy.h"
 #include "scratch_dir.h"

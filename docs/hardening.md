@@ -4,6 +4,17 @@ The client parses untrusted bytes from the network (session, login, world and zo
 (PFS/S3D/EQG archives, WLD, TER/MOD/ZON, heightmap DAT, DDS/BMP/TGA, XMI, sound and effect tables, ini). This page
 lists what is checked, with synthetic inputs only, and what was found.
 
+The animation pack reader requires GLB buffers embedded in the file. It limits each clip to 4,096 resampled
+frames and shares an 8,388,608-pose budget across workers. Particle splines and ribbon lists count toward the M2
+decode budget. The BLP reader applies the same 67,108,864-texel limit as the other texture readers.
+
+A headless box keeps at most 131,072 replay entries and 64 MiB of payloads per scope (zone and login).
+A full log defers resynchronization until the next zone or login clears the affected scope. It never sends a
+partial snapshot. Despawns use an index to remove keyed updates and retain the deletion for batched spawns.
+
+The Clang libFuzzer build instruments both `hailstone_engine` and `hailstone_runtime` for coverage. Only
+the individual fuzz executables link the fuzzer entry point.
+
 ## Sanitizer build
 
 ```sh

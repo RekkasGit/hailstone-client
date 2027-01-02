@@ -77,6 +77,13 @@ bool BoxRemoteDraw::sync(const BoxRemoteUi& remote) {
         it = made_.erase(it);
         changed = true;
     }
+    // Allow one whole set to be retiring. Keep its storage in the limit until the renderer releases it.
+    std::size_t allocated = 0, count = made_.size() + retiring_.size();
+    const auto account = [&](const ImTextureData& t) {
+        allocated += static_cast<std::size_t>(t.Width) * static_cast<std::size_t>(t.Height) * 4;
+    };
+    for (const auto& t : retiring_) account(*t);
+    for (const auto& [id, m] : made_) account(*m.texture);
     for (const auto& [id, from] : remote.textures()) {
         Made& m = made_[id];
         if (m.texture && m.revision == from.revision) continue;
@@ -84,6 +91,13 @@ bool BoxRemoteDraw::sync(const BoxRemoteUi& remote) {
         const int w = static_cast<int>(from.width), h = static_cast<int>(from.height);
         if (!m.texture || m.texture->Width != w || m.texture->Height != h) {
             if (m.texture) retire(std::move(m.texture));
+            const auto bytes = std::size_t{from.width} * from.height * 4;
+            if (count >= 2 * BoxRemoteUi::kMaxTextures || allocated + bytes > 2 * BoxRemoteUi::kMaxRgbaBytes) {
+                made_.erase(id); // try again after reap()
+                continue;
+            }
+            ++count;
+            allocated += bytes;
             m.texture = std::make_unique<ImTextureData>();
             m.texture->Create(ImTextureFormat_RGBA32, w, h); // (status: made at the renderer's next frame)
             ImGui::RegisterUserTexture(m.texture.get());

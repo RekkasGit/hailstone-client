@@ -223,7 +223,8 @@ public:
         pad_dead_zone_ = dead_zone;
         pad_trigger_threshold_ = trigger_threshold;
     }
-    // Rumbles the pad (strengths 0..1) for `ms`; false without a pad or rumble.
+    // Starts a pulse on the focused window's pad (strengths 0..1). A nonpositive duration or two zero
+    // strengths stops this window's pulse, even after focus has moved elsewhere.
     bool rumble_gamepad(float low, float high, int ms);
     // The open pad (null: none), for ImGui's SDL3 backend.
     SDL_Gamepad* sdl_gamepad() const { return pad_; }
@@ -283,6 +284,8 @@ public:
 private:
     static bool on_a_display(int x, int y);
     void open_gamepad(std::uint32_t id);
+    void refresh_gamepad_info();
+    bool stop_gamepad_rumble();
     void close_gamepad();
     void read_gamepad();
     float desktop_density() const; // the desktop's pixels per point (above 1 when it is scaled)
@@ -302,6 +305,7 @@ private:
     bool hold_close_ = false, close_requested_ = false;
     std::chrono::steady_clock::time_point last_pump_{}; // pump_events' last pump (default: never)
     SDL_Gamepad* pad_ = nullptr;
+    bool pad_rumbling_ = false; // only a successful start here gives this window a pulse to stop
     SDL_Joystick* virtual_pad_ = nullptr;       // attach_virtual_gamepad's
     std::deque<std::string> pushed_text_;         // push_text's strings, alive until poll() has read their events
     unsigned pushed_mods_ = 0; // the modifiers of the pushed keys held now (SDL_Keymod bits)

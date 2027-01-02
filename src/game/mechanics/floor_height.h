@@ -18,7 +18,7 @@
 #include <array>
 #include <cstdint>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics {
 

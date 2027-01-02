@@ -1,6 +1,7 @@
 #include "app/update_install.h"
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <chrono>
 #include <fstream>
@@ -8,12 +9,14 @@
 #include <set>
 #include <sstream>
 #include <system_error>
+#include <thread>
 
 #include "app/addon_install.h"
 #include "core/atomic_file.h"
 #include "core/log.h"
 #include "core/zip_read.h"
 #include "platform/durable_file.h"
+#include "platform/process.h"
 #include "platform/shared_file.h"
 
 namespace hailstone::app {
@@ -278,6 +281,38 @@ bool write_installed(const fs::path& install_dir, const InstalledUpdate& in) {
 }
 
 } // namespace
+
+DownloadPart::DownloadPart(const fs::path& destination) : destination_(destination) {
+    static std::atomic<unsigned> serial{0};
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    path_ = destination.parent_path() / ("download-" + std::to_string(platform::process_id()) + "-" +
+                                         std::to_string(stamp) + "-" + std::to_string(serial++) + ".part");
+}
+
+DownloadPart::~DownloadPart() {
+    std::error_code ec;
+    if (!path_.empty()) fs::remove(path_, ec);
+}
+
+bool DownloadPart::publish(std::error_code& ec) {
+    bool synced = false;
+    auto attempt = [&] {
+        if (!synced) synced = platform::sync_file(path_);
+        if (synced) platform::replace_file_synced(path_, destination_, ec);
+        else ec = std::make_error_code(std::errc::io_error);
+    };
+    attempt();
+#ifdef _WIN32
+    // A scanner can briefly block either the reopen for FlushFileBuffers or the rename.
+    for (int retry = 0; ec && retry < 5; ++retry) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20 << retry));
+        attempt();
+    }
+#endif
+    if (ec) return false;
+    path_.clear();
+    return true;
+}
 
 fs::path update_dir(const fs::path& install_dir) { return install_dir / "update"; }
 

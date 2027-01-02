@@ -21,9 +21,9 @@
 #include "game/pet_buttons.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/tracking.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/pet_packets.h"
 #include "ui/ui_ini.h"
 

@@ -44,7 +44,7 @@
 #include "core/ini_file.h"
 #include "core/server_profile.h"
 #include "core/shared_file_cache.h"
-#include "game/appearance_data.h"
+#include "assets/appearance_data.h"
 #include "game/character_property_sets.h"
 #include "nav/nav_mesh.h"
 #include "platform/gpu_ipc.h"

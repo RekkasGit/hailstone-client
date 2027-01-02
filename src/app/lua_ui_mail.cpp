@@ -1,5 +1,5 @@
 // The mail windows: MailWindow (CMailWnd) and MailCompositionWindow (CMailCompositionWnd) over GameConnection's
-// UCS mail (game/mail.h, net/game_connection_mail.cpp). Rows, the message view and the reply text are built as the
+// UCS mail (game/mail.h, connection/game_connection_mail.cpp). Rows, the message view and the reply text are built as the
 // original's CMailWnd_AddMessageRow, CMailWnd_BuildMessageSTML and CMailWnd_ComposeReply build them.
 
 #include <ctime>
@@ -19,7 +19,8 @@
 #include "core/log.h"
 #include "game/mail.h"
 #include "game/feature_restrictions.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
+#include "platform/local_time.h"
 
 namespace hailstone::app {
 
@@ -33,7 +34,8 @@ std::string eqstr(UiHost& host, std::uint32_t id, std::vector<std::string> args 
 std::string ctime_text(std::uint32_t t) {
     std::time_t tt = static_cast<std::time_t>(t);
     char buf[64] = {};
-    if (std::tm* tm = std::localtime(&tt)) std::strftime(buf, sizeof buf, "%a %b %d %H:%M:%S %Y", tm);
+    const auto tm = platform::local_time(tt);
+    if (!tm || !std::strftime(buf, sizeof buf, "%a %b %d %H:%M:%S %Y", &*tm)) return {};
     return buf;
 }
 

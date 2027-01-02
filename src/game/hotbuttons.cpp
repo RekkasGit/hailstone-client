@@ -3,13 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
-#include <fstream>
 #include <iterator>
 #include <optional>
 #include <system_error>
 #include <utility>
 #include <vector>
 
+#include "core/atomic_file.h"
 #include "core/file_writer.h"
 #include "core/ini_file.h"
 #include "core/log.h"
@@ -191,13 +191,14 @@ void HotButtonStore::save(IniFile& ini) const {
 }
 
 void HotButtonStore::load_lua(const std::filesystem::path& dir) {
+    if (dir.empty()) return;
+    core::file_writer().settle(dir); // one save job for the whole set, including removals
     for (int i = 0; i < kSocialPages * kSocialButtons; ++i) {
         Social& s = social(i);
         s.lua = {};
-        std::ifstream f(dir / lua_social_file_name(i), std::ios::binary);
-        if (!f) continue;
-        std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
-        auto parsed = parse_lua_social(text);
+        const auto text = read_text_file(dir / lua_social_file_name(i));
+        if (!text) continue;
+        auto parsed = parse_lua_social(*text);
         if (!parsed) continue;
         s.lua = parsed->lua;
         if (s.name.empty()) {
@@ -208,6 +209,7 @@ void HotButtonStore::load_lua(const std::filesystem::path& dir) {
 }
 
 bool HotButtonStore::save_lua(const std::filesystem::path& dir) const {
+    if (dir.empty()) return false;
     // The frame only formats the texts; the reads, writes and removes are the file thread's.
     std::vector<std::pair<std::filesystem::path, std::optional<std::string>>> files;
     for (int i = 0; i < kSocialPages * kSocialButtons; ++i) {
@@ -216,14 +218,15 @@ bool HotButtonStore::save_lua(const std::filesystem::path& dir) const {
         if (s.empty() || !s.is_lua()) files.emplace_back(std::move(path), std::nullopt);
         else files.emplace_back(std::move(path), format_lua_social({s.name, s.color, s.lua, {}}));
     }
-    core::file_writer().post([files = std::move(files)] {
+    return core::file_writer().post(dir, [files = std::move(files)] {
         std::error_code ec;
         for (const auto& [path, text] : files) {
-            if (!text) std::filesystem::remove(path, ec);
-            else if (!core::file_writer().replace_now(path, *text)) log::warn("cannot write {}", path_utf8(path));
+            if (!text) {
+                std::filesystem::remove(path, ec);
+                if (ec) log::warn("cannot remove {}: {}", path_utf8(path), ec.message());
+            } else if (!core::file_writer().replace_now(path, *text)) log::warn("cannot write {}", path_utf8(path));
         }
     });
-    return true;
 }
 
 int store_social(HotButtonStore& store, std::string_view name, std::string_view line, std::int32_t color,

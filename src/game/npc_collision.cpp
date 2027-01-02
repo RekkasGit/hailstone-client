@@ -8,7 +8,7 @@
 
 #include "game/mechanics/collision_movement.h"
 #include "game/picking.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/world_state.h"
 
 namespace hailstone::game {

@@ -32,7 +32,7 @@
 #include "game/effect_hooks.h"
 #include "game/light_list.h"
 #include "game/particles.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/scene_light.h"
 #include "game/spawn_heights.h"
 #include "game/view_distance.h"

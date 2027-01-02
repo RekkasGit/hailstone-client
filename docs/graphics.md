@@ -10,6 +10,9 @@ multi-pass light details are not planned unless a feature needs them. The classi
 On Vulkan devices that support `maintenance4`, the client enables it so shared vertex shaders can supply outputs
 that only some fragment shaders read.
 
+Frame generation and upscaling release partially built GPU resources on failure. Device recovery drops
+outstanding frame recordings, and ray lighting skips surfaces without a usable normal.
+
 ## Windows overlays and capture tools
 
 Before the first frame, Hailstone checks its own process for known 64-bit DLLs from AMD Radeon, Discord,
@@ -122,6 +125,20 @@ The parts:
 
 The tests and the GPU lab link the Vulkan module directly. The renderer loader tests also open the installed modules.
 
+### 3D item previews
+
+Alt + right-click an item to see it on a copy of your character or on its own. Marketplace has its own
+view. **Inventory → Dye** dresses a third copy in the draft colours and keeps the camera angle when a
+swatch changes. Each window requests an image only while drawing it. All four renderers use the same
+model selection, equipment, orbit camera, idle animation and attached effects in `app/item_preview_view.cpp`.
+
+Vulkan and Metal draw the views in the scene's preview passes. Direct3D 12 and OpenGL take up to three
+`rhi::Preview` records with the frame. Each has its own posed actor and particle streams, independent
+depth and transparent colour. The module resolves coverage and converts the linear colour to straight
+alpha and display RGB before the UI samples it. A resize replaces the UI texture only after creating its
+replacement. A device restart recreates the targets and the next HUD repaint draws them again.
+Direct3D 12 needs resource binding tier 2 for the preview, as it does for characters in the world.
+
 ### Direct3D 12
 
 `renderers/hailstone_dx12.dll` is for Windows machines whose Vulkan driver is bad or missing. It is experimental, and
@@ -157,7 +174,7 @@ What it leaves out or does more simply:
 | Edge fog | None past the zone's edge ("Zone edge fog"): the module is given it (`rhi::Effects::zone_fog`) but does not draw it |
 | Motion | TAA follows the camera, not each character. FSR 3 becomes TAA at the same scale. No frame generation |
 | Effects | No marks on the ground (footprints, ripples: the client writes them, the module draws none) or add-on geometry. In first person, the player's own items show no particles or glows (no hand pose is kept) |
-| UI | No 3D item previews. Nameplates are hidden by the scene's depth pixel by pixel, with Vulkan's own `plate_depth` shaders (`rhi::kDepthTestsPlates`, "Name plates: hidden by geometry"). Chat bubbles over heads are hidden by the cached line of sight: a ray to each head, cast again when the camera or the head moves a quarter of a unit or a tenth of a second passes, at most 24 a frame (`app/overlay_sight.h`, frame section "nameplate line of sight") so a crowd's rays do not all fall in one frame. A ray passes over the zone's and the objects' triangles whose boxes miss it (the frame sections "line of sight: zone", "objects and doors", "moving parts"). The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
+| UI | [3D item previews](#3d-item-previews) for equipment, Marketplace and Armor Dye. Nameplates are hidden by the scene's depth pixel by pixel, with Vulkan's own `plate_depth` shaders (`rhi::kDepthTestsPlates`, "Name plates: hidden by geometry"). Chat bubbles over heads are hidden by the cached line of sight: a ray to each head, cast again when the camera or the head moves a quarter of a unit or a tenth of a second passes, at most 24 a frame (`app/overlay_sight.h`, frame section "nameplate line of sight") so a crowd's rays do not all fall in one frame. A ray passes over the zone's and the objects' triangles whose boxes miss it (the frame sections "line of sight: zone", "objects and doors", "moving parts"). The HUD is kept between repaints as with Vulkan (`rhi::kCachesHud`) |
 | Cost | Textures (BC as they are), the zone's geometry and each character mesh's vertices are kept in memory for a lost device. The module places its textures in shared 8 MiB heaps, each in the smallest free range that holds it (`render/heap_ranges.h`; a texture over half a heap committed on its own, as Vulkan's 8 MiB memory blocks, so that heaps empty once a crowd's textures go) and writes uploads into 32 MiB staging pages it reuses (as Vulkan's memory blocks), so a character's look, 10 to 30 textures, makes no allocation of its own for each (out of memory, the idle pages are let go before an allocation is tried again); the hitch log's "module uploads" is the time the module spends on them. The zone is culled on the CPU alone, without Vulkan's GPU visibility culling, and without texture streaming (every texture whole); characters animate at full rate however far (no animation detail by distance), and those wholly behind a wall are drawn (no depth tiles, `render/depth_tiles.h`). Back faces are culled per draw as with Vulkan (the zone's runs, the characters' and objects' parts) |
 
 A lost device is replaced between frames: `render::Renderer` keeps every buffer and texture and uploads them again
@@ -2592,6 +2609,7 @@ Close, Far Start Distance the Start Distance under Grass - Far, and so on.
 - **Close Grass Length** (`display.grass_length`) and **Far Grass Length** (`display.grass_length_far`): 25 to 200 % of
   the height the zone's rules give the lawn, 109 and 147 by default. The first holds to Close Grass Distance, the second from Far
   Start Distance, evenly between (`render::lawn_length`). Moss Grass Height comes on top.
+- **Snow Buries Grass** (`display.grass_snow`, on): what lying snow does to the lawn ("Radial flora: the lawn under snow").
 
 The numbers behind those (`app::kGrassFineFields`, `render::LawnTuning`), for testing. All act at once:
 
@@ -2640,6 +2658,7 @@ Flora Distance was the lawn's reach too before Far End Distance. A character's s
 | Fill Start Angle | 22 degrees | 45 degrees |
 | Face Camera | 100 % | 0 % |
 | Moss Grass Height | 100 % | 100 % |
+| Snow Buries Grass | on | on |
 | Fade Out Amount, Length | 100 %, 0 % | 100 %, 20 % |
 
 Old is as much grass as there was before the sliders, not the old picture: the blended colours, the filled gaps, the
@@ -2651,6 +2670,28 @@ Blades are made in the vertex shader: memory is the same at any density; GPU tim
 
 Tiles fill nearest first, so when a frame reaches `FloraRenderer::kMaxPlants` (262,144) far plants are left out. A
 plant is 40 bytes to the GPU a frame.
+
+#### Radial flora: the lawn under snow
+
+Hailstone's own (`render::LawnDensity::snowed`, in the modern lighting, which alone draws lying snow). Against white ground every
+blade that grows, shrinks or widens as the player runs shows. So as snow settles the lawn goes over to one state at every
+distance, short and thin enough that the ground shows between the blades:
+
+- **Density:** all three levels go to 14 % of Far Grass Density's count at Far Start Distance (`kSnowGrassDensity`), at least
+  one tuft (`render::lawn_lod_count`; two a patch at the defaults, where 56 stood near and 14 far off). With one count nothing thins or
+  widens with distance. The counts are fractions on the way, so tufts shrink away one after another. With Flat Blades on,
+  its sparser level rises to that count. At a Far Grass Density of 0 there is still none far off, and the near lawn goes
+  by that level's usual 16.
+- **Length:** 25 % of the zone's own height near and far (`kSnowGrassLength`), Moss Grass Height on top. Ground too steep for
+  snow (`lawn_snow_lies`, as `snow_cover`: none past about 57 degrees, all to 26) keeps its length, but thins as the rest.
+- **Slope Thickness:** its further layers shrink away as the snow settles, on ground too steep for snow too.
+- **Fill Amount:** none, as its circle goes along with the player.
+- **When:** by the snow lying (`WeatherLook::snow`), from 0.1 and wholly at 0.5 (`lawn_snowed`), the most a light snowfall
+  leaves: about a minute into it. It grows back as the snow melts.
+
+It goes by the zone's snow, not by cover: grass under a roof is buried too. The wind, feet and Face Camera still move the
+blades. `/debug_snowgrass` draws the lawn so in any weather and lighting, without the white ground; in the zone viewer
+`--weather snow N` settles snow on modern grass with Vulkan and the portable renderers.
 
 ## Zone flora
 
@@ -6395,7 +6436,8 @@ labels.
 | `display.grass_wide_squares` .. `display.grass_fill_zoom` | see there | see there | the ten finer grass numbers (Radial flora: distance and density) |
 | `display.grass_length` | percent, 25 .. 200 | 109 | how tall the lawn stands near the player (Close Grass Length) |
 | `display.grass_length_far` | percent, 25 .. 200 | 147 | the same from Far Start Distance on (Far Grass Length) |
-| `display.grass_custom` | twenty-seven numbers | | the player's own grass sliders while a preset is on (`app/grass_tweaks.h`) |
+| `display.grass_snow` | 0, 1 | 1 | lying snow shortens and thins the lawn to one state near and far (Snow Buries Grass; `render::LawnDensity::snowed`); modern only |
+| `display.grass_custom` | twenty-eight numbers | | the player's own grass sliders while a preset is on (`app/grass_tweaks.h`) |
 | `display.grass_face` | percent, 0 .. 100 | 100 | how far the blades turn their flat side to the camera (Face Camera) |
 | `display.grass_fill` | percent, 0 .. 700 | 74 | how much lawn grows in round the player as the camera zooms out and looks down (Fill Amount; `render::lawn_fill_layers`, `lawn_fill_view`) |
 | `display.grass_fill_angle` | degrees, 0 .. 80 | 22 | how far down the camera looks before that grass starts to grow in (Fill Start Angle; `render::lawn_fill_view`) |

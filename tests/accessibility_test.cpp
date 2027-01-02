@@ -381,6 +381,11 @@ TEST_CASE("Minimum text size: ui.SetWindowFontScale and ui.PushFont never go bel
         const float base = ImGui::GetFontSize();
         REQUIRE(base > 0.0f);
 
+        run("assert(not pcall(ui.SetWindowFontScale, 0)); assert(not pcall(ui.SetWindowFontScale, 0/0))");
+        run("assert(not pcall(ui.RedrawIn, 0/0)); assert(not pcall(ui.RedrawIn, math.huge))");
+        const auto clips = ImGui::GetWindowDrawList()->_ClipRectStack.Size;
+        run("assert(not pcall(ui.EdgeButton, {}, 0, 0, 1, 1))");
+        CHECK(ImGui::GetWindowDrawList()->_ClipRectStack.Size == clips);
         ui::set_text_floor_px(0.0f); // no floor: the scale as asked
         run("ui.SetWindowFontScale(0.5)");
         CHECK(ImGui::GetFontSize() < base);

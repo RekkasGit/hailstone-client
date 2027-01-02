@@ -25,7 +25,7 @@
 #include "core/path_utf8.h"
 #include "core/update_manifest.h"
 #include "core/zip_read.h"
-#include "net/server_files.h"
+#include "connection/server_files.h"
 #include "platform/durable_file.h"
 #include "platform/shared_file.h"
 #include "plugin/native_plugins.h"

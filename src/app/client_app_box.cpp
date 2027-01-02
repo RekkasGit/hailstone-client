@@ -357,7 +357,7 @@ void ClientApp::update_box_display() {
             box_display_failed_ = true;
             return;
         }
-        // The copies read the window's own connection's game files rather than load their own (GameFiles, net/game_connection.h).
+        // The copies read the window's own connection's game files rather than load their own (GameFiles, connection/game_connection.h).
         net::ConnectionOptions copy_options;
         if (conn_) copy_options.files = conn_->game_files();
         box_copies_ = BoxCopies::open(game_, std::move(copy_options), error);
@@ -477,6 +477,7 @@ void ClientApp::hide_box() {
         if (ui_api_) ui_api_->save_layout(); // (nothing of the box's: its character's UI.ini is read only here)
         game_view_.chat.lines.clear();
         box_local_chat_.clear();
+        forget_chat_history(); // (not saved: read again when a box is shown, this same one too)
         ++game_view_.chat.revision;
         core::ui_revision::bump(core::ui_revision::Source::Chat);
         let_go_of_box_connection(); // (before the copy goes back to the worker: BoxCopies::attach)
@@ -515,6 +516,12 @@ void ClientApp::update_box_shown() {
     const auto t0 = Clock::now();
     const auto u = box_copies_->update(t0);
     if (!showing_box()) return;
+    if (u.box_camped) {
+        // At once, not when its status file is next read (update_box_launch): character select is not drawn from a box.
+        log::info("box: {} camped to character select: no longer shown", box_shown_character_);
+        hide_box();
+        return;
+    }
     update_box_windows(t0);
     // Step 3e: the stream applied on the frame (or an idle frame's lock and check).
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();

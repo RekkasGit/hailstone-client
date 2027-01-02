@@ -145,7 +145,7 @@ public:
     // The movement touched switch `id` (TouchingSwitch: a trap's damage, a touch-activated door or portal used);
     // false when the movement is to keep the touch (as the original's return). `objects` gives the door's reach.
     bool touching_switch(net::GameConnection& conn, const GameDir& game, const WorldObjects* objects, std::uint8_t id);
-    // The body as the doors' next ProcessSwitches frame's rider (net/game_connection: update_doors): a lift carries
+    // The body as the doors' next ProcessSwitches frame's rider (connection/game_connection: update_doors): a lift carries
     // it, a door swinging into it pushes it. The connection keeps `objects` until the next call: whoever frees them
     // first gives the connection no riders (GameConnection::set_door_riders(nullptr)).
     void set_door_riders(net::GameConnection& conn, const WorldObjects* objects);

@@ -120,7 +120,7 @@ manifest's `caps` (docs/addons.md).
 | `EverQuest` | | `everquest` | the game state and server name |
 | `MacroQuest` | | `macroquest` | inherits `EverQuest` and shares `Build` (4), `BuildName` (`Emu`), `BuildDate`, `Version` and `Path[config]` / `Path[resources]` with `Hailstone` |
 | `Hailstone` | | `hailstone` | client information. `NativeNameplateManager` is true on builds with the built-in manager |
-| `Time` | | `time` | the computer's local time |
+| `Time` | | `time` | the computer's local time. The value and its members return nil if the system cannot convert the timestamp. |
 | `GameTime` | | `gametime` | Norrath's time of day; NULL before the server sent it |
 | `Heading` | degrees | `heading` | a heading made from a number (wrapped to 0..360) |
 | `LineOfSight` | `y,x,z:y,x,z` | bool | line of sight between two points through the zone's collision (below) |
@@ -188,7 +188,7 @@ the clean name.
 | `Distance3D` | float | distance from the player |
 | `DistanceZ` | float | height difference from the player |
 | `MaxRangeTo` | float | its melee radius, at least 14 |
-| `Height` | float | its size |
+| `Height` | float | its avatar height, as in MacroQuest: how far its position is above its feet, about half as tall as it is |
 | `Moving` | bool | |
 | `FeetWet` | bool | the feet are in water or another liquid |
 | `Levitating` | bool | levitating (MacroQuest's: not flying, nor levitating while running) |
@@ -2044,7 +2044,7 @@ or -1 and say so in the chat window. Only call these on the client's thread, fro
 | `write_chat_color(text, color)` | | a chat line in one of the game's chat colours |
 | `do_command(line)` | per command | |
 | `add_command`, `remove_command` | `commands` | |
-| `command_exists(name)` | | whether a typed `/name` would run a command, in the order the line would: `HAILSTONE_COMMAND_ADDED` (1) when a plugin, a script or the client added it, else `HAILSTONE_COMMAND_GAME` (2) for the game's own (any prefix of its names; GM commands only for a GM), else 1 for the start of an added command's name, else 0. The `/` is optional; a name with a space is 0. Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` |
+| `command_exists(name)` | | whether `/name` is a command already: `HAILSTONE_COMMAND_ADDED` (1) when a plugin, a script or the client added one of exactly that name, else `HAILSTONE_COMMAND_GAME` (2) for the game's own (any prefix of its names; GM commands only for a GM), else 0. The start of an added command's name is 0: a typed line runs that command by it, but the name is free to add. The `/` is optional; a name with a space is 0. Added later in ABI 3: test `HAILSTONE_HOST_HAS(host, command_exists)` |
 | `parse(text, out, size)` | `read` | |
 | `add_tlo`, `remove_tlo` | | |
 | `send_packet(stream, opcode, data, size)` | `packets` | to the server, through the other plugins' outgoing hooks |

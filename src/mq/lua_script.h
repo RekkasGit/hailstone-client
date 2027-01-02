@@ -264,6 +264,7 @@ struct Script {
     // Modules already loaded into this state remain subject to a later server policy change.
     std::vector<std::pair<std::string, Sha256Digest>> modules;
     plugin::TloCaller tlo_caller;
+    std::shared_ptr<plugin::CommandLifetime> command_lifetime = std::make_shared<plugin::CommandLifetime>();
     std::vector<std::pair<std::filesystem::path, Sha256Digest>> tlo_modules;
     bool managed = false;
     Sha256Digest managed_revision{};

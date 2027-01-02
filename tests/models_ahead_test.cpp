@@ -8,7 +8,7 @@
 
 #include "assets/character.h"
 #include "assets/models_ahead.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 
 using namespace hailstone::assets;
 

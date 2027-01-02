@@ -7,7 +7,7 @@
 #include "app/actions_ui.h"
 #include "app/lua_ui.h"
 #include "game/chat_input.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

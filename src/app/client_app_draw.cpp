@@ -554,9 +554,12 @@ void ClientApp::sync_item_preview() {
 
 bool ClientApp::ensure_preview_view(PreviewSlot& slot) {
     if (slot.view) return true;
-    if (display_.portable() || !actor_library_ || display_.frames_begun() < slot.retry_frame) return false;
+    if (!actor_library_ || display_.frames_begun() < slot.retry_frame) return false;
     try {
-        slot.view = display_.make_scene<ItemPreviewView>(game_, actor_library_, shader_dir_);
+        if (auto* renderer = display_.portable())
+            slot.view = std::make_unique<ItemPreviewView>(*renderer, game_, actor_library_, shader_dir_);
+        else
+            slot.view = display_.make_scene<ItemPreviewView>(game_, actor_library_, shader_dir_);
         slot.retry_frame = 0;
         return true;
     } catch (const render::DeviceLost& e) {
@@ -576,15 +579,16 @@ void ClientApp::sync_item_preview(PreviewSlot& slot, const net::GameConnection::
         return;
     }
     if (!ensure_preview_view(slot)) return;
+    const auto* actors = drawn_actors();
     if (ip->actor) {
         if (ip->serial == slot.serial) return;
         slot.serial = ip->serial;
-        if (!actor_renderer_) {
+        if (!actors) {
             slot.view->clear_subject();
             return;
         }
         const auto& actor = *ip->actor;
-        auto choice = actor_renderer_->choose_model(actor);
+        auto choice = actors->choose_model(actor);
         if (!choice.model) {
             slot.view->clear_subject();
             return;
@@ -598,8 +602,8 @@ void ClientApp::sync_item_preview(PreviewSlot& slot, const net::GameConnection::
     }
     const game::Spawn* me = conn_->world().player();
     // 0x577700: on a copy of the player (0x5769a0) or the item's own model (0x577440).
-    if (ip->on_player && me && actor_renderer_) {
-        auto choice = actor_renderer_->choose_model(*me);
+    if (ip->on_player && me && actors) {
+        auto choice = actors->choose_model(*me);
         if (!choice.model) {
             if (slot.view->has_subject()) slot.view->clear_subject();
             return;
@@ -627,7 +631,8 @@ void ClientApp::sync_item_preview(PreviewSlot& slot, const net::GameConnection::
 bool ClientApp::sync_armor_dye_preview(PreviewSlot& slot) {
     const auto draft = ui_host_.armor_dye_preview();
     const auto* me = conn_ ? conn_->world().player() : nullptr;
-    if (!draft || !me || !actor_renderer_) {
+    const auto* actors = drawn_actors();
+    if (!draft || !me || !actors) {
         if (slot.view && slot.view->has_subject()) slot.view->clear_subject();
         return false;
     }
@@ -635,7 +640,7 @@ bool ClientApp::sync_armor_dye_preview(PreviewSlot& slot) {
     auto look = game::drawn_appearance(*draft, me->race);
     game::resolve_new_armor_filter(look, hero_forge_filter());
     const float scale = me->heights.model_scale;
-    auto choice = actor_renderer_->choose_model(*me);
+    auto choice = actors->choose_model(*me);
     if (!choice.model || !ensure_preview_view(slot)) {
         if (slot.view && slot.view->has_subject()) slot.view->clear_subject();
         return false;

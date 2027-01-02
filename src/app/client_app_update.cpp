@@ -74,12 +74,22 @@ void ClientApp::start_updater() {
 
 void ClientApp::update_updater() {
     if (!opts_.updates) return;
-    // The login screen is up: an update installed at the last quit started fine. While another Hailstone holds the
-    // install lock (a moment: it cannot install while this one runs), the next frame tries again.
-    if (!update_confirmed_ && screen_ == Screen::Login &&
-        update_started_fine(platform::install_dir(), release_version())) {
-        update_confirmed_ = true;
-        retire_old_release_files(platform::install_dir());
+    // The first login screen confirms the pending update. Retiring old release files can hash
+    // large files. Keep this job on the writer, drained before we release the running claim.
+    if (update_confirmation_.valid() &&
+        update_confirmation_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+        try {
+            update_confirmed_ = update_confirmation_.get();
+        } catch (const std::exception& e) {
+            log::warn("Update: startup cleanup failed: {}", e.what());
+        }
+    }
+    if (!update_confirmed_ && !update_confirmation_.valid() && screen_ == Screen::Login) {
+        update_confirmation_ = core::file_writer().run([install = platform::install_dir()] {
+            if (!update_started_fine(install, release_version())) return false; // another window holds the lock
+            retire_old_release_files(install);
+            return true;
+        });
     }
     if (!updater_) return;
     const UpdateStatus s = updater_->status();

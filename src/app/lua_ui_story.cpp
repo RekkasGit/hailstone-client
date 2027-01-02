@@ -10,6 +10,7 @@
 #include "app/lua_ui_windows.h"
 #include "core/file_time.h"
 #include "core/game_dir.h"
+#include "platform/local_time.h"
 
 namespace hailstone::app {
 
@@ -117,7 +118,8 @@ private:
         for (const auto& s : stories_) {
             std::time_t t = static_cast<std::time_t>(s.time);
             char buf[64] = {};
-            std::strftime(buf, sizeof buf, "%a %b %e %H:%M:%S %Y", std::localtime(&t)); // ctime without its new line
+            const auto tm = platform::local_time(t);
+            if (!tm || !std::strftime(buf, sizeof buf, "%a %b %e %H:%M:%S %Y", &*tm)) buf[0] = 0;
             list_.rows.push_back(ListRow{{buf, s.title}});
         }
     }

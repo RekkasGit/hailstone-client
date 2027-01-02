@@ -10,7 +10,7 @@
 #include "app/lua_ui_windows.h"
 #include "core/game_dir.h"
 #include "game/quantity_dialog.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "scratch_dir.h"
 
 using namespace hailstone;

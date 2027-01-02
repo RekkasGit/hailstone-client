@@ -10,12 +10,7 @@ This file remains the shared source for repository instructions.
 
 Hailstone is a portable client for EQEmu servers, written from scratch in C++20 with Vulkan. It speaks the RoF2 protocol, reads the player's own game folder and ships no game assets.
 
-The product name is Hailstone, and the code uses it too (`namespace hailstone`, `HAILSTONE_*`, the `hailstone_*` targets). Up to 0.6 those were `nmsc`, `NMSC_*` and `nmsc_*`. The old names stay only where something outside the repository still uses them:
-
-- `NMSC_*` environment variables and CMake settings, read as a fallback;
-- saved window names, renamed at start.
-
-Do not add new ones. The repository was called `nms-client`; it is now `hailstone-client`.
+The project is `hailstone-client`. Its code uses the `hailstone` namespace, `HAILSTONE_*` environment variables and CMake settings, and `hailstone_*` targets. Do not add aliases for the old names.
 
 Read before you change anything, in this order:
 
@@ -66,7 +61,7 @@ Read before you change anything, in this order:
   - A build of a shader that stops reading an input still names it for Direct3D 12, under `HAILSTONE_ALL_ZONE_INPUTS` in the zone's shaders (docs/graphics.md "Direct3D 12").
 - The GPU can be lost at any time (a driver reset) and the client recovers (docs/research/device-loss.md). The client has one `VkDevice`, `VkContext`'s: waits, submits and presents go through `VkContext`, never raw `vkWaitForFences` / `vkQueueSubmit2` / `vkDeviceWaitIdle`. Hold `VkContext&`, not copies of its device, queue or allocator. A new member of `ClientApp` that owns GPU objects is torn down and made again in `ClientApp::recover_device`; check it with `/debug_gpulost`.
 - No assumptions about the size of `long` or `wchar_t`, path separators, byte order, or the order of function-argument evaluation.
-- Layers depend downward only: `app` -> `nav` / `plugin` / `mq` -> `game` / `ui` / `render` / `audio` -> `assets` / `net` / `web` -> `core` / `platform`. A folder includes its own row and the rows below. `tools/check_layers.py` enforces it; the old exceptions in `tools/data/layer_exceptions.txt` are only ever removed, never added.
+- Layers depend downward only: `app` -> `connection` / `nav` / `plugin` / `mq` -> `game` / `ui` / `render` / `audio` -> `assets` / `net` / `web` -> `core` / `platform`. A folder includes its own row and the rows below. `tools/check_layers.py` enforces it; `tools/data/layer_exceptions.txt` must stay empty of exceptions. Keep session transport and packet codecs in `net/`, gameplay dispatch and server file policy in `connection/`.
 - New code turns a path into text with `core/path_utf8.h`, not `path::string()`. `tools/check_path_strings.py` holds each file's old count and lets it only go down.
 - Known compiler traps:
   - MSVC needs `NOMINMAX` before `<windows.h>` and has no `__builtin_*`.

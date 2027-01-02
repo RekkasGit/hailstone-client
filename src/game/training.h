@@ -5,7 +5,7 @@
 // before a train request (PcZoneClient_CanTrainSkillOrLanguage @0x5855a0)
 // and which languages a
 // character may learn (PcClient::checkLang @0x581800). Pure rules; the
-// packets are handled in net/game_connection_progress.cpp.
+// packets are handled in connection/game_connection_progress.cpp.
 
 #include <array>
 #include <cstdint>
@@ -14,10 +14,9 @@
 #include <string>
 #include <vector>
 
-namespace hailstone::game {
+#include "net/training_limits.h"
 
-inline constexpr int kTrainSkills = 100;    // PACKET_SKILL_ARRAY_SIZE
-inline constexpr int kTrainLanguages = 32;
+namespace hailstone::game {
 
 // One row of the training window: kind < 100 is a skill, 100 + n language n.
 // cap is the guildmaster's limit (the skill array's value; 100 for languages).

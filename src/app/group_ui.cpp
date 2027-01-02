@@ -9,7 +9,7 @@
 #include "game/eq_names.h"
 #include "game/spells.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/pet_packets.h"
 
 namespace hailstone::app {

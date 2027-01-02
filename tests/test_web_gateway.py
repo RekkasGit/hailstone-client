@@ -8,8 +8,10 @@ import importlib.util
 import os
 import pathlib
 import re
+import shutil
 import socket
 import struct
+import subprocess
 import tempfile
 import threading
 import time
@@ -519,6 +521,46 @@ class FetchTest(ServeTest):
         source = (SERVE.parent.parent / 'src/core/addon_source.cpp').read_text(encoding='utf-8')
         hosts = re.search(r'kHosts = \{(.*?)\};', source, re.DOTALL)[1]
         self.assertEqual(sorted(re.findall(r'"([^"]+)"', hosts)), sorted(serve.FETCH_HOSTS))
+
+
+class WebDownload(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("node"), "needs Node.js")
+    def test_growth_during_stream(self):
+        # Run the embedded JavaScript with an allocator that replaces the heap view on every call.
+        source = (SERVE.parent.parent / "src/platform/web/web_http.cpp").read_text(encoding="utf-8")
+        body = re.search(r"EM_JS\(void, hailstone_http_open, [^\n]+\{(.*?)\n\}\);", source, re.S)[1]
+        harness = """
+const assert = require('assert').strict;
+const memory = new WebAssembly.Memory({initial: 1});
+let HEAPU8 = new Uint8Array(memory.buffer);
+const Module = {};
+const UTF8ToString = () => 'mock';
+const _hailstone_http_buffer = n => {
+    memory.grow(1);
+    HEAPU8 = new Uint8Array(memory.buffer);
+    return 0;
+};
+const _hailstone_http_waiting = () => 0;
+const data = [];
+let reported;
+const _hailstone_http_answered = (id, status, total) => { reported = [id, status, total]; };
+const _hailstone_http_received = (id, n) => data.push(...HEAPU8.slice(0, n));
+process.exitCode = 1;
+const _hailstone_http_ended = (id, n) => {
+    assert.equal(n, 0);
+    assert.deepEqual(reported, [1, 200, 4]);
+    assert.deepEqual(data, [3, 4, 5, 6]);
+    process.exitCode = 0;
+};
+const chunks = [new Uint8Array([3, 4]), new Uint8Array([5, 6])];
+const fetch = async () => ({
+    ok: true,
+    headers: new Map([['X-Hailstone-Status', '200'], ['Content-Length', '4']]),
+    body: {getReader: () => ({read: async () => ({done: !chunks.length, value: chunks.shift()})})}
+});
+"""
+        subprocess.run(["node"], input=harness + "(function(id, url) {" + body + "})(1, 0);",
+                       text=True, check=True, timeout=15)
 
 
 if __name__ == '__main__':

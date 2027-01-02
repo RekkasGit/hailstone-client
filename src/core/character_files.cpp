@@ -5,7 +5,6 @@
 
 #include "core/ascii_case.h"
 #include "core/game_dir.h"
-#include "core/log.h"
 #include "core/server_profile.h"
 
 namespace hailstone {
@@ -51,61 +50,6 @@ CharacterFiles character_files(std::string_view profile, std::string_view world,
     CharacterFiles f;
     if (!profile.empty() && !world.empty() && !character.empty()) f.dir = character_dir(profile, world, character, servers);
     return f;
-}
-
-int adopt_unsorted_character_files(std::string_view profile, std::string_view world, std::string_view character,
-                                   const std::filesystem::path& servers) {
-    const CharacterFiles to = character_files(profile, world, character, servers);
-    std::error_code ec;
-    if (to.empty() || std::filesystem::exists(to.dir, ec) || ec) return 0;
-    const std::filesystem::path characters = profile_characters_dir(profile, servers);
-    const std::string name = sanitize_file_name(character);
-    const CharacterFiles from{characters / name};
-    // Only the first world the character enters takes them: a character of the same name on another world is
-    // someone else, whose prices, hot buttons and address book these are not.
-    for (std::filesystem::directory_iterator it(characters, ec), end; !ec && it != end; it.increment(ec)) {
-        std::error_code dir_ec;
-        if (it->path() != from.dir && std::filesystem::is_directory(it->path() / name, dir_ec)) return 0;
-    }
-    ec.clear();
-    // Copied into a sibling folder first and renamed into place when every copy worked: a copy that fails leaves
-    // no world folder behind, and the next entry tries again.
-    const CharacterFiles part{to.dir.parent_path() / ("." + name + ".adopting")};
-    const std::filesystem::path pairs[][2] = {
-        {from.ui_ini(), part.ui_ini()},
-        {from.hot_buttons(), part.hot_buttons()},
-        {from.trader_prices(), part.trader_prices()},
-        {from.address_book(), part.address_book()},
-        {from.chat_ini(), part.chat_ini()},
-    };
-    std::filesystem::remove_all(part.dir, ec); // a run that died halfway
-    int copied = 0;
-    bool failed = false;
-    for (const auto& [old_file, new_file] : pairs) {
-        if (!std::filesystem::is_regular_file(old_file, ec)) continue;
-        std::filesystem::create_directories(new_file.parent_path(), ec);
-        if (!ec) std::filesystem::copy_file(old_file, new_file, ec);
-        if (ec) {
-            log::warn("layout: could not copy {} to {}: {}", old_file.string(), new_file.string(), ec.message());
-            failed = true;
-            break;
-        }
-        ++copied;
-    }
-    if (!failed && copied > 0) {
-        std::filesystem::rename(part.dir, to.dir, ec);
-        if (ec) {
-            log::warn("layout: could not move {} to {}: {}", part.dir.string(), to.dir.string(), ec.message());
-            failed = true;
-        }
-    }
-    if (failed || copied == 0) {
-        std::filesystem::remove_all(part.dir, ec);
-        return 0;
-    }
-    log::info("layout: {} of {}'s files copied from {} to {}", copied, std::string(character), from.dir.string(),
-              to.dir.string());
-    return copied;
 }
 
 IniFile load_chat_settings(const GameDir& game, const std::filesystem::path& chat_ini) {

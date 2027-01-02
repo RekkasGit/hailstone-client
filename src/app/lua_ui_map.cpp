@@ -69,15 +69,15 @@
 #include "game/map_files.h"
 #include "game/mechanics/abilities.h"
 #include "game/mechanics/character.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "game/slash_commands.h"
 #include "game/server_ext.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/zone_routes.h"
 #include "mq/map_filter.h"
 #include "mq/spawn_search.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "plugin/lua_keep.h"
 #include "ui/dev_screens.h"
 #include "ui/lua/lua_host.h"
@@ -160,6 +160,13 @@ struct LayerResult {
     std::unique_ptr<game::MapView> parsed;
     bool complete;
     bool native;
+};
+
+struct LayerLoad {
+    std::shared_ptr<const LayerRequest> request;
+    std::future<LayerResult> layers;
+    bool native = false;
+    bool complete = false; // never save or edit a placeholder or an incomplete read
 };
 
 std::optional<std::string> read_layer(const fs::path& path) {
@@ -325,6 +332,14 @@ struct BreadcrumbTrail {
 struct MapState {
     core::FileWriter& files = ScopedMapFilesForTest::current();
     game::MapView view;
+    LayerLoad load;
+    // Only while browsing. The window keeps the shared display settings and editor, the minimap keeps
+    // the player's geometry and any read still in flight. A return home needs no second file read.
+    struct LocalMap {
+        game::MapView geometry;
+        LayerLoad load;
+    };
+    std::unique_ptr<LocalMap> local;
     BreadcrumbTrail trail;
     std::optional<MapLineBounds> minimap_bounds;
     std::uint64_t minimap_line_revision = 0;
@@ -341,12 +356,8 @@ struct MapState {
     ComboData skins{{"Default"}, 0};
     struct SkinList { std::vector<std::string> maps, atlas; };
     std::future<SkinList> skin_scan;
-    std::shared_ptr<const LayerRequest> request;
-    std::future<LayerResult> layers;
     std::uint64_t layer_generation = 0;
-    bool native_map = false;
-    bool layers_ready = false; // never save or edit a placeholder or an incomplete read
-    bool can_edit() const { return layers_ready && !zone.empty(); }
+    bool can_edit() const { return load.complete && !zone.empty(); }
     // The settings file, and where map edits are written: the server's maps folder (UiHost::maps_dir), else maps/
     // in the character's folder.
     ui::UiIni* ini = nullptr;
@@ -413,14 +424,15 @@ struct MapState {
     }
 
     const std::vector<const game::MapLine*>& lines_near(const MapLineBounds& bounds, float margin) {
-        const auto revision = view.line_geometry_revision();
+        const auto& geometry = local ? local->geometry : view;
+        const auto revision = geometry.line_geometry_revision();
         if (minimap_line_revision != revision || !minimap_bounds || !minimap_bounds->contains(bounds)) {
             // Keep nearby lines in their original painting order. The margin accommodates movement and zooming
             // between searches. Exact visibility, layer and height checks still use the current view.
             const MapLineBounds expanded{bounds.low - margin, bounds.high + margin};
             minimap_bounds.reset();
             minimap_lines.clear();
-            for (const auto& line : view.lines)
+            for (const auto& line : geometry.lines)
                 if (!expanded.excludes(line.start, line.end)) minimap_lines.push_back(&line);
             minimap_bounds = expanded;
             minimap_line_revision = revision;
@@ -485,7 +497,7 @@ struct MapState {
         if (!can_edit() || user_maps().empty() || game::map_layer_file_name(zone, 0).empty()) return false;
         // Hailstone: saved on the file thread (core/file_writer.h), each file whole (a crash never leaves half a
         // layer), a layer that did not change not written again; a failure is logged there.
-        if (native_map) {
+        if (load.native) {
             auto bytes = game::write_native_map(view);
             if (!bytes) {
                 say(h, "Could not save this map. Check the map size, positions and labels.");
@@ -544,10 +556,11 @@ struct MapState {
     void reload_current(UiHost& h) {
         if (editing) save(h);
         zone.clear(); // reload the player's map on the next frame
-        request.reset();
+        load.request.reset();
+        if (local) local->load.request.reset();
     }
 
-    void load_zone(UiHost& h, const std::string& name, bool current = true) {
+    void select_zone(UiHost& h, const std::string& name, bool current) {
         if (editing) save(h); // 0x6ccea0
         if (!toolbar_open) editing = false;
         if (name != zone) clear_search();
@@ -560,24 +573,72 @@ struct MapState {
         forget_hover();
         label_window_open = false;
         automap = false;
-        minimap_bounds.reset();
-        minimap_lines.clear();
-        for (auto& pick : pick_views) pick.frame = -1;
-        // Retire the old lists on the reader too. Destroying thousands of nodes can itself take a frame.
-        auto parsed = std::make_unique<game::MapView>();
-        parsed->lines.swap(view.lines);
-        parsed->labels.swap(view.labels);
-        view.clear();
+        pick_views[kZoneMapView].frame = -1;
         view.pan_x = view.pan_y = 0;
         if (current) set_box(h);
         ++layer_generation;
-        layers_ready = false;
+    }
+
+    void take_geometry(game::MapView& out) {
+        out.lines.swap(view.lines);
+        out.labels.swap(view.labels);
+        out.next_label_id = view.next_label_id;
+        view.clear(); // forget selections, label placements and the line being walked
+        if (view.current_zone || !local) {
+            // Different maps can have the same geometry revision.
+            minimap_bounds.reset();
+            minimap_lines.clear();
+        }
+    }
+
+    void show_current(UiHost& h) {
+        if (!local || zone.empty()) {
+            reload_current(h);
+            return;
+        }
+        select_zone(h, player_zone, true);
+        auto old = std::make_unique<game::MapView>();
+        take_geometry(*old);
+        view.lines.swap(local->geometry.lines);
+        view.labels.swap(local->geometry.labels);
+        view.next_label_id = local->geometry.next_label_id;
+        view.relayout = true;
+        load.request.reset();
+        files.read([previous = std::move(load.layers), old = std::move(old)]() mutable {
+            previous = {};
+            old.reset();
+        });
+        load = std::move(local->load);
+        local.reset();
+    }
+
+    void load_zone(UiHost& h, const std::string& name, bool current = true) {
+        const bool leaving_home = !current && view.current_zone;
+        select_zone(h, name, current);
+        auto parsed = std::make_unique<game::MapView>();
+        if (leaving_home) {
+            auto home = std::make_unique<LocalMap>();
+            take_geometry(home->geometry);
+            home->load = std::move(load);
+            local = std::move(home);
+        } else {
+            take_geometry(*parsed);
+        }
+        std::unique_ptr<LocalMap> retired;
+        if (current) {
+            pick_views[kMinimapView].frame = -1;
+            retired = std::move(local);
+            if (retired) retired->load.request.reset();
+        }
+        load.complete = false;
         // Only the current future can publish. The weak request skips work queued for a previous zone or pack,
         // even if the player has already come back to the same short name.
-        request = std::make_shared<LayerRequest>(LayerRequest{roots(h), name, skin, current});
-        layers = files.read([&writer = files, weak = std::weak_ptr(request), parsed = std::move(parsed),
-                             previous = std::move(layers)]() mutable {
-            previous = {}; // retire a completed but never displayed result off the frame thread as well
+        load.request = std::make_shared<LayerRequest>(LayerRequest{roots(h), name, skin, current});
+        load.layers = files.read([&writer = files, weak = std::weak_ptr(load.request), parsed = std::move(parsed),
+                                  previous = std::move(load.layers), retired = std::move(retired)]() mutable {
+            // Destroying thousands of nodes can itself take a frame, including a result never displayed.
+            previous = {};
+            retired.reset();
             parsed->clear();
             auto active = weak.lock();
             bool native = false;
@@ -586,33 +647,54 @@ struct MapState {
         });
     }
 
-    void poll_layers(UiHost& h) {
-        if (!ready(layers)) return;
-        request.reset();
+    void ensure_player_zone(UiHost& h) {
+        const bool entered = h.zone_short_name != player_zone || h.zone_entry != player_zone_entry;
+        if (entered || zone.empty()) {
+            if (entered) trail.clear();
+            player_zone = h.zone_short_name;
+            player_zone_entry = h.zone_entry;
+            load_zone(h, player_zone);
+        } else if (view.current_zone && h.zone_box_valid && !box_valid) {
+            set_box(h);
+        }
+    }
+
+    void browse(UiHost& h, const std::string& name) {
+        // A script can select another map in the same frame as a map pack or profile change.
+        // Start the new local read before the atlas selection replaces the window's zone name.
+        if (!h.zone_short_name.empty()) ensure_player_zone(h);
+        load_zone(h, name, false);
+    }
+
+    void poll_layers(UiHost& h, LayerLoad& pending, game::MapView& target, const std::string& name) {
+        if (!ready(pending.layers)) return;
+        pending.request.reset();
         try {
-            auto result = layers.get();
+            auto result = pending.layers.get();
             auto& parsed = result.parsed;
             // Keep live view settings, zoom, Find and the latest world box. Only the font metrics need the UI.
             for (auto& label : parsed->labels) game::MapView::measure_label(label, measure_label);
-            forget_hover();
-            view.clear(); // advances the minimap geometry revision even if it drew an empty view while waiting
-            view.lines.swap(parsed->lines);
-            view.labels.swap(parsed->labels);
-            view.next_label_id = parsed->next_label_id;
-            if (!view.current_zone)
-                view.set_zone_extents(static_cast<int>(parsed->min_x), static_cast<int>(parsed->max_x),
-                                      static_cast<int>(parsed->min_y), static_cast<int>(parsed->max_y));
-            view.relayout = true;
-            native_map = result.native;
-            layers_ready = result.complete;
-            if (search_shown) run_search();
+            target.clear(); // advances the geometry revision even if the minimap drew while waiting
+            target.lines.swap(parsed->lines);
+            target.labels.swap(parsed->labels);
+            target.next_label_id = parsed->next_label_id;
+            pending.native = result.native;
+            pending.complete = result.complete;
+            if (&target == &view) {
+                forget_hover();
+                if (!view.current_zone)
+                    view.set_zone_extents(static_cast<int>(parsed->min_x), static_cast<int>(parsed->max_x),
+                                          static_cast<int>(parsed->min_y), static_cast<int>(parsed->max_y));
+                view.relayout = true;
+                if (search_shown) run_search();
+            }
             core::ui_revision::bump(core::ui_revision::Source::Ui);
-            log::info("map: {} ({} lines, {} labels, maps dir \"{}\")", zone, view.lines.size(), view.labels.size(), skin);
+            log::info("map: {} ({} lines, {} labels, maps dir \"{}\")", name, target.lines.size(), target.labels.size(), skin);
         } catch (const std::exception& e) {
-            log::warn("map: failed to load {}: {}", zone, e.what());
+            log::warn("map: failed to load {}: {}", name, e.what());
         }
-        if (!layers_ready)
-            say(h, "Could not read all map layers for " + zone + ". Editing is disabled. Reopen the map to retry.");
+        if (!pending.complete)
+            say(h, "Could not read all map layers for " + name + ". Editing is disabled. Reopen the map to retry.");
     }
 
     // ---- the atlas
@@ -939,12 +1021,12 @@ public:
         MapState& s = *s_;
         ++frames_;
         s.poll_skins();
+        if (h.in_game && !h.zone_short_name.empty()) s.ensure_player_zone(h);
         if (s.trail.enabled) {
             if (!h.in_game || !h.feet_valid || h.zone_short_name.empty() ||
                 (h.map_filters && h.map_filters->vanilla_mode())) {
                 s.trail.clear();
             } else {
-                if (h.zone_short_name != s.player_zone || h.zone_entry != s.player_zone_entry) s.trail.clear();
                 s.trail.sample(*s.player_map(h));
             }
         }
@@ -952,15 +1034,8 @@ public:
         const std::string& zone = h.zone_short_name;
         if (zone.empty()) return;
         s.update_routes(h);
-        // Choose the request before polling it. A late world box changes only the transform.
-        if (zone != s.player_zone || h.zone_entry != s.player_zone_entry || s.zone.empty()) {
-            s.player_zone = zone;
-            s.player_zone_entry = h.zone_entry;
-            s.load_zone(h, zone);
-        } else if (s.view.current_zone && h.zone_box_valid && !s.box_valid) {
-            s.set_box(h);
-        }
-        s.poll_layers(h);
+        if (s.local) s.poll_layers(h, s.local->load, s.local->geometry, s.player_zone);
+        s.poll_layers(h, s.load, s.view, s.zone);
         if (!s.atlas_pending.empty()) s.load_atlas(h, std::exchange(s.atlas_pending, std::string()));
         if (open_ && !s.atlas_loaded) s.load_atlas(h, "Default.xml");
         auto& v = s.view;
@@ -1014,7 +1089,7 @@ public:
         if (!show && open_ && s_->toolbar_open) s_->toolbar_open = false; // CMapViewWnd::OnShow hides the toolbar
         if (show && !open_) { // AboutToShow, including a failed Find
             s_->scan_skins(h);
-            if (!s_->zone.empty() && !s_->layers_ready && !s_->layers.valid())
+            if (!s_->zone.empty() && !s_->load.complete && !s_->load.layers.valid())
                 s_->load_zone(h, s_->zone, s_->view.current_zone);
         }
         if (!show) s_->panning = s_->lasso = false;                       // AboutToHide
@@ -1057,7 +1132,7 @@ public:
             s.say(h, s.str(h, kEqStrManualZoom));
             return true;
         };
-        if (id == "MVW_LoadCurrent") s.reload_current(h);
+        if (id == "MVW_LoadCurrent") s.show_current(h);
         else if (id == "MVW_ZoomInButton") { if (!held()) v.zoom_in(); }
         else if (id == "MVW_ZoomOutButton") { if (!held()) v.zoom_out(); }
         else if (id == "MVW_PanUpButton") { if (!held()) v.pan_y += 5; }
@@ -1712,7 +1787,7 @@ const MapMarkers& map_markers(UiHost& h, MapState& s, MapViewIndex view, float r
         MapKeepKey key;
         key.context = context;
         key.stamp = *stamp;
-        key.zone = s.zone;
+        key.zone = s.player_zone;
         key.target_id = c.world().target_id;
         key.target = c.captureActorRef(key.target_id);
         key.group = group_actors;
@@ -2019,7 +2094,7 @@ float scale_arg(lua_State* L, int i) {
 // Work back from the player, spacing the dots in pixels so zooming out never turns them into a solid line.
 void draw_breadcrumbs(const MapState& s, glm::vec3 me, ImDrawList* dl, const auto& project, float circle = 0.0f) {
     const auto& trail = s.trail;
-    if (!trail.count || !s.view.current_zone) return;
+    if (!trail.count) return;
     const auto now = ScopedMapClockForTest::read();
     const ImVec2 lo = dl->GetClipRectMin(), hi = dl->GetClipRectMax();
     const ImVec2 center = project(me.x, me.y);
@@ -2225,7 +2300,7 @@ int DrawMap(lua_State* L) {
         bool lit = &l == s.hover_line || (edit && v.is_marked(&l)) || (lasso && in_lasso(a) && in_lasso(b));
         line(a.x, a.y, b.x, b.y, lit ? color(kHighlight) : faded(color(l.color), v.z_fade(l.start.z, l.end.z, feet)));
     }
-    if (me) draw_breadcrumbs(s, *me, dl, [&](float x, float y) {
+    if (me && v.current_zone) draw_breadcrumbs(s, *me, dl, [&](float x, float y) {
         const auto p = T(x, y);
         return S(p.x, p.y);
     });
@@ -2398,9 +2473,8 @@ int DrawMap(lua_State* L) {
 }
 
 // ---------------------------------------------------------------- the minimap and the zone map (client extensions)
-// The original has neither: its only map is MapViewWnd above. These draw the same map (its lines, layers and height
-// filter, the group, the /find path, the compass points and the player) in the modern UIs' own views: a circle
-// around the player, and a large view fitted to the zone.
+// The original has only MapViewWnd above. The minimap always draws the player's zone. The large view can
+// browse another zone, with the same layer switches but without the live marks or height filter.
 
 // Where and how one of them draws: map coordinates to the screen (P, relative to the centre), and the clip (a
 // circle of radius `circle` around the centre, else the rectangle pushed on the draw list).
@@ -2442,12 +2516,13 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     const float r = zv.circle, w = zv.width;
     auto at = [&](glm::vec2 p) { return ImVec2(zv.c.x + p.x, zv.c.y + p.y); };
     auto inside = [&](glm::vec2 p) { return r <= 0.0f || glm::dot(p, p) <= r * r; };
+    const bool current = zv.pick_view == kMinimapView || s.view.current_zone;
     MapState::PickView* pick = zv.pick_view >= 0 ? &s.pick_views[static_cast<std::size_t>(zv.pick_view)] : nullptr;
     if (pick) {
         pick->npcs.clear();
         pick->mapping = zv.mapping;
         pick->frame = ImGui::GetFrameCount();
-        pick->own_zone = s.view.current_zone;
+        pick->own_zone = current;
     }
     // A segment's part inside the circle (|a + t (b - a)| <= r, t in 0..1); the rectangle clips by itself.
     auto seg = [&](glm::vec2 a, glm::vec2 b, ImU32 col, float width) {
@@ -2473,7 +2548,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     auto& v = s.view;
     // Another zone's map (an atlas zone link, hs.ShowZoneMap) is drawn without the player, the find path and the
     // height fade, which belong to the player's zone.
-    auto feet = v.current_zone ? s.feet_z(h) : std::nullopt;
+    auto feet = current ? s.feet_z(h) : std::nullopt;
     const bool vanilla = h.map_filters && h.map_filters->vanilla_mode();
     const bool normal_labels = !h.map_filters || h.map_filters->enabled(mq::MapFilter::NormalLabels);
     const glm::vec2 here = zv.P(me->x, me->y);
@@ -2484,7 +2559,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
         return reach > 0.0f && bounds.excludes(a, b);
     };
     static const MapMarkers no_markers;
-    const MapMarkers& markers = !vanilla && v.current_zone
+    const MapMarkers& markers = !vanilla && current
         ? map_markers(h, s, r > 0.0f ? kMinimapView : kZoneMapView, zv.reach, zv.reach_from)
         : no_markers;
     lap.mark("map marker collection", "map view lines");
@@ -2509,7 +2584,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     const bool select_label = center || (edit_labels && zv.select_label && in_clip(mouse));
     if (select_label) v.marked_label = nullptr;
     if (vanilla) return;
-    draw_breadcrumbs(s, *me, dl, [&](float x, float y) { return at(zv.P(x, y)); }, r);
+    if (current) draw_breadcrumbs(s, *me, dl, [&](float x, float y) { return at(zv.P(x, y)); }, r);
     // Gamepad selects a saved label with labels on, a line with them off.
     // Only search on a press. Keep successive line marks for Join Lines.
     if (center) {
@@ -2535,7 +2610,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             if (v.line_shown(*line, feet))
                 seg(zv.P(line->start.x, line->start.y), zv.P(line->end.x, line->end.y), color(kHighlight), w + 1.0f);
     }
-    if (v.line_active) seg(zv.P(v.current_point.x, v.current_point.y), here, ink(v.current_color), w);
+    if (v.current_zone && v.line_active) seg(zv.P(v.current_point.x, v.current_point.y), here, ink(v.current_color), w);
     for (const auto& overlay : markers.lines) {
         if (out_of_reach(overlay.start, overlay.end)) continue;
         if (r > 0.0f && overlay.mark_at && !inside(zv.P(overlay.mark_at->x, overlay.mark_at->y))) continue;
@@ -2592,7 +2667,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             }
         }
     }
-    if (v.current_zone && h.conn && !h.conn->find_path().empty()) {
+    if (current && h.conn && !h.conn->find_path().empty()) {
         // The find path from the player to the destination (its points run the other way).
         const auto& pts = h.conn->find_path();
         glm::vec2 prev = here;
@@ -2603,7 +2678,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             prev = p;
         }
     }
-    if (v.current_zone && h.guide_line && h.guide_line->size() >= 2) {
+    if (current && h.guide_line && h.guide_line->size() >= 2) {
         // The Find window's guide path (app/guide_path.h), the player first, gold.
         const auto& pts = *h.guide_line;
         glm::vec2 prev = here;
@@ -2614,7 +2689,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             prev = p;
         }
     }
-    if (v.current_zone && h.conn)
+    if (current && h.conn)
         for (const auto& pt : h.conn->compass_points()) {
             glm::vec3 m = game::world_to_map(pt);
             glm::vec2 p = zv.P(m.x, m.y);
@@ -2657,7 +2732,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
     const float hit_radius = std::max(5.0f, 2.5f * w);
     float best_distance = hit_radius * hit_radius;
     const SpawnMark* hovered_mark = nullptr;
-    if (v.current_zone)
+    if (current)
         for (const auto& mk : markers.custom) {
             if (!mark_shown(v, mk, feet)) continue;
             glm::vec2 p = zv.P(mk.at.x, mk.at.y);
@@ -2687,7 +2762,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
         }
     if (hovered_mark) ImGui::SetTooltip("%s", hovered_mark->mark.label.c_str());
     lap.mark("map view spawn marks");
-    if (v.current_zone && v.show_group)
+    if (current && v.show_group)
         for (const auto& sp : markers.group) {
             const glm::vec3& m = sp.at;
             glm::vec2 p = zv.P(m.x, m.y);
@@ -2696,7 +2771,7 @@ void draw_zone_view(MapState& s, UiHost& h, const ZoneView& zv) {
             dl->AddCircle(at(p), 4.0f * w, IM_COL32(0, 0, 0, 200), 0, w);
         }
     // The player: an arrow along the heading, as the map window's with Sense Heading above 190, else a dot.
-    if (!v.current_zone) return;
+    if (!current) return;
     const ImVec2 pc = at(here);
     const float ph = h.heading - zv.turn;
     auto dir = [&](float u, float len) {
@@ -2769,12 +2844,10 @@ int DrawMinimap(lua_State* L) {
     overlay.scale = k;
     overlay.turn = hd;
     overlay.center_x = me->x; overlay.center_y = me->y;
-    // The minimap is centred on the player, but another zone's map (chosen in the atlas) draws no player marker;
-    // the overlay is told the same, so it does not put one back.
-    overlay.have_player = s.view.current_zone;
-    if (overlay.have_player) { overlay.player_x = me->x; overlay.player_y = me->y; }
-    overlay.zone = s.zone;
-    overlay.current_zone = s.view.current_zone;
+    overlay.have_player = true;
+    overlay.player_x = me->x; overlay.player_y = me->y;
+    overlay.zone = h.zone_short_name;
+    overlay.current_zone = true;
     if (!vanilla) dispatch_map_overlays(L, overlay);
     lua_pushnumber(L, me->x);
     lua_pushnumber(L, me->y);
@@ -2933,8 +3006,8 @@ int DrawAtlas(lua_State* L) {
                 } else if (it->action == 2) {
                     std::uint32_t id = game::zone_id_by_short_name(it->target);
                     if (id != 0) {
-                        if (lower(it->target) == lower(h.zone_short_name)) s.reload_current(h); // CDisplay_LoadWorldExtents(1)
-                        else s.load_zone(h, game::zone_short_name(id), false);
+                        if (lower(it->target) == lower(h.zone_short_name)) s.show_current(h); // CDisplay_LoadWorldExtents(1)
+                        else s.browse(h, game::zone_short_name(id));
                         s.tab = 0; // SetPage(pageMap)
                     }
                 }
@@ -3759,8 +3832,8 @@ int ShowZoneMap(lua_State* L) {
     UiHost& h = *host_of(L);
     if (!h.in_game) return 0;
     const std::uint32_t id = lua_isstring(L, 1) ? game::zone_id_by_short_name(lua_tostring(L, 1)) : 0;
-    if (id == 0 || lower(game::zone_short_name(id)) == lower(h.zone_short_name)) s.reload_current(h);
-    else s.load_zone(h, game::zone_short_name(id), false);
+    if (id == 0 || lower(game::zone_short_name(id)) == lower(h.zone_short_name)) s.show_current(h);
+    else s.browse(h, game::zone_short_name(id));
     return 0;
 }
 // title, shortName, own = hs.MapZoneShown() identifies the displayed zone and whether it is the current zone.

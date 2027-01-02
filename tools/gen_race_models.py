@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes src/game/race_models.inc: the original client's race/gender -> model
+"""Writes src/assets/race_models.inc: the original client's race/gender -> model
 code table, and the classic animation-sharing table.
 
 Sources:
@@ -13,7 +13,7 @@ Sources:
   leaves out (the female froglok FRF -> FRM among them).
 
 usage: tools/gen_race_models.py RACE_MODELS_SPAWN_CSV tools/data/lantern_animationsources.txt \
-           tools/data/rof2_animation_sources.txt > src/game/race_models.inc
+           tools/data/rof2_animation_sources.txt > src/assets/race_models.inc
 """
 import csv
 import re

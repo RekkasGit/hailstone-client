@@ -2,6 +2,7 @@
 --   Gamepad       the pad's settings (hs.gamepad.setting / set_setting: dead zone, thresholds, camera, rumble)
 --   Buttons       what each button does in game mode (hs.gamepad.binding / set_binding), A picks a new action
 --   Cross Hotbar  which hot button each cross hotbar slot fires (hs.gamepad.cross_slot / set_cross_slot)
+--   Vibration     test the connected pad, choose a preset or adjust each event with A and left / right
 --   Hot Bars      a bar's paging rules (hs.UI.hotbars.Paging / SetPaging, the rules Modern's Hotbar Manager edits),
 --                 the out-of-range cue and the keys bound to the bar's buttons (hs.UI.hotbars.Bindings "read")
 --   Interface, Game, Display, Audio   the client options (hs.Option / hs.SetOption), as the classic Options window
@@ -1011,6 +1012,67 @@ end
 local shoulderNote = { note = "Toggle camera view (default F9) cycles through both shoulders. Set 0% to skip both." }
 local function resetShoulder() API.settings.SetOption("shoulder_offset", 25) end
 
+local vibrationRows
+do
+  local R = dofile("lib/vibration.lua")
+  local function toggle(key)
+    pad.set_setting(key, pad.setting(key) == 0 and 1 or 0)
+  end
+  local function adjust(key, dir, lo, hi)
+    local v = pad.setting(key)
+    local nextValue = math.max(lo, math.min(hi, v + dir * 5))
+    if nextValue ~= v then pad.set_setting(key, nextValue) end
+  end
+  local function reset() pad.set_setting("rumble_reset", 1) end
+  local device = { "Connected pad" }
+  local rumble = { "Rumble", key = "rumble", [3] = function() toggle("rumble") end }
+  local preview = { "Test vibration", key = "rumble_test", press = R.test }
+  local preset = { "Alert preset", key = "rumble_preset", [3] = function(dir)
+    pad.set_setting("rumble_preset", (pad.setting("rumble_preset") + dir) % #R.presets)
+  end }
+  local function refreshPercent(r)
+    local value = pad.setting(r.strength)
+    local enabled = r.press and pad.setting(r.key) ~= 0
+    if value == r.value and enabled == r.enabled then return end
+    if r.press then
+      r[2] = string.format("%s   %d%%", enabled and "On" or "Off", value)
+      r.valueColor = enabled and C.accent or C.dim
+    else
+      r[2] = string.format("%d%%", value)
+    end
+    r.enabled, r.value = enabled, value
+  end
+  local function percent(label, key, lo, hi)
+    return { label, key = key, strength = key, refresh = refreshPercent, [3] = function(dir) adjust(key, dir, lo, hi) end }
+  end
+  local rows = {
+    device, rumble, percent("Overall strength", "rumble_intensity", 0, 100), preview, preset,
+    percent("Health threshold (self and group)", "rumble_hp", 5, 90),
+    percent("Mana threshold", "rumble_mana", 5, 90),
+    { note = "Use left / right for strength. Select an alert to toggle it. Changes select Custom." },
+  }
+  for _, event in ipairs(R.events) do
+    local r = percent(event[2], event.strength, 0, 100)
+    r.key = event.key
+    r.press = function() toggle(event.key) end
+    rows[#rows + 1] = r
+  end
+  rows[#rows + 1] = { "Vibration defaults", "Restore", key = "rumble_reset", valueColor = C.accent,
+    press = function() speech.confirm = { "Reset all vibration settings?", reset, "Reset" } end }
+
+  -- W.list asks only the visible rows for their settings and keeps their labels until a value changes.
+  function vibrationRows()
+    local current = pad.setting("rumble_preset")
+    if current == nil then return { { "This client has no vibration settings", "" } } end
+    local available
+    device[2], preview[2], available = R.status()
+    preview.disabled, preview.valueColor = not available, available and C.accent or C.dim
+    rumble[2] = pad.setting("rumble") == 0 and "Off" or "On"
+    preset[2] = R.presets[current + 1]
+    return rows
+  end
+end
+
 local PAGES = {
   { "Gamepad", function()
     local rows = {}
@@ -1055,6 +1117,7 @@ local PAGES = {
     end
     return rows
   end },
+  { "Vibration", vibrationRows },
   { "Interface", function()
     local rows = {}
     local trail = optionRow("Find trail", "find_trail_style", { "Gold line (default)", "Rainbow trail" })
@@ -1368,6 +1431,7 @@ local PAGES = {
       optionRow("Blade width", "grass_blade_width", { 25, 300, 5, " %" }),
       optionRow("Face camera", "grass_face", { 0, 100, 10, " %" }),
       optionRow("Moss grass height", "grass_moss_height", { 25, 100, 5, " %" }),
+      optionRow("Snow buries grass", "grass_snow", "bool"),
       optionRow("Fade out amount", "grass_fade_amount", { 0, 100, 10, " %" }),
       optionRow("Fade out length", "grass_fade_length", { 0, 100, 5, " %" }),
       optionRow("Slope limit (Apply)", "grass_slope_limit", { 45, 90, 5, " degrees" }),
@@ -1746,6 +1810,7 @@ ui.window("Options", function()
       local focusedRow = W.list("page" .. page, lists[page], #rows, visible, 56, cw, function(i, rx0, ry0, rx1, ry1, focused)
         local r = rows[i]
         if r.note then drawNoticeRow(r, rx0, ry0, rx1, ry1, focused) return end
+        if r.refresh then r.refresh(r) end
         if r.cursorCapture and not r.disabled then
           -- Scrolling the row away stops the capture, just like leaving this page.
           API.settings.SetOption("cursor_hotkey_capture", 2)

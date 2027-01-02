@@ -3,7 +3,7 @@
 #include <array>
 
 #include "core/config.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 
@@ -16,7 +16,7 @@ struct Switch {
     void (net::GameConnection::*set)(bool);
 };
 
-// Each one's meaning is its setter's (net/game_connection.h).
+// Each one's meaning is its setter's (connection/game_connection.h).
 constexpr std::array<Switch, 12> kSwitches{{
     {"attack_until_xtarget_clear", "combat.attack_until_xtarget_clear", false,
      &net::GameConnection::set_attack_until_xtarget_clear},

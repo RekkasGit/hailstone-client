@@ -1957,6 +1957,122 @@ TEST_CASE("lawn: the shader widens far blades as lawn_blade_width does") {
                     std::to_string(l[2].blades) + ".0)") != std::string::npos);
 }
 
+TEST_CASE("lawn: lying snow thins it to one count of blades at every distance, gradually, and leaves it alone without snow") {
+    using render::LawnDensity;
+    // How far it is buried: not by the first flakes, wholly by a light snowfall's half.
+    CHECK(render::lawn_snowed(0.0f) == 0.0f);
+    CHECK(render::lawn_snowed(0.1f) == 0.0f);
+    CHECK(render::lawn_snowed(0.3f) == doctest::Approx(0.5f));
+    CHECK(render::lawn_snowed(0.5f) == 1.0f);
+    CHECK(render::lawn_snowed(1.0f) == 1.0f);
+    // Settled: a share of the far count everywhere, at the blades' plain width.
+    const float settled = 14.0f * render::kSnowGrassDensity;
+    for (std::size_t k = 0; k < render::kLawnLods.size(); ++k) {
+        CHECK(render::lawn_lod_count(k, LawnDensity(1.14f, 0.87f, 1.0f)) == settled);
+        CHECK(render::lawn_lod_blades(k, LawnDensity(1.14f, 0.87f, 1.0f)) == 2);
+        CHECK(render::lawn_lod_count(k, LawnDensity(0.25f, 0.02f, 1.0f)) == 1.0f); // at least one
+        CHECK(render::lawn_lod_count(k, LawnDensity(1.14f, 0.87f, 0.0f)) ==
+              static_cast<float>(render::lawn_lod_blades(k, LawnDensity(1.14f, 0.87f)))); // no snow, no change
+    }
+    // No far grass stays none; the near lawn goes by the usual far count.
+    CHECK(render::lawn_lod_count(0, LawnDensity(1.0f, 0.0f, 1.0f)) == 16.0f * render::kSnowGrassDensity);
+    CHECK(render::lawn_lod_blades(1, LawnDensity(1.0f, 0.0f, 1.0f)) == 0);
+    CHECK(render::lawn_lod_blades(2, LawnDensity(1.0f, 0.0f, 1.0f)) == 0);
+    for (float d = 0.0f; d < 400.0f; d += 5.0f) {
+        CAPTURE(d);
+        CHECK(render::lawn_blades(d, LawnDensity(1.14f, 0.87f, 1.0f)) == doctest::Approx(settled));
+        CHECK(render::lawn_blade_width(d, LawnDensity(1.14f, 0.87f, 1.0f)) == doctest::Approx(render::kLawnBladeWidth));
+    }
+    // On the way every draw holds the blades that stand in it, none is wider than the bounds allow, and a small step of
+    // the snow moves no more than a part of a blade.
+    for (const LawnDensity bare : {LawnDensity(1.14f, 0.87f), LawnDensity(3.0f, 0.25f), LawnDensity(0.25f, 3.0f)})
+        for (float snowed = 0.0f; snowed <= 1.0f; snowed += 0.05f) {
+            const LawnDensity density(bare.full, bare.far_off, snowed);
+            const LawnDensity next(bare.full, bare.far_off, std::min(snowed + 0.001f, 1.0f));
+            CAPTURE(snowed);
+            for (float d = 0.0f; d < 400.0f; d += 7.0f) {
+                CAPTURE(d);
+                const float standing = render::lawn_blades(d, density);
+                const std::size_t step = render::lawn_step(d);
+                CHECK(static_cast<float>(render::lawn_step_blades(step, density)) + 1e-3f >= standing);
+                CHECK(static_cast<float>(render::lawn_draw_blades(step, density, false)) + 1e-3f >= standing);
+                CHECK(render::lawn_blade_width(d, density) <= render::lawn_blade_width(render::kLawnMid, density) + 1e-5f);
+                CHECK(std::abs(render::lawn_blades(d, next) - standing) < 0.2f);
+                CHECK(lawn_shape_test::lawn_standing(d, render::kLawnFull, render::kLawnNear, render::kLawnMid,
+                                                     render::lawn_lod_count(0, density), render::lawn_lod_count(1, density),
+                                                     render::lawn_lod_count(2, density)) == doctest::Approx(standing));
+            }
+        }
+}
+
+TEST_CASE("lawn: lying snow shortens it to one length near and far, not on steep ground, and stops the filling in") {
+    CHECK(render::lawn_snow_lies({0.0f, 0.0f}) == 1.0f);
+    CHECK(render::lawn_snow_lies({std::tan(glm::radians(25.0f)), 0.0f}) == 1.0f);
+    CHECK(render::lawn_snow_lies({0.0f, std::tan(glm::radians(60.0f))}) == 0.0f);
+    Zone zone;
+    zone.flora.tile_size = kZoneFloraTile;
+    const auto add = [&](float x, float slope) {
+        FloraInstance patch;
+        patch.position = {x, 0.0f, 0.0f};
+        patch.width = kLawnCell;
+        patch.height = 2.0f;
+        patch.slope = {slope, 0.0f};
+        patch.definition = kLawnDefinition;
+        zone.flora.instances.push_back(patch);
+    };
+    add(10.0f, 0.0f);
+    add(65.0f, 0.0f);
+    add(100.0f, 0.0f);
+    add(110.0f, 2.0f); // 63 degrees
+    zone.flora.tiles.push_back({{0.0f, 0.0f}, 0, 4});
+    render::FloraSelection selection(zone);
+    std::vector<render::FloraPlant> out(64);
+    const glm::mat4 view = glm::perspectiveRH_ZO(1.5f, 1.0f, 0.1f, 1000.0f) *
+                           glm::lookAtRH(glm::vec3(0.0f), glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+    const auto snow = [&](float snowed) { selection.set_density({1.14f, 0.87f, snowed}); };
+    const auto heights = [&](std::array<float, 4> want) {
+        REQUIRE(selection.select(view, glm::vec3(0.0f), false, true, out, false).total == want.size());
+        for (std::size_t i = 0; i < want.size(); ++i) {
+            CAPTURE(i);
+            CHECK(out[i].size.y == doctest::Approx(want[i]));
+        }
+    };
+    selection.set_lawn_look({.thicken = 0.0f, .fill = 0.0f}); // one layer a patch
+    selection.set_length(1.0f, 1.5f);
+    snow(0.0f);
+    heights({2.0f, 2.5f, 3.0f, 3.0f});
+    snow(1.0f);
+    heights({0.5f, 0.5f, 0.5f, 3.0f});
+    snow(0.5f);
+    heights({1.25f, 1.5f, 1.75f, 3.0f});
+    // The push block has the one count, for every step's draw.
+    snow(1.0f);
+    const auto counts = selection.push(view, 0.0, 0.0).counts;
+    CHECK(glm::vec3(counts) == glm::vec3(14.0f * render::kSnowGrassDensity));
+    for (std::size_t k = 0; k < render::kLawnStepCount; ++k) CHECK(selection.lawn_draw_of(k, true).blades == 2);
+    // Steep ground's further layers shrink away as it settles, though the first keeps its height there.
+    selection.set_lawn_look({.thicken = 6.0f, .fill = 0.0f});
+    selection.set_slope_fade(400.0f);
+    const auto layers = [&](float lying, float tall) {
+        snow(lying);
+        const std::uint32_t total = selection.select(view, glm::vec3(0.0f), false, true, out, false).total;
+        REQUIRE(total > 4);
+        CHECK(out[3].size.y == doctest::Approx(3.0f));
+        for (std::uint32_t i = 4; i < total; ++i) CHECK(out[i].size.y == doctest::Approx(tall));
+    };
+    layers(0.0f, 3.0f);
+    layers(0.5f, 1.5f);
+    snow(1.0f);
+    CHECK(selection.select(view, glm::vec3(0.0f), false, true, out, false).total == 4);
+    // Zoomed out over the player: new blades fill in, none of them once the snow has settled.
+    selection.set_lawn_look({.thicken = 0.0f, .fill = 3.0f});
+    selection.set_zoom(40.0f);
+    snow(0.0f);
+    CHECK(selection.select(view, glm::vec3(0.0f), false, true, out, false).total > 4);
+    snow(1.0f);
+    CHECK(selection.select(view, glm::vec3(0.0f), false, true, out, false).total == 4);
+}
+
 TEST_CASE("lawn: blades lean uphill the more the steeper the ground, or downhill, and stay upright on the flat") {
     using namespace lawn_shape_test;
     const auto lawn_slope_angle = [](float steep, float lean, float t) {
@@ -2593,7 +2709,7 @@ TEST_CASE("grass tweaks: the presets, Default first, and Custom for sliders matc
     // A list from before a slider was added takes its default; anything else is none.
     CHECK(app::parse_grass_tweaks("50 60")->full_distance == 60);
     CHECK(app::parse_grass_tweaks("50 60")->fade_length == d.fade_length);
-    for (const char* bad : {"", " ", "x", "50 x", "50  60", "50,60", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28"})
+    for (const char* bad : {"", " ", "x", "50 x", "50  60", "50,60", "1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29"})
         CHECK_FALSE(app::parse_grass_tweaks(bad));
     // Every preset's values lie in their sliders' ranges.
     for (const auto& p : kGrassTweakPresets) {
@@ -2609,6 +2725,7 @@ TEST_CASE("grass tweaks: the presets, Default first, and Custom for sliders matc
         CHECK(render::slope_fade_distance(v.slope_fade) == v.slope_fade);
         CHECK(render::fill_start_angle(v.fill_angle) == v.fill_angle);
         CHECK(render::moss_grass_height(v.moss_height) == v.moss_height);
+        CHECK(v.snow == 1);
         CHECK(render::grass_fade_percent(v.fade_amount) == v.fade_amount);
         CHECK(render::grass_fade_percent(v.fade_length) == v.fade_length);
         CHECK((v.slope_thickness >= 0 && v.slope_thickness <= static_cast<int>(render::kMaxLawnThicken * 100.0f)));

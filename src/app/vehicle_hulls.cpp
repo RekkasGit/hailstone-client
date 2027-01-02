@@ -7,9 +7,9 @@
 
 #include "assets/character.h"
 #include "core/log.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/spawn_heights.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

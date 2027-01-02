@@ -18,7 +18,7 @@
 #include "core/byte_io.h"
 #include "core/game_dir.h"
 #include "core/file_writer.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "mock_server/harness.h"
 #include "mq_test_world.h"
 #include "net/movement_packets.h"

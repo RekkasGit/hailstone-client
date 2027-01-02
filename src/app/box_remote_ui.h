@@ -5,6 +5,7 @@
 // frame, ImGui's own textures' pixels (the fonts) and the names of the pictures, which the display loads itself
 // (ui::UiTextures::resolve). Drawing it is the display's frame's (step 5's piece 3).
 
+#include <cstddef>
 #include <cstdint>
 #include <map>
 #include <optional>
@@ -19,6 +20,12 @@ namespace hailstone::app {
 
 class BoxRemoteUi {
 public:
+    // Per attached box, including the space Alpha8 consumes after expansion for the display.
+    static constexpr std::size_t kMaxTextures = 1024;
+    static constexpr std::size_t kMaxRgbaBytes = std::size_t{128} << 20;
+    static constexpr std::size_t kMaxNames = 65536;
+    static constexpr std::size_t kMaxNameBytes = std::size_t{8} << 20;
+
     struct Texture {
         net::box::UiTextureFormat format = net::box::UiTextureFormat::Rgba32;
         std::uint32_t width = 0, height = 0;
@@ -50,7 +57,8 @@ private:
     std::optional<ui::RemoteFrame> last_;
     std::map<std::uint32_t, Texture> textures_;
     std::map<std::uint64_t, std::string> names_;
-    std::uint64_t frames_ = 0, dropped_ = 0;
+    std::size_t rgba_bytes_ = 0, name_bytes_ = 0;
+    std::uint64_t frames_ = 0, dropped_ = 0, texture_revision_ = 0;
 };
 
 } // namespace hailstone::app

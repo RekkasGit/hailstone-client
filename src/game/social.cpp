@@ -13,11 +13,12 @@
 #include "core/ascii_case.h"
 #include "core/msvc_atoi.h"
 #include "game/dbstr_types.h"
+#include "assets/race_models.h"
 #include "game/eq_names.h"
 #include "game/eq_strings.h"
 #include "game/slash_commands.h"
 #include "game/world_state.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "net/social_packets.h"
 
 namespace hailstone::game {

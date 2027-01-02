@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Writes src/game/zone_names.inc (zone id, short name, long name, zone flags, expansion) from the
+"""Writes src/assets/zone_names.inc (zone id, short name, long name, zone flags, expansion) from the
 original client's zone table (ZoneManager::ZoneManager @0x7dca10), as a table extracted from
 the exe (ZONE_TABLE_INC).
 
-usage: tools/gen_zone_names.py ZONE_TABLE_INC > src/game/zone_names.inc
+usage: tools/gen_zone_names.py ZONE_TABLE_INC > src/assets/zone_names.inc
 """
 import re
 import sys

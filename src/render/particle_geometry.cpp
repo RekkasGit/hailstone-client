@@ -3,7 +3,7 @@
 #include <cmath>
 
 #include "game/particles.h"
-#include "game/sine_table.h"
+#include "core/sine_table.h"
 #include "render/culling.h"
 
 namespace hailstone::render {

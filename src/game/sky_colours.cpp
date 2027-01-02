@@ -10,7 +10,7 @@
 #include "core/game_dir.h"
 #include "core/ini_file.h"
 #include "core/log.h"
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game {
 

@@ -38,7 +38,8 @@ void PortableParticleFrame::prepare() {
 
 const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, float glow,
                                                    const ParticleLampGrid* lamps,
-                                                   const std::function<std::uint32_t(std::size_t)>& place) {
+                                                   const std::function<std::uint32_t(std::size_t)>& place,
+                                                   bool preview) {
     using P = rhi::Particles;
     particles_ = {};
     runs_.clear();
@@ -63,6 +64,7 @@ const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, 
             return vertices_.data() + used;
         };
         ParticleStreamScene scene;
+        scene.scene = !preview;
         scene.view_proj = r.view_proj;
         scene.view = r.view;
         scene.glow = glow;
@@ -84,7 +86,8 @@ const rhi::Particles* PortableParticleFrame::build(const SceneLighting* modern, 
         stream.run_count = static_cast<std::uint32_t>(runs_.size()) - stream.first_run;
         stream.draw_at = place(r.at);
         const ParticlePush push{r.view_proj, modern ? modern->screen : glm::vec4(0.0f),
-                                glm::vec4(modern ? 1.0f : 0.0f, 0.0f, modern ? modern->detail.y : 0.0f, 0.0f)};
+                                glm::vec4(modern ? 1.0f : 0.0f, preview ? 1.0f : 0.0f,
+                                          modern ? modern->detail.y : 0.0f, 0.0f)};
         static_assert(sizeof(push) == sizeof(stream.push));
         std::memcpy(stream.push, &push, sizeof(push));
         used += count;

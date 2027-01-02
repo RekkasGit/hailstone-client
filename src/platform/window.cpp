@@ -14,7 +14,7 @@
 #include "core/build_info.h"
 #include "core/log.h"
 #include "core/profile.h"
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 #include "platform/paths.h"
 #include "platform/pumped_work.h"
 #include "platform/stream_window.h"
@@ -297,6 +297,7 @@ void Window::pump_events() {
     if (last_pump_ != std::chrono::steady_clock::time_point{} && now - last_pump_ < kMinPumpGap) return;
     last_pump_ = now;
     SDL_PumpEvents();
+    if (pad_rumbling_ && !focused()) stop_gamepad_rumble(); // focus can change during a long load
 }
 
 void Window::pump_while(const std::function<void()>& work) {
@@ -431,8 +432,9 @@ bool Window::poll_events() {
                 close_requested_ = true;
                 break;
             }
-            return false;
+            [[fallthrough]];
         case SDL_EVENT_QUIT:
+            stop_gamepad_rumble();
             return false;
         case SDL_EVENT_MOUSE_MOTION:
             input_.mouse_dx += ev.motion.xrel;
@@ -445,6 +447,17 @@ bool Window::poll_events() {
             break;
         case SDL_EVENT_GAMEPAD_ADDED:
             open_gamepad(ev.gdevice.which); // the most recent pad is the one used
+            break;
+        case SDL_EVENT_GAMEPAD_REMAPPED:
+        case SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED:
+            if (pad_ && ev.gdevice.which == pad_id_) {
+                // Steam Input can put a different controller behind the same virtual gamepad.
+                if (ev.type == SDL_EVENT_GAMEPAD_STEAM_HANDLE_UPDATED) {
+                    stop_gamepad_rumble();
+                    ++input_.pad.generation;
+                }
+                refresh_gamepad_info();
+            }
             break;
         case SDL_EVENT_GAMEPAD_REMOVED:
             swallow_.release_all();
@@ -512,6 +525,7 @@ bool Window::poll_events() {
     pushed_text_.clear(); // the queue is empty: every pushed text event has been read (and copied by its reader)
 
     input_.focused = !focus_lost && focused();
+    if (!input_.focused) stop_gamepad_rumble();
     const SDL_Window* keyboard = SDL_GetKeyboardFocus();
     const bool* keys = SDL_GetKeyboardState(nullptr);
     for (std::size_t i = 0; i < input_.down.size(); ++i) {
@@ -647,24 +661,37 @@ void Window::push_mouse_button(float x, float y, int sdl_button, bool down) {
 }
 
 void Window::open_gamepad(std::uint32_t id) {
+    if (pad_ && pad_id_ == id) return;
     SDL_Gamepad* pad = SDL_OpenGamepad(static_cast<SDL_JoystickID>(id));
     if (!pad) {
         log::warn("gamepad {}: {}", id, SDL_GetError());
         return;
     }
-    if (pad_ && pad_id_ != id) close_gamepad();
-    else if (pad_) SDL_CloseGamepad(pad_); // the same pad opened twice: keep one reference
+    close_gamepad();
     pad_ = pad;
     pad_id_ = id;
-    const char* name = SDL_GetGamepadName(pad);
+    ++input_.pad.generation;
     input_.pad.connected = true;
-    input_.pad.name = name ? name : "Gamepad";
-    input_.pad.type = pad_type_of(SDL_GetGamepadType(pad));
+    refresh_gamepad_info();
     log::info("gamepad: {} ({})", input_.pad.name, pad_type_name(input_.pad.type));
+}
+
+void Window::refresh_gamepad_info() {
+    auto& p = input_.pad;
+    const char* name = SDL_GetGamepadName(pad_);
+    p.name = name ? name : "Gamepad";
+    p.type = pad_type_of(SDL_GetGamepadType(pad_));
+    // A mapping can supply Sony face labels without identifying a specific controller model.
+    if (p.type == PadType::Generic &&
+        SDL_GetGamepadButtonLabel(pad_, SDL_GAMEPAD_BUTTON_SOUTH) == SDL_GAMEPAD_BUTTON_LABEL_CROSS)
+        p.type = PadType::PlayStation;
+    const auto props = SDL_GetGamepadProperties(pad_);
+    p.rumble_supported = SDL_GetBooleanProperty(props, SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
 }
 
 void Window::close_gamepad() {
     if (!pad_) return;
+    stop_gamepad_rumble();
     SDL_CloseGamepad(pad_);
     pad_ = nullptr;
     pad_id_ = 0;
@@ -675,6 +702,8 @@ void Window::close_gamepad() {
     }
     input_.pad.axes.fill(0.0f);
     input_.pad.connected = false;
+    input_.pad.rumble_supported = false;
+    ++input_.pad.generation;
     input_.pad.name.clear();
     input_.pad.type = PadType::Generic;
 }
@@ -700,13 +729,22 @@ void Window::read_gamepad() {
 }
 
 bool Window::rumble_gamepad(float low, float high, int ms) {
-    if (!pad_) return false;
-    // NaN passes std::clamp, and NaN cast to Uint16 is undefined: it is no rumble. Callers keep `ms` short
-    // (app::Gamepad::kMaxRumbleMs); SDL's own limit is 0xFFFF ms.
+    if (!pad_ || !input_.pad.rumble_supported || !std::isfinite(low) || !std::isfinite(high)) return false;
     auto strength = [](float v) {
-        return v == v ? static_cast<Uint16>(std::clamp(v, 0.0f, 1.0f) * 65535.0f) : Uint16{0};
+        return static_cast<Uint16>(std::clamp(v, 0.0f, 1.0f) * 65535.0f);
     };
-    return SDL_RumbleGamepad(pad_, strength(low), strength(high), static_cast<Uint32>(std::clamp(ms, 0, 0xFFFF)));
+    const Uint16 lo = strength(low), hi = strength(high);
+    // SDL 3.2 gives nonzero strengths with zero duration no expiry. Always zero the motors to stop.
+    if (ms <= 0 || (!lo && !hi)) return stop_gamepad_rumble();
+    if (!input_.focused || !focused()) return false;
+    if (!SDL_RumbleGamepad(pad_, lo, hi, static_cast<Uint32>(std::min(ms, 65535)))) return false;
+    pad_rumbling_ = true;
+    return true;
+}
+
+bool Window::stop_gamepad_rumble() {
+    if (!std::exchange(pad_rumbling_, false)) return true;
+    return SDL_RumbleGamepad(pad_, 0, 0, 0);
 }
 
 void Window::set_pad_pointer(bool active) {

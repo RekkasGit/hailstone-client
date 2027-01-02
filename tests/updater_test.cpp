@@ -239,6 +239,26 @@ TEST_CASE("update install: every add-on kind's folder but a plugin's is the play
         "/a.txt"));
 }
 
+TEST_CASE("updater: concurrent downloads own independent temporary files and clean up on cancellation") {
+    test::ScratchDir dir("download_parts");
+    const auto target = dir.path() / "core.zip";
+    put(target, "old");
+    fs::path cancelled;
+    {
+        DownloadPart first(target), second(target);
+        REQUIRE(first.path() != second.path());
+        cancelled = first.path();
+        put(cancelled, "incomplete");
+        put(second.path(), "complete");
+        std::error_code ec;
+        REQUIRE(second.publish(ec));
+        CHECK(get(cancelled) == "incomplete");
+        CHECK(get(target) == "complete");
+    }
+    CHECK_FALSE(fs::exists(cancelled));
+    CHECK(get(target) == "complete");
+}
+
 TEST_CASE("updater: check, download, install, start and the next update") {
     test::ScratchDir dir("updater");
     const fs::path inst = dir.path() / "hailstone";
@@ -460,12 +480,13 @@ TEST_CASE("updater: up to date, older, skipped, refused and missing") {
     CHECK(bad.state == UpdateState::Failed);
     CHECK(bad.error.find("larger than the manifest says") != std::string::npos);
     CHECK(!fs::exists(inst / "update/ready.txt"));
-    CHECK(!fs::exists(inst / "update/download/core.zip.part"));
+    CHECK(fs::is_empty(inst / "update/download"));
     // One of the right size whose bytes differ.
     feed.files[kBase + std::string("core.zip")] = std::string(core.size(), 'x');
     auto changed = status_for("0.1.0");
     CHECK(changed.state == UpdateState::Failed);
     CHECK(changed.error.find("did not match") != std::string::npos);
+    CHECK(fs::is_empty(inst / "update/download"));
 
     // No package for this platform: only the notes.
     feed.files[kFeed] = sign(k, "hailstone-update 1\nversion 0.2.0\nnotes https://example.invalid/r\n");
@@ -1150,8 +1171,8 @@ TEST_CASE("update: the retired files' table") {
     CHECK(retire_old_release_files(dir.path()).empty());
 }
 
-// A box set's other windows run from the folder the first window updates: two updaters would download into the same
-// download/<file>.part, and one quitting first could install while its siblings run (docs/updater.md "Install").
+// A box set's other windows run from the folder the first window updates: two updaters would share
+// ready.txt and the final downloads, and an install waits for all its siblings to quit (docs/updater.md).
 TEST_CASE("updater: a box set's other windows and test drives have no updater") {
     CHECK(run_has_updates(0, false, false));
     CHECK_FALSE(run_has_updates(0, false, true));

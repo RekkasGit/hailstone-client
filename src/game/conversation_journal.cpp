@@ -5,9 +5,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <fstream>
+#include <format>
 #include <unordered_set>
 
+#include "core/atomic_file.h"
+#include "core/file_writer.h"
 #include "core/msvc_atoi.h"
 #include "game/spell_record.h"
 #include "platform/process.h"
@@ -198,6 +200,7 @@ std::string strip_newline(std::string s) {
 } // namespace
 
 int ConversationJournal::load(const std::filesystem::path& base) {
+    core::file_writer().settle(base); // both journal files are written by one job
     std::FILE* txt = platform::open_c_file(with_suffix(base, ".txt"), "rt");
     if (!txt) return -1; // "Warning: Unable to open journal, creating new file."
     std::FILE* hdr = platform::open_c_file(with_suffix(base, ".hdr"), "rt");
@@ -270,44 +273,30 @@ int ConversationJournal::load(const std::filesystem::path& base) {
 }
 
 int ConversationJournal::save(const std::filesystem::path& base) const {
-    std::FILE* txt = platform::open_c_file(with_suffix(base, ".txt"), "wt");
-    if (!txt) return -1;
-    std::FILE* hdr = platform::open_c_file(with_suffix(base, ".hdr"), "wt");
-    if (!hdr) {
-        std::fclose(txt);
-        return -1;
-    }
-    std::fprintf(hdr, "EQJOURNAL\n");
-    for (const auto& c : categories_) {
-        std::fprintf(hdr, "%s\n", "+CAT");
-        std::fprintf(hdr, "%d\n", c->id);
-        std::fprintf(hdr, "%s\n", c->name.c_str());
-        std::fprintf(hdr, "%s\n", c->description.c_str());
-        std::fprintf(hdr, "%s\n", "-CAT");
-    }
-    std::vector<std::uint32_t> written;
+    std::string hdr = "EQJOURNAL\n", txt;
+    for (const auto& c : categories_)
+        hdr += std::format("+CAT\n{}\n{}\n{}\n-CAT\n", c->id, c->name, c->description);
     std::unordered_set<std::uint32_t> seen;
     for (const auto& n : npcs_) {
-        std::fprintf(hdr, "%s\n", "+NPC");
-        std::fprintf(hdr, "%s\n", n->name.c_str());
-        std::fprintf(hdr, "%d\n", n->zone);
-        std::fprintf(hdr, "%s\n", "-NPC");
+        hdr += std::format("+NPC\n{}\n{}\n-NPC\n", n->name, n->zone);
         for (const auto& e : n->entries) {
-            std::fprintf(hdr, "%s\n", "+ENTRY");
-            std::fprintf(hdr, "%08X\n", static_cast<std::uint32_t>(e->time));
-            std::fprintf(hdr, "%d\n", e->x);
-            std::fprintf(hdr, "%d\n", e->y);
-            std::fprintf(hdr, "%d\n", e->z);
-            std::fprintf(hdr, "%d\n", e->category);
-            std::fprintf(hdr, "%08X\n", e->text);
-            std::fprintf(hdr, "%s\n", "-ENTRY");
-            if (texts_.count(e->text) && seen.insert(e->text).second) written.push_back(e->text);
+            hdr += std::format("+ENTRY\n{:08X}\n{}\n{}\n{}\n{}\n{:08X}\n-ENTRY\n",
+                               static_cast<std::uint32_t>(e->time), e->x, e->y, e->z, e->category, e->text);
+            if (texts_.count(e->text) && seen.insert(e->text).second) txt += texts_.at(e->text) + '\n';
         }
     }
-    for (std::uint32_t c : written) std::fprintf(txt, "%s\n", texts_.at(c).c_str());
-    std::fclose(hdr);
-    std::fclose(txt);
-    return 0;
+    // Entries name their text by CRC. Keep the old text available until the header referring to it
+    // has been replaced, even if the disk fills or the client stops between the two renames.
+    return core::file_writer().post(base, [base, hdr = std::move(hdr), txt = std::move(txt)] {
+        auto& writer = core::file_writer();
+        const auto text = with_suffix(base, ".txt");
+        const auto before = read_text_file(text);
+        const bool keep_previous = before && !before->empty() && !txt.starts_with(*before);
+        if (!before || !before->starts_with(txt)) {
+            if (!writer.replace_now(text, keep_previous ? txt + *before : txt)) return;
+        }
+        if (writer.replace_now(with_suffix(base, ".hdr"), hdr) && keep_previous) writer.replace_now(text, txt);
+    }) ? 0 : -1;
 }
 
 } // namespace hailstone::game

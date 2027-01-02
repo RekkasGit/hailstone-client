@@ -8,10 +8,10 @@
 #include "app/navigator_env.h"
 #include "core/float_chars.h"
 #include "game/clicks.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/targeting.h"
 #include "game/world_state.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

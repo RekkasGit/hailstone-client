@@ -26,8 +26,8 @@
 #include "game/appearance.h"
 #include "game/mechanics/movement.h"
 #include "game/missiles.h"
-#include "game/appearance_data.h"
-#include "game/race_models.h"
+#include "assets/appearance_data.h"
+#include "assets/race_models.h"
 #include "game_files.h"
 #include "scratch_dir.h"
 #include "pfs_fixtures.h"
@@ -612,6 +612,20 @@ TEST_CASE("zone_character_archives: RoF2's and the live client's _chr.txt entrie
     CHECK(chr_txt_entry_is_s3d(game, "CLN", "Cln_Chr"));
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+
+TEST_CASE("zone_character_archives: S3D entries listed in <zone>_assets.txt") {
+    test::ScratchDir dir("assets_txt");
+    auto touch = [&](const char* name, const char* text = "") { std::ofstream(dir.path() / name) << text; };
+    touch("zone_assets.txt", "potimeb_chr\nKEDGE_CHR.s3d\nbare_chr \t\nvoidportal.eqg\n../evil_chr\nmissing_chr\n");
+    touch("zone_chr.txt", "1\nzeb,potimeb_chr\n");
+    touch("potimeb_chr.s3d");
+    touch("kedge_chr.s3d");
+    touch("bare_chr.s3d");
+    touch("voidportal.eqg");
+    GameDir game(dir.path());
+    CHECK(zone_character_archives(game, "zone") ==
+          std::vector<std::string>{"potimeb_chr.s3d", "kedge_chr.s3d", "bare_chr.s3d"});
 }
 
 TEST_CASE("live hero's forge pieces: Resources/Layers rows name a base mesh and a texture layer") {

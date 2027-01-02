@@ -17,6 +17,15 @@ Spawn npc(const char* name) {
 
 } // namespace
 
+TEST_CASE("Spawn: the original NPC or player flag survives death but its type changes") {
+    auto s = npc("Lord_Bob00");
+    s.is_corpse = true;
+    CHECK_FALSE(Spawn::IsNamed(&s));
+    CHECK(Spawn::GetSpawnType(&s) == hailstone::game::eSpawnType::CORPSE);
+    s.is_npc = false;
+    CHECK(Spawn::GetSpawnType(&s) == hailstone::game::eSpawnType::CORPSE);
+}
+
 TEST_CASE("Spawn::IsNamed: capitalised NPC names without a last name") {
     auto s = npc("Lord_Bob00");
     CHECK(Spawn::IsNamed(&s));

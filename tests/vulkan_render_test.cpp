@@ -27,7 +27,7 @@
 #include "core/png_write.h"
 #include "core/worker_pool.h"
 #include "game/view_distance.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/camera.h"

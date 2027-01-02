@@ -1,7 +1,7 @@
 #include "game/sound_rules.h"
 
 #include "assets/item_model_hooks.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 
 namespace hailstone::game {
 

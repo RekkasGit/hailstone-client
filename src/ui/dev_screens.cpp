@@ -27,7 +27,7 @@
 #include "game/accessibility.h"
 #include "game/chat_windows.h"
 #include "game/eq_names.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/gamepad_bindings.h"
 #include "game/mq_colors.h"
 

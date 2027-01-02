@@ -142,6 +142,7 @@ end
 -- `aliases`: what else a section is searched by, such as the name it had.
 local cur = { title = nil, open = nil, aliases = {
   ["HUD & Windows - Group Arrows"] = "HUD & Windows - Group Arrows Offscreen Group Indicators",
+  ["Controller Vibration"] = "Controller Vibration Gamepad Rumble",
 } }
 
 local function matches(label, tooltip)
@@ -1328,6 +1329,8 @@ local function graphicsTab()
           "How far the blades of Hailstone's grass turn their flat side to the camera, which makes it look fuller (modern lighting). 0% is not at all.")
         slider("grass_moss_height", "Moss Grass Height", 25, 100, pct,
           "How tall Hailstone's grass stands on moss, next to its height on other ground. Only the Ruined City of Dranik, the Bloodfields and the Causeway say where their moss is. 100% is as tall as the rest; shorter shows more of the ground.")
+        check("grass_snow", "Snow Buries Grass",
+          "As snow settles, Hailstone's grass shortens and thins to one length and density near and far, so white ground shows between the blades and none appear or change size as you run. It grows back as the snow melts (modern lighting).")
         slider("grass_fade_amount", "Fade Out Amount", 0, 100, pct,
           "How far the grass shrinks into the ground at End Distance (Grass - Far) and past Slope Fade Distance, and the other plants at the edge of Flora Distance. 100% is all the way, so none appears suddenly as you move. 0% turns the fade off: grass keeps its full height all the way, and appears at the edge as you move.")
         if API.settings.Option("grass_fade_amount") ~= 0 then
@@ -1690,7 +1693,7 @@ local function restoreKeyFilter()
   end
 end
 
--- Controls' list has a height of its own (340, about 16 commands) and scrolls, so the panels under it start at the same
+-- Controls' list has a height of its own (320, about 15 commands) and scrolls, so the panels under it start at the same
 -- place on every window; Pings' has the rest of its page.
 local function keyBindings(pings)
   local list = pings and "PingAssignmentList" or KEYS_LIST
@@ -1746,7 +1749,7 @@ local function keyBindings(pings)
   local availW, availH = ui.GetContentRegionAvail()
   local keyWidth = math.min(120 * U, availW * 0.25)
   local flags = ui.TableFlags.Borders | ui.TableFlags.RowBg | ui.TableFlags.ScrollY | ui.TableFlags.Resizable
-  local height = search ~= "" and math.min(availH, 180 * U) or pings and availH or 340 * U
+  local height = search ~= "" and math.min(availH, 180 * U) or pings and availH or 320 * U
   if ui.BeginTable("##keys", 3, flags, 0, math.max(height, 120 * U)) then
     ui.TableSetupColumn("Command", ui.TableColumnFlags.WidthStretch, 0)
     ui.TableSetupColumn("Key", ui.TableColumnFlags.WidthFixed, keyWidth)
@@ -2456,7 +2459,7 @@ local function interfacePage()
   if API.Supports("interfaces", "Status") then panel("Interface Details", interface.details) end
 end
 
--- The Controls page: the key list, then what the mouse does and the isometric camera in panels. (On every page what is
+-- The Controls page: the key list, then mouse, controller and camera panels. (On every page what is
 -- always in view comes first, and the panels after it.)
 local controls = {}
 
@@ -2509,11 +2512,87 @@ function controls.isometric()
   check("iso_hover", "Highlight Under Cursor", "A ring under the character, door or item the mouse is over.")
 end
 
+do
+  local R = dofile("lib/vibration.lua")
+  local function strength(key, id, lo, hi)
+    local v = API.gamepad.Setting(key)
+    local nextValue, changed = ui.SliderInt(id, v, lo, hi, pct(v))
+    if changed then API.gamepad.SetSetting(key, nextValue) end
+  end
+
+  local function toggle(key, id)
+    local on, changed = ui.Checkbox(id, API.gamepad.Setting(key) ~= 0)
+    if changed then API.gamepad.SetSetting(key, on and 1 or 0) end
+  end
+
+  -- Build once. Search may show only one of these rows.
+  local rows = {}
+  local function add(label, help, draw) rows[#rows + 1] = { label, help, draw } end
+  add("Connected controller", "The active input controller receives all vibration.", function()
+    local _, name = API.gamepad.Connected()
+    ui.TextWrapped(name ~= "" and name or "None")
+  end)
+  add("Rumble", "Allow controller vibration, including tests and scripts.", function()
+    toggle("rumble", "##rumble")
+  end)
+  add("Overall strength", "Scale the vibration strength of all events.", function()
+    strength("rumble_intensity", "##rumble_intensity", 0, 100)
+  end)
+  add("Test vibration", "Send a short pulse to the connected controller.", function()
+    local _, state, available = R.status()
+    ui.BeginDisabled(not available)
+    if ui.Button("Send pulse##rumble") and available then R.test() end
+    ui.EndDisabled()
+    if ui.GetContentRegionAvail() > ui.CalcTextSize("Send pulse    " .. state) + 12 * U then ui.SameLine() end
+    ui.TextWrapped(state)
+  end)
+  add("Alert preset", "Disabled turns off gameplay alerts. Edit an event to switch to Custom.", function()
+    local current = API.gamepad.Setting("rumble_preset")
+    if ui.BeginCombo("##rumble_preset", R.presets[current + 1]) then
+      for i, label in ipairs(R.presets) do
+        if ui.Selectable(label, current == i - 1) then API.gamepad.SetSetting("rumble_preset", i - 1) end
+      end
+      ui.EndCombo()
+    end
+  end)
+  add("Health threshold", "Applies to your health and group members' health.", function()
+    strength("rumble_hp", "##rumble_hp", 5, 90)
+  end)
+  add("Mana threshold", "Warn when your mana drops to this level.", function()
+    strength("rumble_mana", "##rumble_mana", 5, 90)
+  end)
+  for _, event in ipairs(R.events) do
+    local id, sliderId = "##" .. event.key, "##" .. event.strength
+    add(event[2], "Toggle this alert and set its strength. Editing an alert selects Custom.", function()
+      toggle(event.key, id)
+      ui.SameLine()
+      ui.SetNextItemWidth(-1)
+      strength(event.strength, sliderId, 0, 100)
+    end)
+  end
+  add("Vibration defaults", "Reset only controller vibration settings.", function()
+    if ui.Button("Restore defaults##rumble") then ui.OpenPopup("Reset vibration") end
+    if ui.BeginPopup("Reset vibration") then
+      ui.Text("Reset all vibration settings?")
+      if ui.Button("Reset##rumble") then API.gamepad.SetSetting("rumble_reset", 1) ui.CloseCurrentPopup() end
+      ui.SameLine()
+      if ui.Button("Cancel##rumble") then ui.CloseCurrentPopup() end
+      ui.EndPopup()
+    end
+  end)
+
+  function controls.vibration()
+    if API.gamepad.Setting("rumble_preset") == nil then return end
+    for _, entry in ipairs(rows) do row(entry[1], entry[2], entry[3]) end
+  end
+end
+
 local function controlsPage()
   keyBindings()
   panel("Mouse", controls.mouse, function()
     panel("Mouse - Clicking", controls.clicking)
   end)
+  if API.gamepad and API.gamepad.Setting then panel("Controller Vibration", controls.vibration) end
   panel("Isometric Camera", controls.isometric)
 end
 
@@ -2822,7 +2901,7 @@ local PAGES = {
   { "Graphics & Display", "Graphics", graphicsPage, group = "Client", target = "section:display",
     extraTarget = "section:graphics", help = "Window mode, frame rates, lighting, camera and rendering quality" },
   { "Interface", "Interface", interfacePage, help = "HUD, nameplates, layouts and tooltips" },
-  { "Controls", "Controls", controlsPage, help = "Mouse, isometric camera and keyboard bindings" },
+  { "Controls", "Controls", controlsPage, help = "Mouse, controller vibration, isometric camera and keyboard bindings" },
   { "Audio", "Audio", audioTab, help = "Volume, individual sounds and effects" },
   { "Accessibility", "Accessibility", accessibilityPage, help = "Shared across all characters" },
   { "Gameplay", "General", gameplayPage, group = "In Game",

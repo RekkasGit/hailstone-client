@@ -30,14 +30,14 @@
 // the EQ_Affect slot-data helpers, the collision-info constructors, Vec3_Cross,
 // Matrix3x3_TransformVec3, Ray_SetFromPoints) are ported here. Floats are
 // kept as their bits; every x87 step runs at the FPU's precision
-// (game/mechanics/fpu.h), a copy through the FPU quiets a signalling NaN.
+// (core/fpu.h), a copy through the FPU quiets a signalling NaN.
 // Checked against HitBySpell_Validation / _Instant / _Items / _Moves / _Buff
 // (tests/hit_by_spell_vectors_test.cpp).
 
 #include <array>
 #include <cstdint>
 
-#include "game/mechanics/fpu.h"
+#include "core/fpu.h"
 
 namespace hailstone::game::mechanics::hit {
 

@@ -82,21 +82,20 @@ TEST_CASE("check_core_names.py: a name with NMS then any C, and NMS in a Lua lon
     fs::create_directories(root / "src");
     fs::create_directories(root / "ui");
     const fs::path script = repo_root() / "tools" / "check_core_names.py";
-    // The old names in their own spellings pass.
-    std::ofstream(root / "src" / "ok.h") << "int NMSC_OP_X;\n"
-                                            "const char* old = \"nms-client\"; // NMSChat in a comment\n";
-    std::ofstream(root / "ui" / "ok.lua") << "local x = nmsc\n--[[ NMSChannel in a comment ]]\nlocal s = [[ plain ]]\n";
+    std::ofstream(root / "src" / "ok.h") << "int HAILSTONE_OP_X; // NMSChat in a comment\n";
+    std::ofstream(root / "ui" / "ok.lua") << "local x = hs\n--[[ NMSChannel in a comment ]]\nlocal s = [[ plain ]]\n";
     CHECK(run_python(script, quote(root), dir.path() / "out") == 0);
     // Server names that start with NMS and a C, and text in long strings, do not.
     std::ofstream(root / "src" / "bad.h") << "constexpr int kNmsCombatOp = 1;\nint nmsCursor;\nint NmsClientRules;\n"
-                                             "int nmscombat;\nstruct NmscHook;\n#include \"nmsc_plugin.h\"\n";
+                                             "int nmscombat;\nstruct NmscHook;\n#include \"nmsc_plugin.h\"\n"
+                                             "int NMSC_OP_X;\nconst char* id = \"##nmsc\";\n";
     std::ofstream(root / "ui" / "bad.lua") << "local NMSChannel = 7\nlocal t = [[ -- nms_rules ]]\n"
-                                              "local u = [==[\nNMS ]] here\n]==]\n";
+                                              "local u = [==[\nNMS ]] here\n]==]\nlocal x = nmsc\n";
     CHECK(run_python(script, quote(root), dir.path() / "out") == 1);
     const std::string out = read_all(dir.path() / "out");
     for (const char* line : {"src/bad.h:1:", "src/bad.h:2:", "src/bad.h:3:", "src/bad.h:4:",
-                             "src/bad.h:5:", "src/bad.h:6:", "ui/bad.lua:1:",
-                             "ui/bad.lua:2:", "ui/bad.lua:4:"})
+                             "src/bad.h:5:", "src/bad.h:6:", "src/bad.h:7:", "src/bad.h:8:",
+                             "ui/bad.lua:1:", "ui/bad.lua:2:", "ui/bad.lua:4:", "ui/bad.lua:6:"})
         CHECK_MESSAGE(out.find(line) != std::string::npos, line);
     CHECK(out.find("ok.h") == std::string::npos);
     CHECK(out.find("ok.lua") == std::string::npos);
@@ -132,11 +131,10 @@ TEST_CASE("check_core_names.py: NMS after a capital is reported, and a digit sep
     const fs::path root = dir.path() / "repo";
     fs::create_directories(root / "src");
     const fs::path script = repo_root() / "tools" / "check_core_names.py";
-    // 1'000's quote is no character literal, so the comment after it is still a comment; u8'x' is one. The old
-    // names after a capital stay allowed.
+    // 1'000's quote is no character literal, so the comment after it is still a comment; u8'x' is one.
     std::ofstream(root / "src" / "ok.cpp") << "int n = 1'000'000; // NMS in a comment\n"
                                               "auto h = 0xFF'FF; /* NMS */ char c = u8'x';\n"
-                                              "int HSNMSC_OLD = 2; int ColumnsAndRows = 3;\n";
+                                              "int ColumnsAndRows = 3;\n";
     CHECK(run_python(script, quote(root), dir.path() / "out") == 0);
     std::ofstream(root / "src" / "bad.cpp") << "int HSNMS_OP = 1;\n"
                                                "constexpr int kHSNMSFlag = 2;\n"

@@ -10,7 +10,7 @@
 #include <optional>
 #include <string>
 
-#include "game/mechanics/abilities.h"
+#include "net/skill_send.h"
 #include "net/packet.h"
 
 namespace hailstone::net {

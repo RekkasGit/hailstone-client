@@ -57,29 +57,6 @@ if(APPLE)
   enable_language(OBJCXX) # AVSpeechSynthesizer also runs with the Vulkan renderer.
 endif()
 
-# The build's options and settings were NMSC_* up to 0.6. One still set (on the command line, or in an older build
-# folder) is taken as its HAILSTONE_* name when that is not set, so an old build folder or script keeps its settings.
-get_cmake_property(_hailstone_cache CACHE_VARIABLES)
-foreach(_old IN LISTS _hailstone_cache)
-  if(NOT _old MATCHES "^NMSC_(.+)$")
-    continue()
-  endif()
-  set(_new "HAILSTONE_${CMAKE_MATCH_1}")
-  if(NOT DEFINED CACHE{${_new}})
-    get_property(_type CACHE ${_old} PROPERTY TYPE)
-    get_property(_help CACHE ${_old} PROPERTY HELPSTRING)
-    if(NOT _type OR _type STREQUAL "UNINITIALIZED")
-      set(_type STRING)
-    endif()
-    set(${_new} "$CACHE{${_old}}" CACHE ${_type} "${_help}")
-    if(NOT _type STREQUAL "INTERNAL")
-      message(WARNING "${_old} is now called ${_new}; the build uses its value as ${_new}")
-    endif()
-  elseif(NOT "$CACHE{${_old}}" STREQUAL "$CACHE{${_new}}")
-    message(WARNING "${_old} is ignored: it is now called ${_new}, which is set to \"$CACHE{${_new}}\"")
-  endif()
-endforeach()
-
 option(HAILSTONE_BUILD_TESTS "Build unit tests" ON)
 option(HAILSTONE_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer (GCC/Clang)" OFF)
 # For a developer's own measurements (docs/dev-ui.md "A Tracy build"). Never in a release: it opens a port into the
@@ -166,10 +143,13 @@ endif()
 # One copy of the process services and CPU scene data, shared by the host
 # and its same-build scene renderer. Neither depends on a second engine.
 add_library(hailstone_runtime SHARED
+  src/assets/actor_look.cpp
   src/assets/actor_model_hooks.cpp
   src/assets/animation_frames.cpp
   src/assets/animation_packs.cpp
+  src/assets/animation_sequences.cpp
   src/assets/animation_track.cpp
+  src/assets/appearance_data.cpp
   src/assets/character.cpp
   src/assets/character_dress.cpp
   src/assets/character_parts.cpp
@@ -186,12 +166,14 @@ add_library(hailstone_runtime SHARED
   src/assets/item_model_hooks.cpp
   src/assets/item_stand_in.cpp
   src/assets/mesh_tangents.cpp
+  src/assets/model_appearance.cpp
   src/assets/model_overrides.cpp
   src/assets/model_points.cpp
   src/assets/models_ahead.cpp
   src/assets/object_animation.cpp
   src/assets/pfs.cpp
   src/assets/png_read.cpp
+  src/assets/race_models.cpp
   src/assets/regions.cpp
   src/assets/sky.cpp
   src/assets/sky_weather.cpp
@@ -206,6 +188,7 @@ add_library(hailstone_runtime SHARED
   src/assets/zone_fires.cpp
   src/assets/zone_flora.cpp
   src/assets/night_swarms.cpp
+  src/assets/zone_names.cpp
   src/assets/zone_hooks.cpp
   src/core/addon_dependency.cpp
   src/core/addon_manifest.cpp
@@ -226,13 +209,12 @@ add_library(hailstone_runtime SHARED
   src/core/server_profile.cpp
   src/core/sha256.cpp
   src/core/shared_file_cache.cpp
+  src/core/sine_table.cpp
   src/core/update_manifest.cpp
   src/core/version.cpp
   src/core/worker_pool.cpp
-  src/game/actor_look.cpp
   src/game/anim_layers.cpp
   src/game/appearance.cpp
-  src/game/appearance_data.cpp
   src/game/boats.cpp
   src/game/cloud_patches.cpp
   src/game/collision.cpp
@@ -252,6 +234,7 @@ add_library(hailstone_runtime SHARED
   src/game/mechanics/physics.cpp
   src/game/mechanics/regions.cpp
   src/game/mechanics/remote_spawns.cpp
+  src/net/spawn_position.cpp
   src/game/nameplate_canvas.cpp
   src/game/object_collision.cpp
   src/game/breath.cpp
@@ -259,10 +242,8 @@ add_library(hailstone_runtime SHARED
   src/game/path_trail.cpp
   src/game/picking.cpp
   src/game/precipitation.cpp
-  src/game/race_models.cpp
   src/game/scene_fog.cpp
   src/game/scene_light.cpp
-  src/game/sine_table.cpp
   src/game/spawn_animation.cpp
   src/game/spawn_heights.cpp
   src/game/spell_effect_timers.cpp
@@ -276,7 +257,6 @@ add_library(hailstone_runtime SHARED
   src/game/weather_state.cpp
   src/game/world_state.cpp
   src/game/zone_ladders.cpp
-  src/game/zone_names.cpp
   src/net/item_packets.cpp
   src/net/opcodes.cpp
   src/platform/crash_log.cpp
@@ -439,7 +419,7 @@ add_library(hailstone_engine STATIC
   src/net/zone_link_packets.cpp
   src/net/zone_guide_packets.cpp
   src/net/server_files_packets.cpp
-  src/net/server_files.cpp
+  src/connection/server_files.cpp
   src/mq/buff_search.cpp
   src/mq/calc.cpp
   src/mq/tlo.cpp
@@ -476,73 +456,73 @@ add_library(hailstone_engine STATIC
   src/net/reliable_channel.cpp
   src/net/des.cpp
   src/net/login.cpp
-  src/net/game_connection.cpp
-  src/net/game_connection_server_management.cpp
-  src/net/game_connection_spells.cpp
-  src/net/game_connection_ticks.cpp
-  src/net/game_connection_spell_sets.cpp
-  src/net/game_connection_ability_commands.cpp
-  src/net/game_connection_mounts.cpp
-  src/net/game_connection_cast.cpp
-  src/net/game_connection_spell_book.cpp
-  src/net/game_connection_vehicle.cpp
-  src/net/game_connection_directed_motion.cpp
-  src/net/game_connection_items.cpp
-  src/net/game_connection_augments.cpp
-  src/net/game_connection_evolving.cpp
-  src/net/game_connection_item_use.cpp
-  src/net/game_connection_commerce.cpp
-  src/net/game_connection_bank.cpp
-  src/net/game_connection_item_transactions.cpp
+  src/connection/game_connection.cpp
+  src/connection/game_connection_server_management.cpp
+  src/connection/game_connection_spells.cpp
+  src/connection/game_connection_ticks.cpp
+  src/connection/game_connection_spell_sets.cpp
+  src/connection/game_connection_ability_commands.cpp
+  src/connection/game_connection_mounts.cpp
+  src/connection/game_connection_cast.cpp
+  src/connection/game_connection_spell_book.cpp
+  src/connection/game_connection_vehicle.cpp
+  src/connection/game_connection_directed_motion.cpp
+  src/connection/game_connection_items.cpp
+  src/connection/game_connection_augments.cpp
+  src/connection/game_connection_evolving.cpp
+  src/connection/game_connection_item_use.cpp
+  src/connection/game_connection_commerce.cpp
+  src/connection/game_connection_bank.cpp
+  src/connection/game_connection_item_transactions.cpp
   src/net/item_transaction_packets.cpp
   src/net/commerce_compat_packets.cpp
-  src/net/game_connection_commerce_compat.cpp
+  src/connection/game_connection_commerce_compat.cpp
   src/net/inventory_reconcile_packets.cpp
-  src/net/game_connection_inventory_reconcile.cpp
+  src/connection/game_connection_inventory_reconcile.cpp
   src/net/mercenary_support_packets.cpp
-  src/net/game_connection_item_sort.cpp
+  src/connection/game_connection_item_sort.cpp
   src/net/merchant_packets.cpp
   src/net/trade_packets.cpp
-  src/net/game_connection_movement.cpp
-  src/net/game_connection_abilities.cpp
-  src/net/game_connection_tracking.cpp
-  src/net/game_connection_tribute.cpp
-  src/net/game_connection_adventure.cpp
-  src/net/game_connection_dz.cpp
-  src/net/game_connection_path.cpp
-  src/net/game_connection_guild_bank.cpp
-  src/net/game_connection_real_estate.cpp
-  src/net/game_connection_housing.cpp
+  src/connection/game_connection_movement.cpp
+  src/connection/game_connection_abilities.cpp
+  src/connection/game_connection_tracking.cpp
+  src/connection/game_connection_tribute.cpp
+  src/connection/game_connection_adventure.cpp
+  src/connection/game_connection_dz.cpp
+  src/connection/game_connection_path.cpp
+  src/connection/game_connection_guild_bank.cpp
+  src/connection/game_connection_real_estate.cpp
+  src/connection/game_connection_housing.cpp
   src/net/ability_packets.cpp
-  src/net/game_connection_doors.cpp
-  src/net/game_connection_death.cpp
+  src/connection/game_connection_doors.cpp
+  src/connection/game_connection_death.cpp
   src/net/door_packets.cpp
-  src/net/game_connection_group.cpp
-  src/net/game_connection_fellowship.cpp
-  src/net/game_connection_guild_banner.cpp
-  src/net/game_connection_group_search.cpp
-  src/net/game_connection_marketplace.cpp
-  src/net/game_connection_social.cpp
-  src/net/game_connection_options.cpp
-  src/net/game_connection_client.cpp
-  src/net/game_connection_content.cpp
-  src/net/game_connection_resume.cpp
-  src/net/game_connection_petitions.cpp
-  src/net/game_connection_soulmarks.cpp
-  src/net/game_connection_staff_actions.cpp
-  src/net/game_connection_staff_lookup.cpp
-  src/net/game_connection_zone_compatibility.cpp
-  src/net/game_connection_polls.cpp
-  src/net/game_connection_progress.cpp
-  src/net/game_connection_shroud.cpp
-  src/net/game_connection_player.cpp
-  src/net/game_connection_game_commands.cpp
-  src/net/game_connection_names.cpp
-  src/net/game_connection_rename.cpp
+  src/connection/game_connection_group.cpp
+  src/connection/game_connection_fellowship.cpp
+  src/connection/game_connection_guild_banner.cpp
+  src/connection/game_connection_group_search.cpp
+  src/connection/game_connection_marketplace.cpp
+  src/connection/game_connection_social.cpp
+  src/connection/game_connection_options.cpp
+  src/connection/game_connection_client.cpp
+  src/connection/game_connection_content.cpp
+  src/connection/game_connection_resume.cpp
+  src/connection/game_connection_petitions.cpp
+  src/connection/game_connection_soulmarks.cpp
+  src/connection/game_connection_staff_actions.cpp
+  src/connection/game_connection_staff_lookup.cpp
+  src/connection/game_connection_zone_compatibility.cpp
+  src/connection/game_connection_polls.cpp
+  src/connection/game_connection_progress.cpp
+  src/connection/game_connection_shroud.cpp
+  src/connection/game_connection_player.cpp
+  src/connection/game_connection_game_commands.cpp
+  src/connection/game_connection_names.cpp
+  src/connection/game_connection_rename.cpp
   src/net/rename_packets.cpp
-  src/net/game_connection_market.cpp
-  src/net/game_connection_mail.cpp
-  src/net/game_connection_merc.cpp
+  src/connection/game_connection_market.cpp
+  src/connection/game_connection_mail.cpp
+  src/connection/game_connection_merc.cpp
   src/net/player_packets.cpp
   src/net/petition_packets.cpp
   src/net/soulmark_packets.cpp
@@ -570,8 +550,8 @@ add_library(hailstone_engine STATIC
   src/net/shroud_packets.cpp
   src/net/reward_packets.cpp
   src/net/achievement_packets.cpp
-  src/net/game_connection_rewards.cpp
-  src/net/game_connection_achievements.cpp
+  src/connection/game_connection_rewards.cpp
+  src/connection/game_connection_achievements.cpp
   src/net/social_packets.cpp
   src/net/chat_server.cpp
   src/net/actor_bus.cpp
@@ -588,7 +568,7 @@ add_library(hailstone_engine STATIC
   src/game/client_options.cpp
   src/game/buff_overlays.cpp
   src/game/target_indicator.cpp
-  src/game/mouse_look.cpp
+  src/core/mouse_look.cpp
   src/game/follow.cpp
   src/game/missiles.cpp
   src/game/slash_commands.cpp
@@ -609,6 +589,7 @@ add_library(hailstone_engine STATIC
   src/game/spell_display.cpp
   src/game/spell_slot_colors.cpp
   src/game/targeting.cpp
+  src/game/gamepad_alerts.cpp
   src/game/gamepad_bindings.cpp
   src/game/clicks.cpp
   src/game/zoning.cpp
@@ -992,6 +973,7 @@ add_library(hailstone_engine STATIC
   src/app/lua_ui_gamepad.cpp
   src/app/lua_ui_exchange.cpp
   src/app/gamepad.cpp
+  src/app/gamepad_alerts.cpp
   src/game/mechanics/hit_by_spell.cpp
   src/game/mechanics/cast_spell.cpp
   src/game/mechanics/switches.cpp
@@ -1052,11 +1034,11 @@ if(MSVC)
 else()
   set_source_files_properties(src/audio/codec_impl.cpp PROPERTIES COMPILE_OPTIONS "-w")
 endif()
-# The MQ TLO members outgrow MSVC's default object file (C1128, too many sections).
+# The MQ TLO members and box tests outgrow MSVC's default object file (C1128, too many sections).
 if(MSVC)
-  set_source_files_properties(src/mq/tlo_game.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
+  set_source_files_properties(src/mq/tlo_game.cpp tests/box_app_test.cpp PROPERTIES COMPILE_OPTIONS "/bigobj")
 endif()
-# The character rules reproduce the original's x87 rounding step by step (src/game/mechanics/fpu.h): no fused
+# The character rules reproduce the original's x87 rounding step by step (src/core/fpu.h): no fused
 # multiply-adds there.
 if(NOT MSVC)
   set_source_files_properties(
@@ -1064,7 +1046,7 @@ if(NOT MSVC)
     src/game/mechanics/skills.cpp src/game/mechanics/spell_math.cpp src/game/mechanics/item_stats.cpp
     src/game/mechanics/movement.cpp src/game/mechanics/movement_inputs.cpp src/game/mechanics/physics.cpp
     src/game/mechanics/abilities.cpp src/game/mechanics/item_sums.cpp src/game/mechanics/ticks.cpp
-    src/game/mechanics/remote_spawns.cpp src/game/mechanics/controls.cpp src/game/mechanics/regions.cpp
+    src/game/mechanics/remote_spawns.cpp src/net/spawn_position.cpp src/game/mechanics/controls.cpp src/game/mechanics/regions.cpp
     src/game/mechanics/anim_select.cpp src/game/mechanics/hit_by_spell.cpp src/game/mechanics/cast_spell.cpp
     src/game/mechanics/collision_movement.cpp src/game/sphere_sweep.cpp src/game/follow.cpp
     src/game/mechanics/switches.cpp src/game/mechanics/floor_height.cpp src/game/mechanics/can_i_fit_here.cpp
@@ -1181,7 +1163,7 @@ set_property(SOURCE src/app/updater.cpp APPEND PROPERTY COMPILE_DEFINITIONS
              HAILSTONE_PROJECT_PAGE="${HAILSTONE_PROJECT_PAGE}")
 target_link_libraries(hailstone_engine PUBLIC SDL3::SDL3 Vulkan::Headers volk::volk_headers GPUOpen::VulkanMemoryAllocator glm::glm ZLIB::ZLIB)
 if(WIN32)
-  target_link_libraries(hailstone_engine PUBLIC ws2_32 advapi32 dbghelp winhttp ole32 sapi shell32)
+  target_link_libraries(hailstone_engine PUBLIC shlwapi bcrypt ws2_32 advapi32 dbghelp winhttp ole32 sapi shell32)
 elseif(APPLE)
   set_source_files_properties(src/platform/chat_speech.cpp PROPERTIES LANGUAGE OBJCXX COMPILE_OPTIONS "-fobjc-arc")
   set_target_properties(hailstone_engine PROPERTIES OBJCXX_STANDARD 20 OBJCXX_STANDARD_REQUIRED ON OBJCXX_EXTENSIONS OFF)
@@ -2388,6 +2370,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/wld_detail_test.cpp
     tests/movement_test.cpp
     tests/movement_vectors_test.cpp
+    tests/spawn_position_test.cpp
     tests/mechanics_test.cpp
     tests/mechanics_vectors_test.cpp
     tests/abilities_test.cpp
@@ -2460,7 +2443,10 @@ if(HAILSTONE_BUILD_TESTS)
     tests/click_intent_test.cpp
     tests/iso_occlusion_test.cpp
     tests/gamepad_advinv_test.cpp
+    tests/gamepad_alerts_test.cpp
     tests/gamepad_bindings_test.cpp
+    tests/gamepad_device_test.cpp
+    tests/gamepad_events_test.cpp
     tests/gamepad_chat_test.cpp
     tests/gamepad_options_test.cpp
     tests/gamepad_alpha_test.cpp
@@ -2754,6 +2740,10 @@ if(HAILSTONE_LIBFUZZER)
   if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "HAILSTONE_LIBFUZZER needs Clang")
   endif()
+  # Coverage belongs on the parser objects too. Only the fuzz executables supply libFuzzer's main.
+  foreach(parser_library hailstone_runtime hailstone_engine)
+    target_compile_options(${parser_library} PRIVATE -fsanitize=fuzzer-no-link)
+  endforeach()
   set(HAILSTONE_FUZZ_TARGETS pfs wld texture sound soe packets decoders zip gpucache models server_cfg)
   if(HAILSTONE_M2)
     list(APPEND HAILSTONE_FUZZ_TARGETS m2) # the M2 models extension's readers (cmake/extensions/m2.cmake)

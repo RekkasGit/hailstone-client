@@ -120,6 +120,7 @@ hailstone_shader_text(object_point_shadow_frag object_point_shadow.frag object_t
 hailstone_shader_text(object_mirror_vert object_mirror.vert VULKAN)
 hailstone_shader_text(object_mirror_frag dynamic_mirror.frag object_textures.glsl VULKAN SKIP texture_indexing.glsl)
 # The characters (actor_passes.inc), with lighting.glsl in front of the shaders that include it.
+hailstone_shader_text(item_preview item_preview.frag preview_alpha.glsl VULKAN)
 hailstone_shader_text(actor_vert actor.vert actor_view.glsl actor_bones.glsl scene_clip.glsl VULKAN SKIP motion.glsl)
 hailstone_shader_text(actor_frag actor.frag carried_even.glsl coverage.glsl sample_coverage.glsl weather.glsl
                       puddle_cover.glsl preview_alpha.glsl zone_surface.glsl actor_lava.glsl ao_share.glsl actor_view.glsl

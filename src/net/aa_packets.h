@@ -13,7 +13,7 @@
 #include <optional>
 #include <vector>
 
-#include "game/alt_adv.h"
+#include "net/aa_records.h"
 #include "net/packet.h"
 
 namespace hailstone::net {

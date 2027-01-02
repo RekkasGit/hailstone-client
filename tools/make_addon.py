@@ -116,7 +116,7 @@ def is_safe_zip_path(name):
 
 
 def within(path, folder):
-    path, folder = os.path.realpath(path), os.path.realpath(folder)
+    path, folder = (os.path.normcase(os.path.realpath(p)) for p in (path, folder))
     return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
 
 

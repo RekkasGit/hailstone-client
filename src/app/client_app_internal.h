@@ -126,7 +126,7 @@
 #include "game/boats.h"
 #include "game/npc_collision.h"
 #include "game/clicks.h"
-#include "game/mouse_look.h"
+#include "core/mouse_look.h"
 #include "game/collision.h"
 #include "game/zone_ladders.h"
 #include "game/combat.h"
@@ -145,7 +145,7 @@
 #include "game/coords.h"
 #include "game/distance.h"
 #include "game/follow.h"
-#include "game/race_models.h"
+#include "assets/race_models.h"
 #include "game/char_create_look.h"
 #include "game/cameras.h"
 #include "game/iso_camera.h"
@@ -164,9 +164,9 @@
 #include "game/scene_light.h"
 #include "game/view_distance.h"
 #include "game/zone_lines.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "game/mechanics/touching_switch.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/login.h"
 #include "platform/child_processes.h"
 #include "platform/credentials.h"
@@ -1563,6 +1563,20 @@ public:
             conn_->ui_message(left_out.empty() ? "[debug_tile_memory] every part on (parts: " + names + ")"
                                                : "[debug_tile_memory] off: " + left_out + " (/debug_tile_memory on)");
         });
+        // /debug_snowgrass [on|off]: the grass as under settled snow, to look at it in any weather.
+        automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_snowgrass", [this](std::string_view args) {
+            const auto first = args.find_first_not_of(" \t");
+            const std::string_view word =
+                first == std::string_view::npos ? std::string_view{} : args.substr(first, args.find_last_not_of(" \t") - first + 1);
+            if (!word.empty() && word != "on" && word != "off") {
+                if (conn_) conn_->ui_message("Usage: /debug_snowgrass [on | off]");
+                return;
+            }
+            debug_snow_grass_ = word.empty() ? !debug_snow_grass_ : word == "on";
+            if (conn_)
+                conn_->ui_message(debug_snow_grass_ ? "[debug_snowgrass] on: the grass is drawn as under settled snow (/debug_snowgrass off)"
+                                                    : "[debug_snowgrass] off: the grass goes by the weather");
+        });
         // /debug_perf_gather [quick|stop]: the steps of app/perf_gather.h, each measured with the card's
         // power, the results to the log and <data>/debug/perf-gather-<renderer>-<time>.txt.
         automation_->hooks().add_command(plugin::Hooks::kClient, "/debug_perf_gather",
@@ -1597,6 +1611,7 @@ public:
         // The gamepad (app/gamepad.h, docs/gamepad.md; a client extension): hailstone.ini gamepad.*.
         gamepad_ = std::make_unique<Gamepad>(config_, config_path_);
         gamepad_->set_state(&window_.input().pad);
+        gamepad_->set_save_soon([this] { save_config_soon(); });
         gamepad_->set_rumble([this](float low, float high, int ms) { return window_.rumble_gamepad(low, high, ms); });
         ui_host_.gamepad = gamepad_.get();
         if (!opts_.input_script.empty())
@@ -1879,7 +1894,7 @@ private:
     // Logs in with this saved server: its assets folder becomes the GameDir's overlay, and what was read from the
     // game files before login is read again when the layers change (reload_server_files).
     void apply_server_profile(const ServerProfile& profile);
-    // at_login false: the server's files came during the zone-in (net/server_files.h); the login music stays off.
+    // at_login false: the server's files came during the zone-in (connection/server_files.h); the login music stays off.
     // `characters`: they may change the character models, which are then read again too.
     void reload_server_files(bool at_login = true, bool characters = true);
     void forget_characters(); // the character archives, the models built from them and their GPU copies
@@ -2049,7 +2064,7 @@ private:
     std::vector<std::variant<MissileParticleEffect, std::uint32_t>> missile_particle_cues_;
     void enter_zone();
     void update_player(float dt);
-    // The world's mouse presses and releases (__ProcessMouseEvents): the mouse look (game/mouse_look.h), the left
+    // The world's mouse presses and releases (__ProcessMouseEvents): the mouse look (core/mouse_look.h), the left
     // click to act on (left_click_) and whether the right release clicks (right_click_).
     void update_mouse_look();
     void tilt_view(float delta);
@@ -2158,6 +2173,8 @@ private:
     // frame: its mode, and in game mode its key commands (pad_events_, run with the keys' in update_player), its own
     // actions, the camera; in cursor mode the pad's pointer.
     void update_gamepad(float dt);
+    void update_gamepad_alerts();
+    bool pad_tell_ = false;
     void pad_action(const game::PadEvent& e);
     void pad_key(game::KeyCommand c);
     void pad_camera(const platform::GamepadState& pad, float dt);
@@ -2217,6 +2234,7 @@ private:
     int shared_cache_disk_mib() const;
     mutable std::optional<std::chrono::steady_clock::time_point> shared_cache_disk_at_;
     mutable int shared_cache_disk_mib_ = 0;
+    mutable std::future<int> shared_cache_disk_read_;
     // /beep [sound]: the chosen Beep sound, a game sound by name, or MQ's tone (client_app_options.cpp).
     void beep_command(std::string_view args);
     static constexpr const char* kBeepTone = "Tone"; // option_choices("beep_sound")[0]
@@ -2488,6 +2506,13 @@ private:
     // An animation pack folder (animations/<name>) the player switched off: it is not offered and loads nothing.
     bool animation_pack_switched_off(const std::filesystem::path& folder) const;
     // The animation packs Options offers: the folders of animations/ that are not switched off, sorted.
+    struct PackNames {
+        std::vector<std::string> textures, animations, scenes;
+    };
+    const PackNames& pack_names() const;
+    mutable PackNames pack_names_;
+    mutable std::future<PackNames> pack_names_read_;
+    mutable std::chrono::steady_clock::time_point pack_names_rescan_{};
     std::vector<std::string> animation_pack_choices() const;
     // The scenes of select-scenes/ that are switched on.
     std::vector<std::string> select_scene_choices() const;
@@ -2699,7 +2724,7 @@ private:
     void run_display_line(const std::string& line); // one of the display's own, the box sent back
     void run_display_request(const net::box::DisplayRequest& request); // the box's windows ask this display
     bool send_box_call(const UiCall& call);
-    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts)
+    std::uint64_t box_chat_layouts_ = 0; // the box's chat layouts taken (BoxCopy::chat_layouts); 0: take it (again)
     ui::ImGuiLayer ui_;
     bool quit_ = false;
     bool close_pending_ = false; // a window close request held through a loading screen
@@ -2849,6 +2874,7 @@ private:
     bool update_restart_ = false;   // Restart now: install at the end of the run, then start the new version
     bool update_asked_ = false;     // the player pressed Download this run (a quit may then install it)
     bool update_installs_at_quit() const;
+    std::future<bool> update_confirmation_;
     bool update_confirmed_ = false; // the login screen was shown: a pending update started fine
     // The add-on manager (app/client_app_addons.cpp): null when nothing can be fetched this run. The lists beside the
     // add-ons (the picked server's own, the ones put in by hand, that server's rules) are read every few seconds.
@@ -2952,6 +2978,13 @@ private:
     std::string ui_selection_context_; // profile plus logical requested ID, including a selection using a fallback
     std::chrono::steady_clock::time_point ui_registry_rescan_{};
     std::uint32_t ui_policy_serial_ = 0;
+    struct UiRegistry {
+        std::vector<ui::UiPack> packs;
+        std::vector<std::string> diagnostics;
+        std::vector<InstalledAddon> installed;
+    };
+    std::future<UiRegistry> ui_registry_read_;
+    UiRegistry ui_registry_;
     bool ui_reload_pending_ = false;
     bool ui_hidden_ = false; // session presentation only; window visibility and layout settings remain unchanged
     std::string plugin_ui_pack_;          // filesystem fallback is rescanned with the UI, not on every frame
@@ -3071,7 +3104,7 @@ private:
     SocialUi social_ui_;                // guild, raid and friends windows (app/social_ui.h)
     Clock::time_point items_since_{};   // --show-items timer
     glm::vec2 right_down_pos_{0.0f};    // where the right button went down (the right click's place)
-    // The mouse look (game/mouse_look.h) and the buttons as update_mouse_look last saw them; the left click to act
+    // The mouse look (core/mouse_look.h) and the buttons as update_mouse_look last saw them; the left click to act
     // on this frame (at the press, or at the release after MouseTurnZoom's look) and its place; the right release
     // that clicks (RMouseUp); the wheel-follow camera's heading apart from the player's (EQCamera_WheelFollow +0x38
     // less the heading, radians), which a left-button look turns.
@@ -3277,6 +3310,12 @@ private:
     // Close Grass Length and Far Grass Length (display.grass_length, display.grass_length_far; percent, render::lawn_length).
     int grass_length_ = GrassTweaks{}.length, grass_length_far_ = GrassTweaks{}.length_far;
     int grass_moss_height_ = GrassTweaks{}.moss_height; // display.grass_moss_height, percent (render::moss_grass_height)
+    // Snow Buries Grass (display.grass_snow; render::LawnDensity::snowed), and /debug_snowgrass: the grass as under settled
+    // snow, whatever the weather. Not saved.
+    bool grass_snow_ = GrassTweaks{}.snow != 0;
+    bool debug_snow_grass_ = false;
+    // The densities with the snow lying now, for either renderer's flora.
+    render::LawnDensity lawn_density(bool modern) const;
     render::LawnLook lawn_look_; // the lawn on slopes and from above (render::kLawnLookOptions)
     // Hailstone's Slope Limit (display.grass_slope_limit, degrees), and the limit the loaded zone's grass was grown by:
     // where they differ, Apply (Option "apply_graphics") has the frame loop load the zone again in place.

@@ -1,5 +1,8 @@
 # Character mechanics (src/game/mechanics)
 
+Spawn type reports corpses separately even when the NPC flag survives death. Tradeskill ingredient counts
+include bag contents and exclude socketed augments. Coin transfers require a positive amount.
+
 The rules the client computes itself for the local player: effect totals (TotalEffect), stats, resists and caps,
 maximum and current HP / mana / endurance, AC, haste, weight, regeneration, skills and caps, buff durations and cast
 time. They run on plain data (`CharacterSheet`) and are covered by recorded test vectors (`tests/*_vectors_test.cpp`).
@@ -30,7 +33,7 @@ time. They run on plain data (`CharacterSheet`) and are covered by recorded test
 | `controls.*` | per-frame control processing and the movement key handlers |
 | `anim_select.*` | the animation choices; see note 3 |
 | `hit_by_spell.*` | a spell landing on the character, over `HitQueries`; live callees in `game/hit_landing.*` |
-| `cast_spell.*` | every check before OP_CastSpell, the commit and the packet, over `cast::Queries`; live callees `CastQueries` in `net/game_connection_cast.cpp` |
+| `cast_spell.*` | every check before OP_CastSpell, the commit and the packet, over `cast::Queries`; live callees `CastQueries` in `connection/game_connection_cast.cpp` |
 | `fpu.h` | x87 arithmetic at 24-bit or 53-bit precision (two quiet NaNs with the same significand give the positive one) |
 | `collision_movement.*` | the movement collision; see "Movement collision" |
 | `movement_inputs.*` | the character values a movement frame reads; see "Movement inputs" |
@@ -530,7 +533,7 @@ Hailstone's own rule, a deliberate difference (`game/npc_collision.h`). In RoF2 
 
 A deliberate design, not a port: only `vehicle.*`'s frame conversion is taken from the original; what is kept is what
 EQEmu sends and expects. Code: `game/boats.*`, `app/player_movement.cpp` (the carry), `app/client_app_player.cpp`
-(hull, zone-in hold, climbing aboard, helm), `net/game_connection_vehicle.cpp`; tests `tests/boats_test.cpp`.
+(hull, zone-in hold, climbing aboard, helm), `connection/game_connection_vehicle.cpp`; tests `tests/boats_test.cpp`.
 
 #### What EQEmu does
 
@@ -587,7 +590,7 @@ target-type-needs-target, language garbling, profanity filter, partial name look
 
 #### Casting from a gem
 
-`cast_gem` (`net/game_connection_cast.cpp`) runs `game::mechanics::cast::cast_spell` through `CastQueries`:
+`cast_gem` (`connection/game_connection_cast.cpp`) runs `game::mechanics::cast::cast_spell` through `CastQueries`:
 
 - The character's cached totals answer SPA 40 (174), SPA 312 (Sanctuary, removed unless beneficial on yourself or
   type 6) and SPA 324 (no mana check).
@@ -905,6 +908,8 @@ update. On a profile with no saved choice, use `/autosplit on` or `/autosplit of
 
 `move_money` (32-bit wrapping):
 
+- Hailstone rejects negative amounts before touching balances, the cursor or the UI. The original can
+  change local balances without sending a packet for these inputs. Recorded negative cases check rejection.
 - Conversion (int)10^|dcoin| only with the bank window up.
 - Onto the cursor: it must be free; sound 0x8a plays.
 - To smaller coins the destination gets amount x factor if it stays within 10^9.
@@ -1511,7 +1516,7 @@ are kept, with a message to refresh by zoning.
 
 ## Using items
 
-`net/game_connection_item_use.cpp` (tests `tests/item_use_test.cpp`, mock server).
+`connection/game_connection_item_use.cpp` (tests `tests/item_use_test.cpp`, mock server).
 
 #### Right click and use
 
@@ -1721,7 +1726,7 @@ is Hailstone's. RoF2 also considers in cases this client does not yet:
 
 ## Death, teleports, the respawn at bind and camping
 
-Code: `game/death_report.*`, `game/zoning.*`, `net/game_connection_death.cpp`; vectors in
+Code: `game/death_report.*`, `game/zoning.*`, `connection/game_connection_death.cpp`; vectors in
 `tests/zoning_vectors_test.cpp`.
 
 #### OP_Death
@@ -2442,7 +2447,7 @@ Not tested live with several players.
 
 ## Hot buttons, socials and tracking
 
-Code: `game/hot_button_press.*`, `game/tracking.*`, `app/actions_ui.cpp`, `net/game_connection_tracking.cpp`; vectors
+Code: `game/hot_button_press.*`, `game/tracking.*`, `app/actions_ui.cpp`, `connection/game_connection_tracking.cpp`; vectors
 in `tests/hotbutton_tracking_vectors_test.cpp`.
 
 #### Hot button press
@@ -2597,7 +2602,7 @@ Not tested live.
 
 #### Evolving-item experience transfer
 
-`net/game_connection_evolving.cpp`. Both packs offer Transfer evolving experience on an owned evolving item's display
+`connection/game_connection_evolving.cpp`. Both packs offer Transfer evolving experience on an owned evolving item's display
 (`ItemExpTransferWnd`); the server's action 1 opens it too, clearing any selection. Hailstone lists worn, carried,
 bagged and cursor items in two selectors (where EQEmu's `HasEvolvingItem` looks); RoF2's buttons take the cursor item
 instead (CItemExpTransferWnd::WndNotification @0x6b0230).
@@ -3326,7 +3331,7 @@ mount clears it, so a reused spawn id cannot attach another mount (with `illusio
 Disabling `UseLuclinElementals` also skips the implicit global NPC archive (`global5_chr`); an archive named in
 `GlobalLoad.txt` still loads (docs/unknowns.md).
 
-`game/actor_look.*` follows the ActorClient appearance functions (vectors `tests/appearance_vectors_test.cpp`);
+`assets/actor_look.*` follows the ActorClient appearance functions (vectors `tests/appearance_vectors_test.cpp`);
 `assets/character_parts.cpp` (Luclin and new models) and `assets/character_dress.cpp` (classic) apply them.
 
 - Faces: face f is index f % 10 and variant f / 10 (split_face).
@@ -3361,7 +3366,7 @@ Disabling `UseLuclinElementals` also skips the implicit global NPC archive (`glo
 
 ## Mercenaries
 
-`game/mercenary.*`, `net/game_connection_merc.cpp`, `app/lua_ui_merc.cpp`; vectors `tests/merc_vectors_test.cpp`
+`game/mercenary.*`, `connection/game_connection_merc.cpp`, `app/lua_ui_merc.cpp`; vectors `tests/merc_vectors_test.cpp`
 (every handler and sender of the mercenary manager).
 
 - The manager: has-mercenary flag, state, restoration timer, active record, owned list, slot count (reset to 1),

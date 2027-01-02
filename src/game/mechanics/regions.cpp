@@ -1,7 +1,5 @@
 #include "game/mechanics/regions.h"
 
-#include <cstring>
-
 namespace hailstone::game::mechanics {
 
 namespace {
@@ -9,15 +7,6 @@ namespace {
 constexpr std::uint8_t kStandState6f = 0x6f;
 constexpr float kIceFriction = 0.99f;     // 0x9c5994
 constexpr float kIceAcceleration = 0.02f; // 0x9c58fc
-
-// A float copied through the FPU: a signalling NaN comes out quiet.
-float through_fpu(float v) {
-    std::uint32_t b;
-    std::memcpy(&b, &v, 4);
-    if ((b & 0x7f800000u) == 0x7f800000u && (b & 0x007fffffu)) b |= 0x00400000u;
-    std::memcpy(&v, &b, 4);
-    return v;
-}
 
 } // namespace
 

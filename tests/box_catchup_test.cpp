@@ -48,6 +48,20 @@ std::vector<std::uint16_t> opcodes(const std::vector<box::StreamPacket>& v) {
 
 } // namespace
 
+TEST_CASE("Catch-up log: a full zone defers replay until zoning without losing login state") {
+    box::CatchupLog log;
+    log.record(box::Stream::World, op(Op::GuildsList), 1);
+    const auto entry = op(Op::ZoneEntry);
+    for (std::size_t i = 0; i < box::CatchupLog::kMaxEntries; ++i) log.record(box::Stream::Zone, entry, 1);
+    CHECK(log.complete());
+    log.record(box::Stream::Zone, entry, 1);
+    CHECK_FALSE(log.complete());
+    CHECK(log.packets().empty());
+    log.record(box::Stream::Zone, entry, 2);
+    REQUIRE(log.complete());
+    CHECK(log.packets().size() == 2);
+}
+
 TEST_CASE("Catch-up log: kept in order, the newest per key, presentation and the box's own left out") {
     box::CatchupLog log;
     log.record(box::Stream::World, op(Op::GuildsList), 1);       // login, kept
@@ -239,18 +253,21 @@ TEST_CASE("Stream receiver: chat lines are part of the stream: in order once liv
     CHECK_FALSE(r.valid());
 }
 
-TEST_CASE("Stream receiver: an attach request round trips, and is no part of the stream") {
+TEST_CASE("Stream receiver: an attach or detach request round trips, and is no part of the stream") {
+    auto kind = box::Kind::AttachRequest;
+    SUBCASE("attach") {}
+    SUBCASE("detach") { kind = box::Kind::DetachRequest; }
     BoxSide box;
     box::Header h = box.h;
     h.zone_generation = 4;
-    const auto ask = box::encode_attach_request(h);
+    const auto ask = kind == box::Kind::AttachRequest ? box::encode_attach_request(h) : box::encode_detach_request(h);
     const auto parsed = box::parse_box_message(ask);
     REQUIRE(parsed);
-    CHECK(parsed->header.kind == box::Kind::AttachRequest);
+    CHECK(parsed->header.kind == kind);
     CHECK(parsed->header.epoch == box.h.epoch);
     CHECK(parsed->header.zone_generation == 4);
-    CHECK(box::box_request(box::Kind::AttachRequest));
-    CHECK_FALSE(box::from_display(box::Kind::AttachRequest));
+    CHECK(box::box_request(kind));
+    CHECK_FALSE(box::from_display(kind));
     for (std::size_t n = 0; n < ask.size(); ++n) CHECK_FALSE(box::parse_box_message(std::span(ask).first(n)));
     auto longer = ask;
     longer.push_back(std::byte{0});

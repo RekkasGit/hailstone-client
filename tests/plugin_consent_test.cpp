@@ -28,6 +28,12 @@
 using namespace hailstone;
 namespace fs = std::filesystem;
 
+TEST_CASE("Plugin approvals: names cannot introduce extra records") {
+    test::ScratchDir dir("approval_names");
+    CHECK_FALSE(plugin::write_plugin_approvals(dir.path(), {{"first\nsecond", {}, true}}));
+    CHECK(plugin::read_plugin_approvals(dir.path()).empty());
+}
+
 TEST_CASE("Native plugin consent: the same visible question must wait a second before either answer") {
     using namespace std::chrono_literals;
     test::ManualClock clock;

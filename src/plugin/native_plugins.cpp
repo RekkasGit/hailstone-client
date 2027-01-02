@@ -13,6 +13,7 @@
 #include <cstring>
 #include <format>
 #include <fstream>
+#include <future>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -38,6 +39,7 @@
 #include "core/frame_sections.h"
 #include "core/ui_revision.h"
 #include "core/log.h"
+#include "core/file_writer.h"
 #include "core/path_utf8.h"
 #include "core/process_serial.h"
 #include "game/targeting.h"
@@ -55,11 +57,11 @@
 #include "game/spell_effect_text.h"
 #include "game/spells.h"
 #include "game/xtarget.h"
-#include "game/zone_names.h"
+#include "assets/zone_names.h"
 #include "mq/parse.h"
 #include "mq/tlo.h"
 #include "net/chat_server.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "net/social_packets.h"
 #include "plugin/imgui_compatibility.h"
 #include "plugin/native_nameplates.h"
@@ -312,6 +314,8 @@ struct NativePlugins::Impl {
         std::vector<PluginApproval> answers;
     };
     mutable std::optional<ApprovalsRead> approvals;
+    std::future<ApprovalsRead> approvals_poll;
+    std::uint32_t poll_question = 0;
     Consent consent_for(const Sha256Digest& hash) const {
         const fs::path dir = profile_dir();
         const std::uint32_t generation = plugin_approvals_generation();
@@ -345,6 +349,7 @@ struct Loaded {
     NativePlugins::Impl::BeaconLoad beacon = NativePlugins::Impl::BeaconLoad::Other;
     std::uint32_t caps = 0;
     TloCaller tlo_caller;
+    std::shared_ptr<CommandLifetime> command_lifetime = std::make_shared<CommandLifetime>();
     void* lib = nullptr; // platform::load_library's
     PluginHostApi table{};
     Hooks::Owner owner = 0;
@@ -505,7 +510,7 @@ void end_lending(Loaded& l) {
 
 // Inside a plugin's code: its capabilities, and it stays loaded until this ends.
 struct Busy {
-    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller) {
+    explicit Busy(Loaded& l) : l_(l), scope_(l.caps, l.name, l.tlo_caller, l.command_lifetime) {
         if (++l_.busy == 1 && l_.host->profiling) l_.profile.begin();
     }
     ~Busy() {
@@ -923,7 +928,7 @@ void h_write_chat(void* h, const char* text, std::uint32_t color) {
 void h_do_command(void* h, const char* line) {
     Loaded& l = Loaded::of(h);
     if (!line || !l.host->env.run) return;
-    CallerScope scope(l.caps, l.name, l.tlo_caller);
+    CallerScope scope(l.caps, l.name, l.tlo_caller, l.command_lifetime);
     l.host->env.run(line);
 }
 
@@ -964,7 +969,7 @@ int h_parse(void* h, const char* text, char* out, std::size_t out_size) {
         return -1;
     }
     if (!text || !l.host->env.context) return -1;
-    CallerScope scope(l.caps, l.name, l.tlo_caller);
+    CallerScope scope(l.caps, l.name, l.tlo_caller, l.command_lifetime);
     return copy_out(mq::parse_macro_data(l.host->env.context(), text), out, out_size);
 }
 
@@ -1019,6 +1024,7 @@ int h_send_packet(void* h, int stream, std::uint16_t opcode, const void* data, s
         l.denied("send_packet", kCapPackets);
         return 0;
     }
+    if ((size && !data) || size > 0x100000) return 0;
     if (!l.host->env.send || (stream != HAILSTONE_STREAM_WORLD && stream != HAILSTONE_STREAM_ZONE)) return 0;
     net::AppPacket p(opcode);
     if (size) {
@@ -1774,8 +1780,11 @@ int h_remove_ui_contribution(void* h, const char* id) {
     return l.host->env.ui && l.can(kCapUi | kCapExtend) && l.host->env.ui->remove_contribution_from_sdk(l.name, id);
 }
 
-// The order a typed line takes (Hooks::command before the game's table, as GameConnection's
-// parse_command_line), so the answer is what the line would run.
+// Whose command the name is, in the order a typed line takes (Hooks::command before the game's table, as
+// GameConnection's parse_command_line). An added command answers to its whole name alone, as MacroQuest's IsCommand
+// ([MQCommandAPI::FindCommand]): a typed line also takes the start of one (Hooks::with_whole_command), but that name
+// is still free to add. HSMono adds a C# script's command only when this says none, so "/e3config" has to be free
+// after "/e3config-old".
 int h_command_exists(void* h, const char* name) {
     Loaded& l = Loaded::of(h);
     if (!name) return HAILSTONE_COMMAND_NONE;
@@ -1787,7 +1796,6 @@ int h_command_exists(void* h, const char* name) {
     const net::GameConnection* c = connection_of(l);
     if (game::find_slash_command(n, c && c->reads_staff_command(n), c ? &c->strings() : nullptr))
         return HAILSTONE_COMMAND_GAME;
-    if (added_command_for(n, l.host->env.hooks->commands())) return HAILSTONE_COMMAND_ADDED;
     return HAILSTONE_COMMAND_NONE;
 }
 
@@ -3907,7 +3915,7 @@ void show_queued_chat(Loaded& l) {
     }
     // As the plugin's own line, as it would be from one of its callbacks: GameConnection::chat keeps MacroQuest's
     // colour codes only in a plugin's or script's line, and this runs from the client's pulse, outside any.
-    CallerScope scope(l.caps, l.name, l.tlo_caller);
+    CallerScope scope(l.caps, l.name, l.tlo_caller, l.command_lifetime);
     for (const auto& c : lines) {
         if (c.chat_color) h_write_chat_color(&l, c.text.c_str(), c.color);
         else h_write_chat(&l, c.text.c_str(), c.color);
@@ -4762,6 +4770,7 @@ bool NativePlugins::unload_file(std::string_view name, bool zone_policy) {
     Impl& m = *impl_;
     auto it = std::find_if(m.loaded.begin(), m.loaded.end(), [&](const auto& l) { return iequal(l->name, name); });
     if (it == m.loaded.end()) return false;
+    (*it)->command_lifetime.reset(); // delayed work ends even when the unload must wait for a callback
     if ((*it)->busy) { // the plugin asked from its own code: not under its feet
         (*it)->unload_pending = true;
         m.world_placement.retire((*it)->owner);
@@ -4829,6 +4838,7 @@ void NativePlugins::policy_changed(const std::vector<std::string>& autoload, boo
             continue;
         }
         if (l->caps != caps) {
+            l->command_lifetime = std::make_shared<CommandLifetime>();
             l->policy_generation = core::next_process_identity();
             l->lifecycle_generation = core::next_process_identity();
         }
@@ -5043,8 +5053,26 @@ void NativePlugins::answer_consent(std::optional<bool> allow) {
     }
 }
 
-void NativePlugins::recheck_consent() {
+void NativePlugins::recheck_consent(bool request) {
     Impl& m = *impl_;
+    if (m.pending.empty()) return;
+    // Other processes do not bump this process's generation. Read even with an otherwise valid cache.
+    const auto policy_serial = m.env.policy ? m.env.policy->serial() : 0;
+    if (!m.approvals_poll.valid()) {
+        if (!request) return;
+        m.poll_question = m.consent_serial;
+        m.approvals_poll = core::file_writer().read([dir = m.profile_dir(), generation = plugin_approvals_generation(),
+                                                     policy_serial] {
+            return Impl::ApprovalsRead{dir, generation, policy_serial, read_plugin_approvals(dir)};
+        });
+    }
+    if (m.approvals_poll.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto answers = m.approvals_poll.get();
+    // A different question or an answer made in this window supersedes the pending read.
+    if (m.poll_question != m.consent_serial || answers.dir != m.profile_dir() ||
+        answers.generation != plugin_approvals_generation() || answers.policy_serial != policy_serial)
+        return;
+    m.approvals = std::move(answers);
     std::vector<ConsentFile> allowed;
     const auto before = m.pending.size();
     std::erase_if(m.pending, [&](const ConsentFile& f) {

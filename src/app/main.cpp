@@ -335,8 +335,9 @@ void usage() {
         "                     m2/race-images/, item-images/ or spell-images/ FILE is in; --batch-part K/N:\n"
         "                     the K-th of N shares of FILE, to run N at once (one CPU core each)\n"
         "  --ui-demo SCREEN   developer UI demo: login, servers, chars, nochars, loading, game, items,\n"
-        "                     client-chat, client-chat-expanded, hotbar-manager, unit-frames,\n"
-        "                     buff-song-manager, buff-song-presets, buff-song-positions, buff-song-overlay,\n"
+        "                     client-chat, client-chat-expanded, client-chat-search, client-chat-jump,\n"
+        "                     client-chat-settings, hotbar-manager, unit-frames, buff-song-manager, buff-song-presets,\n"
+        "                     buff-song-positions, buff-song-overlay,\n"
         "                     or buff-song-hud\n"
         "  --ui-scale S       UI scale (default: the display's content scale)\n"
         "  --no-audio         never open an audio device (sound settings: audio.* in hailstone.ini)\n"
@@ -723,6 +724,10 @@ Options parse_args(int argc, char** argv) {
             } else if (arg("--user")) {
                 need(1);
                 o.user = argv[++i];
+            } else if (arg("--nightly-password")) {
+                const char* value = std::getenv("HAILSTONE_LIVE_PASSWORD");
+                if (!value || !*value) throw std::runtime_error("Nightly login password unavailable.");
+                o.password = value;
             } else if (arg("--password")) {
                 need(1);
                 o.password = argv[++i];
@@ -1000,7 +1005,6 @@ int main(int argc, char** argv) {
         // A crash leaves <log's name>-crash.txt beside the log with the last log lines (platform/crash_log.h).
         platform::install_crash_handler(platform::logs_dir());
         move_old_ui_settings();
-        rename_old_window_ids_in(platform::imgui_ini());
         // The folders a player drops plugins, scripts, textures and maps into exist from the first start.
         for (const auto& dir : platform::create_data_dirs()) log::warn("could not create {}", dir.string());
         // Scripts from before scripts/lua/ (add-ons installed into scripts/<name>/, the player's own) move into it before

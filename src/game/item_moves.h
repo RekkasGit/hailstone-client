@@ -9,7 +9,7 @@
 //   - CEverQuest::MoveMoney @0x51ad70 (CEverQuest_MoveMoney.jsonl) and CInventoryWnd::ClickedMoneyButton @0x692890
 //     (CInventoryWnd_ClickedMoneyButton.jsonl).
 // OP_MoveMultipleItems' serialisation is net/item_packets.h's encode(const MoveMultipleItems&). Nothing here does
-// networking or touches the inventory; net/game_connection_items.cpp and net/game_connection_bank.cpp apply them.
+// networking or touches the inventory; connection/game_connection_items.cpp and connection/game_connection_bank.cpp apply them.
 
 #include <array>
 #include <cstdint>

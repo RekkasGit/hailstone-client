@@ -322,6 +322,9 @@ TEST_CASE("Gamepad settings: section 4's defaults, clamped, by name with or with
 TEST_CASE("Gamepad rumble: strengths clamped, NaN refused, the length capped") {
     Config config;
     app::Gamepad gp(config, {});
+    GamepadState state;
+    state.connected = state.rumble_supported = true;
+    gp.set_state(&state);
     float got_low = -1, got_high = -1;
     int got_ms = -1, calls = 0;
     gp.set_rumble([&](float l, float h, int ms) {
@@ -337,6 +340,8 @@ TEST_CASE("Gamepad rumble: strengths clamped, NaN refused, the length capped") {
     CHECK(got_ms == app::Gamepad::kMaxRumbleMs);
     CHECK(gp.rumble(0.5f, 0.5f, -5));
     CHECK(got_ms == 0);
+    CHECK(got_low == 0);
+    CHECK(got_high == 0);
     CHECK_FALSE(gp.rumble(std::numeric_limits<float>::quiet_NaN(), 0.5f, 100));
     CHECK_FALSE(gp.rumble(0.5f, std::numeric_limits<float>::infinity(), 100));
     CHECK(calls == 2);
@@ -395,6 +400,7 @@ TEST_CASE("hs.gamepad: section 5's calls over the pad, its mode and its bindings
     GamepadState s;
     s.connected = true;
     s.name = "Test Pad";
+    s.rumble_supported = true;
     s.type = PadType::PlayStation;
     s.down[idx(PadButton::LT)] = s.pressed[idx(PadButton::LT)] = true;
     s.axes[static_cast<std::size_t>(platform::PadAxis::LX)] = -0.5f;
@@ -417,7 +423,8 @@ TEST_CASE("hs.gamepad: section 5's calls over the pad, its mode and its bindings
         local g = hs.gamepad
         assert(not g.pressed("menu"))
         local ok, name = g.connected()
-        assert(ok and name == "Test Pad")
+        assert(ok and name == "Test Pad" and select("#", g.connected()) == 2)
+        assert(g.setting("rumble_supported") == 1 and not g.set_setting("rumble_supported", 0))
         assert(g.type() == "playstation")
         assert(g.down("lt") and g.pressed("lt") and not g.released("lt") and not g.down("a"))
         assert(g.down("nonsense") == false)

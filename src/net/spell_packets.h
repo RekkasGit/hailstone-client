@@ -14,7 +14,7 @@
 #include <string>
 #include <vector>
 
-#include "game/mechanics/cast_spell.h"
+#include "net/cast_request.h"
 #include "net/packet.h"
 
 namespace hailstone::net {

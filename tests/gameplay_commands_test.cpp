@@ -1,4 +1,4 @@
-// The gameplay slash commands of net/game_connection_game_commands.cpp and net/game_connection_player.cpp:
+// The gameplay slash commands of connection/game_connection_game_commands.cpp and connection/game_connection_player.cpp:
 // /targetgroupbuff (/tgb), /spellscribe, /offlinemode, /aggrometer, /aggrolock, /claim and /bugreport, against the
 // mock EQEmu, and /spellscribe's packet.
 

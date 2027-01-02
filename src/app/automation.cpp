@@ -34,7 +34,7 @@
 #include "mq/tlo.h"
 #include "net/actor_bus.h"
 #include "net/actor_mesh.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 #include "platform/process.h"
 #include "plugin/native_plugins.h"
 #include "plugin/policy.h"
@@ -223,11 +223,13 @@ struct Automation::Impl {
         map_filters.set_vanilla_locked(has && c->server_rules()->map_vanilla);
         // The session left the server (disconnected, or another server's rules): the names its plugins and scripts
         // gave the classes go with it, whatever still runs (game/eq_names.h). Character select keeps them.
-        if (!has || c->server_rules()->dir != class_names_dir) {
+        const bool changed_server = has && c->server_rules()->dir != class_names_dir;
+        if (changed_server || (!has && had_policy)) commands->cancel_addon_timers();
+        if (!has || changed_server) {
             game::clear_class_name_overrides();
             class_names_dir = has ? c->server_rules()->dir : fs::path();
         }
-        if (serial == policy_serial && has == had_policy) return;
+        if (!changed_server && serial == policy_serial && has == had_policy) return;
         policy_serial = serial;
         had_policy = has;
         fs::path dir;
@@ -587,6 +589,21 @@ BroadcastEnv Automation::Impl::broadcast_env() {
     b.run = [this](const std::string& line) { commands->run_expanded(line); };
     b.expand = [this](std::string_view text) { return mq::parse_macro_data(context(), text); };
     b.unparsed = [this] { return commands->unparsed(); };
+    b.origin = [this](std::string_view name) {
+        const bool script = scripts && scripts->running(name);
+        const bool native = plugins && plugins->loaded(name);
+        if (script == native) return net::broadcast::Origin::Unknown;
+        return script ? net::broadcast::Origin::Script : net::broadcast::Origin::Plugin;
+    };
+    b.allowed_caps = [this](net::broadcast::Origin origin) -> std::uint32_t {
+        const auto& rules = policy.current();
+        if (!rules || rules->provisional) return 0;
+        if (!rules->configured) return plugin::kCapAll;
+        // No verified file identity crosses clients. Never inherit an exception for server-supplied files.
+        if (origin == net::broadcast::Origin::Script) return rules->player_script_caps;
+        if (origin == net::broadcast::Origin::Plugin) return rules->player_plugin_caps;
+        return rules->player_script_caps & rules->player_plugin_caps;
+    };
     if (mesh && env.broadcast_network) {
         b.send = [this](std::vector<std::byte> bytes) { mesh->send_command(std::move(bytes)); };
         b.receive = [this] { return mesh->receive_commands(); };
@@ -707,11 +724,13 @@ void Automation::frame(bool display_only) {
     }
     m.sync_policy();
     m.plugins->sync_beacon();
-    ui::lua::set_consent_guard(m.plugins->consent().has_value()); // (the question's windows: lua_host.h)
+    const bool needs_consent = m.plugins->consent().has_value();
+    ui::lua::set_consent_guard(needs_consent); // (the question's windows: lua_host.h)
     // Another Hailstone of a box set may answer the same question: its answer is taken from the file.
-    if (m.plugins->consent() && now - m.consent_checked > std::chrono::seconds(1)) {
-        m.consent_checked = now;
-        m.plugins->recheck_consent();
+    if (needs_consent) {
+        const bool request = now - m.consent_checked > std::chrono::seconds(1);
+        if (request) m.consent_checked = now;
+        m.plugins->recheck_consent(request);
     }
     // Checked every frame: a GM status rule can change the answer without a new hailstone.cfg.
     m.map_filters.set_suspended(connection && !connection->server_command_allowed("/mapfilter"));

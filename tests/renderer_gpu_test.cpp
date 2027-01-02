@@ -1,4 +1,4 @@
-// Opt in with HAILSTONE_TEST_RENDERER=dx12 or opengl (a portable renderer, render/rhi.h). No player assets.
+// Opt in with HAILSTONE_TEST_RENDERER=dx12 or opengl (a portable renderer, render/rhi.h). No player assets required.
 #include <doctest/doctest.h>
 
 #include <array>
@@ -13,7 +13,10 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <imgui.h>
 
+#include "app/item_preview_view.h"
 #include "core/file_writer.h"
+#include "game/world_state.h"
+#include "game_files.h"
 #include "platform/paths.h"
 #include "platform/window.h"
 #include "render/actor_constants.h"
@@ -22,6 +25,7 @@
 #include "render/fx_geometry.h"
 #include "render/object_plan.h"
 #include "render/particle_build.h"
+#include "render/portable_actors.h"
 #include "render/portable_fx.h"
 #include "render/renderer.h"
 #include "render/renderer_choice.h"
@@ -31,6 +35,7 @@
 #include "render/zone_draw_plan.h"
 #include "scratch_dir.h"
 #include "ui/imgui_layer.h"
+#include "ui/texture_ids.h"
 
 using namespace hailstone;
 
@@ -44,7 +49,7 @@ struct Capture {
     void present(platform::Window& window, render::Renderer& renderer, std::span<const Draw> draws,
                  const Effects* effects = nullptr, const Rings* rings = nullptr, const Flora* flora = nullptr,
                  const Zone* zone = nullptr, const Objects* objects = nullptr, const Particles* particles = nullptr,
-                 const Actors* actors = nullptr, const Hud& hud = {}) {
+                 const Actors* actors = nullptr, const Hud& hud = {}, std::span<const Preview> previews = {}) {
         constexpr float clear[]{0, 0, 0, 1};
         // A swapchain awaiting recreation can skip a frame after changing the window size.
         for (int attempt = 0; attempt < 8; ++attempt) {
@@ -54,7 +59,7 @@ struct Capture {
             REQUIRE(h >= 32);
             pixels.assign(std::size_t{w} * h * 4, 0);
             if (renderer.present(w, h, draws, clear, pixels, effects, rings, flora, actors, zone, objects, particles,
-                                 hud))
+                                 hud, previews))
                 return;
         }
         FAIL("No frame presented");
@@ -1262,7 +1267,7 @@ TEST_CASE("Portable renderer GPU: the module's own zone, object and particle pas
     device->release(red);
 }
 
-TEST_CASE("Portable renderer GPU: the module's own characters, lamp shadows, kept HUD and kept cascades"
+TEST_CASE("Portable renderer GPU: the module's own characters, 3D previews, lamp shadows, kept HUD and kept cascades"
           * doctest::skip(!std::getenv("HAILSTONE_TEST_RENDERER"))) {
     using namespace render::rhi;
     const auto* selected = std::getenv("HAILSTONE_TEST_RENDERER");
@@ -1286,9 +1291,12 @@ TEST_CASE("Portable renderer GPU: the module's own characters, lamp shadows, kep
     desc.hidden = true;
     platform::Window window(choice.window(desc));
     auto device = choice.start(window, false, std::getenv("HAILSTONE_TEST_RENDERER_VALIDATE") != nullptr);
-    // A lost feature bit must fail for OpenGL, not skip the checks.
-    if (name == "opengl") {
+    // Both native draw modules must be able to draw the preview subjects and effects.
+    if (name == "dx12" || name == "opengl") {
         REQUIRE(device->draws_actors());
+        REQUIRE(device->draws_particles());
+    }
+    if (name == "opengl") {
         REQUIRE(device->draws_lamp_shadows());
         REQUIRE(device->caches_hud());
         REQUIRE(device->keeps_shadows());
@@ -1464,8 +1472,147 @@ TEST_CASE("Portable renderer GPU: the module's own characters, lamp shadows, kep
         capture.near(px(0.5f), py(0.4f), {255, 0, 0});
         capture.near(px(-0.5f), py(0.4f), {0, 0, 0});
 
-        // The clear left half of the picture is cut out, over a background that must show.
         const auto ground = rect(blue, Blend::Opaque, 0, 0, 1.0f, 0.9f);
+        {
+            // Three independent ImGui images under the world's actors. In the first the nearer white item
+            // hides the later red one. In the second a translucent red part lets the blue scene through.
+            // Only the third has the draft dye, and turning that model must clear its old position.
+            const auto closer = mesh(0.2f, 0.25f, 0);
+            const std::array<ActorPart, 2> equipment{part(closer, 0, 0), part(small, 1, 0)};
+            auto market = part(small, 1, 0);
+            market.pass = 1;
+            set_push(market, [](ActorPush& push) { push.material.y = 0.5f; });
+            auto armor = part(small, 0, 1);
+            auto world = actors_of(pair);
+            world.opaque_at = world.translucent_at = 1;
+            const auto item = actors_of(equipment);
+            auto offer = actors_of(std::span(&market, 1));
+            offer.opaque = {};
+            offer.translucent = {0, 1};
+            const auto dyed = actors_of(std::span(&armor, 1));
+
+            // A green particle below the item, with a texture table of its own.
+            std::array<render::ParticleVertex, 6> spark{};
+            for (std::size_t i = 0; i < spark.size(); ++i) {
+                const auto& c = corners[quad_indices[i]];
+                spark[i].position = {0.5f + c[0] * 0.2f, -0.4f + c[1] * 0.2f, 0.5f};
+                spark[i].uv = {0.5f, 0.5f};
+                spark[i].color = spark[i].shade = glm::vec4(1.0f);
+            }
+            const ParticleRun run{0, 6, 1};
+            Particles particles{};
+            particles.vertices = spark.data();
+            particles.vertex_count = run.count;
+            particles.runs = &run;
+            particles.textures = &green;
+            particles.run_count = particles.texture_count = particles.stream_count = 1;
+            particles.streams[0].run_count = 1;
+            render::ParticlePush push{};
+            push.params.y = 1.0f;
+            std::memcpy(particles.streams[0].push, &push, sizeof(push));
+
+            const auto target = [&](std::uint32_t width, std::uint32_t height, const Actors& actor,
+                                    const Particles* effect = nullptr) {
+                return Preview{device->preview_texture(width, height), width, height, &actor, effect};
+            };
+            std::array<Preview, 3> previews{
+                target(64, 80, item, &particles), target(96, 64, offer), target(64, 96, dyed)};
+            ui::ImGuiLayer layer(window, *device);
+            for (int pass = 0; pass < 3; ++pass) {
+                CAPTURE(pass);
+                const bool changed = pass != 0;
+                if (pass == 1) {
+                    device->release(previews[0].target);
+                    previews[0] = target(87, 113, item, &particles);
+                } else if (pass == 2) {
+                    device->restart(false); // Existing preview handles should work on the new device.
+                    device->set_msaa(4);
+                }
+                set_push(armor, [&](ActorPush& p) {
+                    p.bone_offset = changed ? 0 : 1;
+                    p.tint = changed ? 0xff00ff00u : 0xff40c020u;
+                });
+                std::vector<Draw> draws{ground};
+                layer.new_frame();
+                const ImVec2 size = ImGui::GetIO().DisplaySize;
+                auto* list = ImGui::GetForegroundDrawList();
+                float left = 0.0f;
+                for (const auto& preview : previews) {
+                    const float right = left + size.x / 3;
+                    list->AddImage(ImTextureRef(preview.target.id), {left, size.y / 2}, {right, size.y});
+                    left = right;
+                }
+                layer.render(draws);
+                REQUIRE(draws.size() >= 4);
+                const Hud hud = changed ? Hud{kHudRepaint, 1, static_cast<std::uint32_t>(draws.size() - 1)} : Hud{};
+                capture.present(window, *device, draws, changed ? &plain : nullptr, nullptr, nullptr, nullptr,
+                                nullptr, nullptr, &world, hud, previews);
+                capture.near(w / 4, py(0.4f), {255, 0, 0});
+                capture.near(3 * w / 4, py(0.4f), {255, 255, 255});
+                capture.near(w / 12, py(-0.3f), {255, 255, 255});
+                capture.near(w / 12, py(-0.7f), {0, 0, 255});
+                capture.near(w / 4, py(-0.7f), {0, 255, 0});
+                capture.near(5 * w / 12, py(-0.3f), {128, 0, 127}, 4);
+                if (changed) {
+                    capture.near(3 * w / 4, py(-0.3f), {0, 255, 0});
+                    capture.near(11 * w / 12, py(-0.3f), {0, 0, 255});
+                } else {
+                    capture.near(3 * w / 4, py(-0.3f), {0, 0, 255});
+                    capture.near(11 * w / 12, py(-0.3f), {64, 192, 32});
+                }
+            }
+            device->set_msaa(1);
+            for (const auto& preview : previews) device->release(preview.target);
+            device->release(closer);
+        }
+
+        // With local assets, go through the window's own camera, pose, texture registration and material loading.
+        // The player's textures vary. Check for a visible subject and the change of colour.
+        if (const auto* game_dir = test::game_dir()) {
+            assets::CharacterArchiveCache cache(true);
+            const auto library = cache.library_for_zone(*game_dir, "qeynos2");
+            game::Spawn human{};
+            human.race = 1;
+            const auto model = render::PortableActors(*device, library).inspect(human).model;
+            REQUIRE(model);
+            ui::ImGuiLayer layer(window, *device);
+            app::ItemPreviewView view(*device, *game_dir, library, {});
+            const auto show = [&] {
+                layer.new_frame();
+                auto* image = view.image(240, 240);
+                REQUIRE(ui::texture_id_live(image));
+                ImGui::GetForegroundDrawList()->AddImage(ImTextureRef(reinterpret_cast<std::uintptr_t>(image)),
+                                                         {0, 0}, ImGui::GetIO().DisplaySize);
+                view.prepare(0.0f);
+                Preview preview;
+                REQUIRE(view.record(preview));
+                REQUIRE(preview.actors);
+                std::vector<Draw> draws;
+                layer.render(draws);
+                capture.present(window, *device, draws, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+                                nullptr, {}, std::span(&preview, 1));
+                unsigned visible = 0;
+                for (std::size_t i = 0; i < capture.pixels.size(); i += 4)
+                    if (capture.pixels[i] || capture.pixels[i + 1] || capture.pixels[i + 2]) ++visible;
+                CHECK(visible > 20);
+            };
+            game::Appearance appearance;
+            appearance.material[1] = 3;
+            view.set_subject(model, library->dress(*model, appearance), 1.0f, 0.0f);
+            show();
+            const auto before = capture.pixels;
+            appearance.tint[1] = 0xff00ff00u;
+            view.set_subject(model, library->dress(*model, appearance), 1.0f, 0.0f, false,
+                             app::ItemPreviewView::SubjectUpdate::ArmorDye);
+            show();
+            CHECK((capture.pixels != before));
+            if (library->has_item(1)) {
+                REQUIRE(view.set_item_subject(1));
+                show();
+            }
+        }
+
+        // The clear left half of the picture is cut out, over a background that must show.
         std::array<ActorPart, 1> one{part(small, 2, 0)};
         set_push(one[0], [](ActorPush& push) { push.material.x = 0.5f; });
         auto a = actors_of(one);

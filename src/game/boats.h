@@ -1,7 +1,7 @@
 #pragma once
 
 // Boats: Hailstone's own design, not a port of the original's vehicle code (docs/mechanics.md "Boats"). EQEmu moves
-// a boat NPC (a vehicle race, game/race_models.h) along its grid and sends a position update when it starts, turns or
+// a boat NPC (a vehicle race, assets/race_models.h) along its grid and sends a position update when it starts, turns or
 // changes speed, and every 5 s; a rider sends its position in the boat's frame (OP_ClientUpdate's vehicle id, which
 // the server adds the boat's position and heading back to).
 //

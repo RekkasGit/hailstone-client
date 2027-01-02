@@ -13,7 +13,7 @@
 #include "game/spell_description.h"
 #include "game/spell_display.h"
 #include "game/spells.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 

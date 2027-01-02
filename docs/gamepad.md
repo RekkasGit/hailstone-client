@@ -109,7 +109,8 @@ D-pad Up cycles placement modes, LB and RB rotate, and the right stick adjusts h
 
 ## 4. Settings
 
-The bindings are client-wide, in `hailstone.ini`:
+The bindings and vibration settings use the character's `hailstone.ini` while playing
+([settings layout](layout.md#a-characters-settings)). The shared file supplies initial values.
 
 ```
 gamepad.enabled = 1
@@ -118,6 +119,10 @@ gamepad.trigger_threshold = 0.5
 gamepad.camera_speed = 2.5        ; radians per second at full right-stick deflection
 gamepad.invert_y = 0
 gamepad.rumble = 1
+gamepad.rumble_intensity = 100
+gamepad.rumble_preset = 0
+gamepad.rumble_hp = 25
+gamepad.rumble_mana = 20
 gamepad.move_threshold = 0.35     ; the left stick's forward / back
 gamepad.strafe_threshold = 0.5    ; and strafe
 gamepad.cursor_speed = 900        ; cursor mode: pixels per second at full left-stick deflection (100% UI scale)
@@ -142,6 +147,51 @@ The gamepad pack's Options page edits them. The numbers are also client options 
 
 Interact (A) uses the target's right-click action within 15 units, else USE on what is at the screen's middle, else
 the nearest door in front.
+
+### Controller vibration
+
+Open **Options → Controls → Controller Vibration** in Modern or **Options → Vibration** in Gamepad. Check the
+controller name and use **Test vibration** to send a short pulse. A successful send means the driver accepted
+it. If you feel nothing, check the device's own vibration setting. **Rumble** turns off all vibration, including
+scripts and tests. **Overall strength** scales all output from 0 to 100%. Visual and audio cues still work.
+
+Automatic alerts start disabled. Pick an **Alert preset** (`gamepad.rumble_preset`).
+
+| Value | Preset | Events |
+|---|---|---|
+| 0 | Disabled | No gameplay alerts. Tests and scripts still follow Rumble. |
+| 1 | Essential | Low health and crowd control |
+| 2 | Balanced | Essential plus an interrupted cast, the first hit after eight quiet seconds, group and raid invitations, resurrection offers and levels gained |
+| 3 | Immersive | Balanced plus low mana, a fizzle or missed note, incoming tells, a group member's low health, achievements, artifact loot and successful fishing |
+| 4 | Custom | Your own event selection |
+
+Changing an event selects Custom. In Gamepad press the select button to toggle a row, and left or right to adjust
+its strength. Event strengths apply in addition to overall strength. Switching presets keeps the saved custom
+selection. **Vibration defaults** resets only vibration settings, including the master switch and the preset.
+
+The health and mana thresholds are percentages from 5 to 90. Health applies to you and, if enabled, to group members
+with known health. A warning fires once on crossing the threshold and rearms five percentage points above it.
+Joining a group or entering a zone below the threshold does not count. Crowd control includes stuns and detrimental
+mesmerize, charm, fear, root and silence effects. Artifact loot uses the item's explicit artifact flag. The client
+does not infer drop rates. Repeated alerts have cooldowns. An urgent warning can replace a less important pattern.
+
+In `hailstone.ini`, `gamepad.rumble_<event>` saves each Custom switch. `gamepad.rumble_<event>_intensity` is
+its strength from 0 to 100, initially 100. Event names are `health`, `low_mana`, `interrupt`, `fizzle`,
+`crowd_control`, `attacked`, `group_health`, `group_invite`, `raid_invite`, `tell`, `resurrection`, `level`,
+`achievement`, `rare_loot` (artifacts) and `fishing`. Scripts can read `hs.UI.gamepad.Setting("rumble_supported")`
+(1 or 0) and reset vibration with `hs.UI.gamepad.SetSetting("rumble_reset", 1)`.
+
+Only the focused game window sends pulses. Leaving play, changing characters, losing focus or replacing the pad
+cancels the pattern. The most recently connected input pad receives vibration, including when docking a handheld.
+
+- For DualShock 4 or DualSense, try USB first. Bluetooth requires SDL enhanced reports. Use direct SDL input to
+  keep Sony labels when available. Steam Input may present an Xbox controller instead.
+- On Steam Deck LCD or OLED, use a gamepad layout in Steam Input or the native SDL gamepad.
+- On Windows, Xbox controllers and the ROG Ally family use the same two-channel rumble. On Ally check Gamepad
+  Mode, the embedded controller and vibration levels in Armoury Crate SE.
+
+SDL reports the active pad's capabilities. These alerts use ordinary rumble. No adaptive triggers, audio-driven
+DualSense effects or separate Steam output are used.
 
 ### The client's pre-game screens
 
@@ -234,8 +284,9 @@ Notes:
 2. With or without the `gamepad.` prefix; booleans 0 / 1. `set_setting` also takes true / false, clamps, saves and
    returns bool (false for NaN or infinity). Both give nil for an unknown name. A NaN or infinite value in
    `hailstone.ini` loads as the default.
-3. Strengths are 0..1, clamped; `ms` is at most 5000. It returns false without a pad, without rumble, with
-   `gamepad.rumble = 0`, or for a NaN or infinite strength.
+3. Strengths are clamped to 0..1 and duration to 5000 ms. Nonpositive duration or zero strengths stop the
+   motors. A pulse returns false without a supported, enabled pad, with vibration off or muted, without focus,
+   for a nonfinite strength or if the driver refuses it.
 4. Named by its `ui.Begin` title; focus moves from the next frame once the window exists. As with `set_mode`, a
    plugin needs `commands` (docs/plugins.md "What plugin windows may call"), else its window does not take the focus.
 5. As for a world click, an empty cursor or a refused drop (such as a Keep item) returns false from
@@ -320,11 +371,11 @@ and X up a page. A on a region opens its page; A on a zone lists Its map and Fol
 zones away it is), or Stop following the route. Zones the server does not have are dimmed and cannot be picked. B
 goes back to the zone's map. The row under it: Zone map, Find a zone (its name on the keys, then the atlas turned to
 it), Up, Your zone and Stop route. Its map shows that zone in the map (`hs.ShowZoneMap`) with a banner, without your
-markers, exits or find path; Y goes back to your own. While the window is closed the minimap shows your own zone,
-and reopening shows the browsed map again, as Modern's. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
+markers, exits or find path. Y goes back to your own. The minimap stays on your zone while you browse.
+Reopening the map restores the browsed zone until you zone or log out. The view is kept in `map.view` (`ui/settings/gamepad.txt`).
 Modern's zone finder list beside the atlas is Find a zone's list here.
 
-Both draw the map window's map (same files, layers, height filter and Auto Z) with dark line colours lightened.
+The zone map and minimap share layer and height settings and lighten dark line colours.
 Neither shows other players or NPCs, as the game's map does not.
 
 ### Cross hotbar
@@ -495,6 +546,12 @@ up, X puts it away.
 - X lists where plain text goes: the tab's Channel menu (Say, Group, Raid, Guild, OOC, Auction and the chat channels
   joined; picking one sets the tab's outgoing channel, as the menu does), Shout (for the pad only: `/shout` goes
   before the text), and Reply to the last tell.
+- **Search chat** above the phrases or keyboard searches the retained messages in every tab and window, newest first.
+  Type on the on-screen keys and choose Done. A physical keyboard can also edit the search field.
+  A on a result opens its tab and highlights the message in context, expanding grouped notices if needed.
+  LB and RB step to newer and older matches. Y edits the search. X or **Back to live** returns to the newest lines.
+  B cancels the keyboard or leaves search. Searching preserves any unsent text and returns to its tab when you leave.
+  If that tab closed, choose a channel before sending the draft.
 - Reply puts `/tell <the last player who told you> ` in the input; again steps back through the players, as Tab does
   on a `/tell` line. Older and Newer under the keys recall the lines sent before.
 - Tell (beside Reply, and the last row of X's list) lists the players who told you last (`Reply: <name>`, newest
@@ -518,8 +575,10 @@ chat window's menu, which the pad cannot open. LB / RB change the page; left / r
   picks the window, A moves every tab there: Modern's Combine into window...) and Combine every window into this one
   (asked first: the chat menu's Combine Chat Windows). The Tab page's Detach splits a tab back out. The layout is the
   client's chat manager's, shared with Modern.
-- Chat-wide: Use tell windows, melee and spell hit reports, the text filters (`/filter name`: on or off, remove one,
-  add one on the keys).
+- Chat-wide includes **Show search button**, on by default. Turn it off to hide **Search chat** above the
+  phrases and keyboard. The setting also controls the magnifying glass in Modern for this character.
+  This page also controls tell windows, melee and spell hit reports and text filters (`/filter name`).
+  Turn text filters on or off, remove one or add one on the keys.
 - Bubbles: the overhead chat bubbles, Modern's Chat bubbles settings as rows. A colour is set by its red, green and
   blue (16 a step).
 

@@ -2,7 +2,7 @@
 
 #include <array>
 
-#include "game/animation_types.h"
+#include "core/animation_types.h"
 #include "game/mechanics/anim_select.h"
 
 namespace hailstone::game {

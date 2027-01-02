@@ -338,7 +338,7 @@ int CodeEditor(lua_State* L) {
     const bool keep = st.hovered;
     st.hovered = false;
     if ((active || keep) && !st.names.empty()) {
-        ImGui::SetNextWindowPos(ImVec2(origin.x + caret.x - ImGui::GetScrollX(), origin.y + caret.y + line_h));
+        ImGui::SetNextWindowPos(ImVec2(origin.x + caret.x, origin.y + caret.y + line_h));
         ImGui::Begin("##codenames", nullptr,
                      ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove |
                          ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_AlwaysAutoResize |
