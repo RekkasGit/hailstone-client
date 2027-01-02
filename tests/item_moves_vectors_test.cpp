@@ -265,9 +265,23 @@ TEST_CASE("CEverQuest::MoveMoney vectors") {
         env.bank_window_active = in["bank_window_active"].truthy();
         env.cursor_attachment_free = in["cursor_attachment_free"].truthy();
         env.has_inventory_window = in["has_inventory_window"].truthy();
+        const auto before = s;
+        const auto amount = in["amount"].i32();
         game::MoneyMoveResult m = game::move_money(s, env, in["from"].i32(), in["to"].i32(), in["from_coin"].u32(),
-                                                   in["to_coin"].u32(), in["amount"].i32(),
+                                                   in["to_coin"].u32(), amount,
                                                    static_cast<std::uint8_t>(in["quiet"].i32()));
+        // Intentional safety difference: RoF2 can change local balances for a negative amount without a packet.
+        // Check the stronger rejection contract on every such input, including INT_MIN.
+        if (amount < 0) {
+            if (m.value || m.send || m.asked_bank_window || m.asked_cursor_free || m.played_sound ||
+                m.cleared_coin_buttons || m.wire_from_coin || m.wire_to_coin)
+                return "negative transfer accepted or produced side effects";
+            if (s.coins != before.coins || s.present != before.present || s.cursor_coin_type != before.cursor_coin_type ||
+                s.attachment_type != before.attachment_type || s.attachment_count != before.attachment_count ||
+                s.inventory_changed != before.inventory_changed)
+                return "negative transfer changed money or cursor state";
+            return "";
+        }
         const Json& out = r["out"];
         if (m.value != out["value"].u32()) return std::format("value {}", m.value);
         for (std::size_t p = 0; p < 5; ++p)
