@@ -2775,7 +2775,6 @@ private:
     std::map<std::string, std::string> box_display_refusals_;
     // The box shown (show_box), its character and world (its status's), and whether its copy is in conn_ yet.
     std::optional<net::box::Epoch> box_shown_;
-    std::string box_shown_account_; // the shown box's login name (box_view_pick)
     std::string box_shown_character_, box_shown_world_;
     bool box_shown_taken_ = false;
     // What the box's UI setup was last built from (box_ui_setup): built again when one changes.

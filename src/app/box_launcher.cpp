@@ -78,23 +78,52 @@ bool BoxLauncher::start(const BoxSet& set, bool self_plays, Clock::time_point no
     // front; none: it stays the launcher.
     const auto mine = std::find_if(windows_.begin(), windows_.end(), [](const Window& w) { return !w.entry.headless; });
     if (self_plays && mine != windows_.end()) {
-        std::rotate(windows_.begin(), mine, mine + 1);
-        Window& w = windows_.front();
-        w.self = true;
-        w.state = BoxWindowState::LoggingIn;
-        w.launches = 1;
-        w.started = now;
-        last_start_ = now;
-        any_started_ = true;
+        play_self(static_cast<std::size_t>(mine - windows_.begin()), now);
         return true;
     }
     return false;
+}
+
+void BoxLauncher::play_self(std::size_t i, Clock::time_point now) {
+    const auto at = windows_.begin() + static_cast<std::ptrdiff_t>(i);
+    std::rotate(windows_.begin(), at, at + 1);
+    Window& w = windows_.front();
+    w.self = true;
+    w.state = BoxWindowState::LoggingIn;
+    w.launches = 1;
+    w.started = now;
+    last_start_ = now;
+    any_started_ = true;
+}
+
+BoxLauncher::Joined BoxLauncher::join(const BoxSet& set, bool self_plays, Clock::time_point now) {
+    std::vector<std::size_t> on;
+    std::vector<std::string> waiting; // (before: not this set's to play here)
+    for (const auto& w : windows_)
+        if (!w.self && w.state == BoxWindowState::Waiting && !w.skipped) waiting.push_back(w.entry.username);
+    for (std::size_t k = 0; k < set.entries.size(); ++k)
+        if (set.entries[k].on) on.push_back(k);
+    Joined out;
+    out.count = add(set, on, {});
+    if (!self_plays || out.count == 0) return out;
+    for (const std::size_t k : on) {
+        const BoxEntry& e = set.entries[k];
+        if (e.headless || std::ranges::any_of(waiting, [&](const std::string& n) { return iequals(n, e.username); }))
+            continue;
+        const auto i = find_account(e.username);
+        if (!i || windows_[*i].state != BoxWindowState::Waiting) continue; // (running already)
+        play_self(*i, now);
+        out.self = true;
+        break;
+    }
+    return out;
 }
 
 std::size_t BoxLauncher::add(const BoxSet& set, const std::vector<std::size_t>& entries,
                              std::string_view self_account) {
     if (windows_.empty()) any_started_ = false; // (this window is already playing: the first start need not wait)
     keep_set(set);
+    if (self_account.empty()) std::erase_if(windows_, [](const Window& w) { return w.self; });
     if (!self_account.empty() && !find_account(self_account)) {
         const auto e = std::find_if(set.entries.begin(), set.entries.end(),
                                     [&](const BoxEntry& x) { return iequals(x.username, self_account); });

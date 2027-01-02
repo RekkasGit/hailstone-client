@@ -258,3 +258,49 @@ TEST_CASE("Box launcher: this window plays the first entry that is not a box; a 
     CHECK_FALSE(kept.start(set, false, t0));
     CHECK(std::ranges::none_of(kept.windows(), [](const BoxLauncher::Window& w) { return w.self; }));
 }
+
+TEST_CASE("Box launcher: another set played from the login screen joins the launch that runs") {
+    BoxSet casters = set_of(3, BoxPacing::Delay, 0);
+    casters.name = "Casters";
+    for (auto& e : casters.entries) e.headless = true;
+    BoxSet tank = set_of(2, BoxPacing::Delay, 0);
+    tank.name = "Tank";
+    tank.entries[0].username = "ACCT0"; // (a box of Casters already)
+    tank.entries[1].username = "tank";
+    BoxLauncher l;
+    CHECK_FALSE(l.start(casters, true, t0)); // boxes alone: this window shows them
+    l.started(0, 11, t0);
+    l.started(1, 12, t0);
+
+    // This window plays the first that joins and is no box; the one running, and those of Casters, stay as they are.
+    auto joined = l.join(tank, true, t0);
+    CHECK(joined.count == 1);
+    CHECK(joined.self);
+    REQUIRE(l.windows().size() == 4);
+    CHECK(l.windows()[0].entry.username == "tank");
+    CHECK(l.windows()[0].self);
+    CHECK(l.windows()[0].state == BoxWindowState::LoggingIn);
+    CHECK(l.find_process(11) == std::size_t{1});
+    CHECK(l.windows()[1].running());
+    CHECK(l.set_of(1).name == "Casters");
+    CHECK(l.windows()[3].state == BoxWindowState::Waiting); // (acct2 still waits for Casters)
+
+    // Back at the login screen it plays none: the same set again is its to play again, and no more.
+    joined = l.join(tank, true, t0);
+    CHECK(joined.count == 1);
+    CHECK(joined.self);
+    CHECK(l.windows().size() == 4);
+    // A launcher set plays none here, and nothing left to join is none.
+    joined = l.join(tank, false, t0);
+    CHECK(joined.count == 1);
+    CHECK_FALSE(joined.self);
+    CHECK_FALSE(l.windows()[0].self);
+    joined = l.join(tank, true, t0);
+    CHECK(joined.count == 0);
+    CHECK_FALSE(joined.self);
+
+    // Added while this window shows a box (it plays no character): its login's account starts as any other.
+    BoxLauncher shows;
+    CHECK(shows.add(tank, {0, 1}, "") == 2);
+    for (const auto& w : shows.windows()) CHECK_FALSE(w.self);
+}

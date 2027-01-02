@@ -316,6 +316,7 @@ struct BoxLaunchRow {
     int launches = 0;
     std::string set_character; // the set's entry's ("" stops at character select): what Enter enters
     bool linked = false;   // a headless box this window reaches over the stream's link (Camp, Enter; Close at once)
+    bool other_set = false; // runs from another of the server's sets: Close all leaves it
     bool operator==(const BoxLaunchRow&) const = default;
 };
 
@@ -425,7 +426,7 @@ struct LoginView {
     // server keeps an account (load_login_settings). A successful login clears it (finish_first_start).
     bool first_start = false;
     BoxSetsView box; // the picked server's box sets
-    // Whether a launch is running from this window (BoxLaunchView): a second one cannot start meanwhile.
+    // Whether a launch is running from this window (BoxLaunchView). Another set played meanwhile joins it.
     bool box_launching = false;
     // The picked character's scene behind the card (login scene): the option, whether the scene is drawn now, whether
     // the picked character has no saved look yet, and the area free of cards in 0..1 of the window (from the script).

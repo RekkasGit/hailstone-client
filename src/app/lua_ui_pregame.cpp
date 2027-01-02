@@ -1543,7 +1543,8 @@ int LoginDo(lua_State* L) {
 // ---------------------------------------------------------------- box set launch
 
 // view = hs.BoxLaunch([revision])   -- the box set's windows (app/box_view.h): this window's launch's, then the
-// set's others that run, whichever window started them; on any screen; nil when there are none. revision: as hs.LoginScreen's.
+// set's others that run, whichever window started them, then those of the server's other sets; on any screen; nil when
+// there are none. revision: as hs.LoginScreen's.
 // view: revision, set (its name), queued (windows still wait: Stop can go), canAttach (this window can show a box:
 //   a display login, not a window playing a character of its own), waiting, loading, inWorld, failed,
 //   rows {username, character, world, tag, state ("waiting", "starting", "loggingIn", "retrying", "serverSelect",
@@ -1551,7 +1552,7 @@ int LoginDo(lua_State* L) {
 //   headless (a headless box: "focus" shows it here), shown (this window shows it), linked (a headless box this
 //   window reaches: "camp" and "enter" work), attachable ("focus" attaches to it now: a running box in the world,
 //   not shown, from a display login; ui::box_attach_row), setCharacter (the set's entry's character, "" none),
-//   launches}.
+//   launches, otherSet (runs from another of the server's sets: "closeAll" leaves it)}.
 int BoxLaunch(lua_State* L) {
     UiHost& h = host_of(L);
     if (!h.box_launch || plugin_window() || !h.trusted_ui) {
@@ -1585,6 +1586,7 @@ int BoxLaunch(lua_State* L) {
             o.boolean("attachable", ui::box_attach_row(v, r.character) == static_cast<int>(i));
             o.str("setCharacter", r.set_character);
             o.integer("launches", r.launches);
+            o.boolean("otherSet", r.other_set);
             o.close(i);
         }
         o.close("rows");
@@ -1594,7 +1596,7 @@ int BoxLaunch(lua_State* L) {
 // ok = hs.BoxLaunchDo(action [, i]): the launch's buttons. "focus", i brings window i to the front (a headless box's
 // row: this window shows it, step 3d; "hide" shows it no more); "relaunch", i
 // starts a window that ended (or was left out) again; "skip", i leaves a waiting one out; "close", i closes one (in
-// the world a window camps to the desktop, a box exits); "stop" starts no more; "closeAll" closes every window but this one; "clear"
+// the world a window camps to the desktop, a box exits); "stop" starts no more; "closeAll" closes the set's windows but this one; "clear"
 // puts away a launch that has ended; "camp", i camps a linked box to character select; "enter", i has a linked box
 // enter its set's character (camping out first when it plays another). False when there is no launch or no such row.
 int BoxLaunchDo(lua_State* L) {

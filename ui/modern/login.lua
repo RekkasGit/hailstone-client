@@ -2050,8 +2050,7 @@ local function boxSetCard(view, s, bh)
   end
   P.Status(view.boxStatus.text ~= "" and view.boxStatus or nil, false, s)
   if set then
-    local playLabel = view.boxLaunching and "A box set is playing"
-      or view.boxCount == 0 and "Tick the characters to play"
+    local playLabel = view.boxCount == 0 and "Tick the characters to play"
       or string.format("Play %s (%d)", set.name, view.boxCount)
     if P.Primary(playLabel .. "###loginbox", -1, bh * 1.2, view.boxReady and not view.busy) then
       API.pregame.LoginDo("boxPlay")
@@ -2059,12 +2058,12 @@ local function boxSetCard(view, s, bh)
       local plays = false
       if not set.launcher then
         for _, e in ipairs(set.entries) do
-          if e.on and not e.headless then plays = true break end
+          if e.on and not e.headless and not e.online then plays = true break end
         end
       end
       if plays then st.panel = nil else box.tab = "launch" end
     end
-    if not view.boxReady and not view.boxLaunching and #view.boxMissing > 0 then
+    if not view.boxReady and #view.boxMissing > 0 then
       P.Tip("Save the passwords above first")
     end
   end

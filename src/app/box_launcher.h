@@ -59,11 +59,20 @@ public:
     // when this window plays one: a set of boxes alone leaves this window the launcher (it shows them).
     bool start(const BoxSet& set, bool self_plays, Clock::time_point now);
     // Adds the entries of `set` at `entries` (indices into set.entries) from a window already playing (the in-game
-    // Box Set window). The entry whose account is `self_account` is this window's: shown, never started. With no
+    // Box Set window). The entry whose account is `self_account` is this window's: shown, never started ("": this window
+    // plays none, and the row of one it played before goes). With no
     // launch yet this becomes one of `set`; an entry already in the launch waits to start again (as relaunch()). A
     // launch takes entries of any number of sets: each window goes by its own set's pacing, background_fps and
     // relaunch, as that set was last added. Returns how many now wait to start.
     std::size_t add(const BoxSet& set, const std::vector<std::size_t>& entries, std::string_view self_account);
+    // As start(), while windows of an earlier launch wait or run: `set`'s entries that are on join it (add(), so those
+    // running or waiting already are left alone), and with `self_plays` this window plays the first that joins and is
+    // not a box. From the login screen: no window of the launch is this one's until then.
+    struct Joined {
+        std::size_t count = 0; // how many joined, this window's included
+        bool self = false;     // this window plays one, first in windows()
+    };
+    Joined join(const BoxSet& set, bool self_plays, Clock::time_point now);
     void clear();
 
     const std::vector<Window>& windows() const { return windows_; }
@@ -96,6 +105,7 @@ public:
     void note_quit(std::size_t i); // asked to close: its exit is not a crash
 
 private:
+    void play_self(std::size_t i, Clock::time_point now); // window i is this window's, first in windows_
     void keep_set(const BoxSet& set); // in sets_, in place of an older one of its name
 
     std::vector<BoxSet> sets_;        // in the order they joined

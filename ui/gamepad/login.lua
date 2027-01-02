@@ -1410,7 +1410,7 @@ local function boxPage(v, x0, y, x1, w)
   if v.boxStatus.text ~= "" then y = lines(v.boxStatus.text, x0, y, x1) + gap end
   y = y + px(8)
   P.at(x0, y)
-  local label = v.boxLaunching and "A box set is playing" or v.boxCount == 0 and "Tick the characters to play"
+  local label = v.boxCount == 0 and "Tick the characters to play"
     or ("Play " .. set.name .. " (" .. v.boxCount .. ")")
   local bw = (w - gap) / 2
   if P.button(F, "##loginbox", label, w - bw - gap, px(72), { primary = v.boxReady, disabled = busy or not v.boxReady,
@@ -1977,7 +1977,7 @@ local function boxLaunchPage(v, x0, y, x1, w)
   end
   ui.SameLine(0, gap)
   if P.button(F, "##blclose", "Close all", bw, rh, { align = 0.5 }) then
-    st.confirm = { "Close every other window? In the world a window camps to the desktop, a box exits.", function()
+    st.confirm = { "Close the set's other windows? In the world a window camps to the desktop, a box exits. Characters of other sets stay.", function()
       API.pregame.BoxLaunchDo("closeAll")
     end }
   end

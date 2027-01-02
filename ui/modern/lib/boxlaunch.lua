@@ -1,4 +1,4 @@
--- A box set's windows (hs.BoxLaunch, app/box_view.h): this window's launch's and the set's others that run, each
+-- A box set's windows (hs.BoxLaunch, app/box_view.h): this window's launch's, the set's others and other sets' that run, each
 -- one's state and its buttons. Drawn by the login screen's Box set card (its Launch tab) and by the in-game Box Set
 -- window (boxlaunch.lua), in any window.
 --
@@ -54,7 +54,7 @@ function BL.Summary(v, s)
 end
 
 local function anyRunning(v)
-  for _, r in ipairs(v.rows) do if r.running and not r.self then return true end end
+  for _, r in ipairs(v.rows) do if r.running and not r.self and not r.otherSet then return true end end
   return false
 end
 
@@ -67,7 +67,8 @@ function BL.Buttons(v, s)
   ui.BeginDisabled(not anyRunning(v))
   if ui.Button("Close all") then do_("closeAll") end
   ui.EndDisabled()
-  if ui.IsItemHovered() then ui.SetTooltip("Close every other window: in the world a window camps to the desktop, a box exits") end
+  if ui.IsItemHovered() then ui.SetTooltip("Close the set's other windows: in the world a window camps to the desktop, a box exits.\n"
+    .. "Characters running from other sets stay.") end
   if not v.queued and not anyRunning(v) then
     ui.SameLine()
     if ui.Button("Clear") then do_("clear") end
@@ -95,6 +96,7 @@ function BL.Table(v, s, height)
     if ui.IsItemHovered() then
       ui.SetTooltip(r.username .. (r.world ~= "" and ("  \194\183  " .. r.world) or "")
         .. (r.tag ~= "" and ("\nTag: " .. r.tag) or "") .. (r.self and "\nThis window" or "")
+        .. (r.otherSet and "\nFrom another box set" or "")
         .. (r.launches > 1 and string.format("\nStarted %d times", r.launches) or ""))
     end
     ui.TableNextColumn()

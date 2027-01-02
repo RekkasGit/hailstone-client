@@ -663,7 +663,7 @@ TEST_CASE("Login accounts: kept per server, passwords only in the keyring, the b
     CHECK(ini.str().find("pw2") == std::string::npos);
     CHECK(ini.str().find("[Account:main]") != std::string::npos);
 
-    // A box set plays only when every account in it that is on has a saved password, and no launch runs.
+    // A box set plays only when every account in it that is on has a saved password.
     in.accounts[0].character = "Mainchar";
     BoxSet pair;
     pair.name = "Pair";
@@ -681,7 +681,7 @@ TEST_CASE("Login accounts: kept per server, passwords only in the keyring, the b
     in.box.sets.sets[0].entries[1].on = false; // left out: it can play
     CHECK(ui::box_ready(in));
     in.box_launching = true;
-    CHECK_FALSE(ui::box_ready(in));
+    CHECK(ui::box_ready(in)); // (it joins the launch that runs)
     in.box_launching = false;
     in.box.online = {"main"};
     CHECK(ui::box_online(in, "MAIN"));

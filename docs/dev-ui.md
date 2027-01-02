@@ -2054,7 +2054,9 @@ when they arrive. The player can type a name while waiting. Create requires 4 to
     and doubling to a minute; a refused password is not.
   - **The launch** (`hs.BoxLaunch`, `hs.BoxLaunchDo`; app/box_launcher.h): each window's state (waiting, logging in,
     entering the world, in the world, at the login screen, closed, crashed), Focus, Close, Skip and Start again, with
-    Stop (start no more) and Close all. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
+    Stop (start no more) and Close all. Characters that run from the server's other sets are listed after the set's:
+    they can be attached to, camped and closed one by one, and Close all leaves them. Another set played from the login
+    screen meanwhile joins the launch (`BoxLauncher::join`); characters that run already are left alone. It shows on the Playing tab and in BoxLaunchWnd (the EQ menu's Box Set row),
     which opens by itself in the world while windows still wait. Started windows open without taking the focus.
     BoxLaunchWnd has two tabs (two pages, LB / RB, on the Gamepad interface): **Logged in characters**, the launch,
     first while there is one, and **Start characters**, the sets below; Start moves to the first.

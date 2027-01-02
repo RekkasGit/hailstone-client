@@ -1755,7 +1755,7 @@ std::string box_add_account(LoginView& view) {
 
 bool box_ready(const LoginView& view) {
     const BoxSet* set = selected_box_set(view);
-    if (!set || view.box_launching || selected_profile_id(view).empty()) return false;
+    if (!set || selected_profile_id(view).empty()) return false;
     const bool any = std::any_of(set->entries.begin(), set->entries.end(), [](const BoxEntry& e) { return e.on; });
     return any && box_missing_passwords(view).empty();
 }

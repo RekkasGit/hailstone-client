@@ -1797,7 +1797,8 @@ TEST_CASE("hs.LoginDo box...: the box set screen makes, edits, imports and plays
     CHECK_FALSE(v.box.mq_import);
     CHECK(ui("return (pcall(hs.LoginDo, 'boxDance'))") == "false");
     v.box_launching = true;
-    CHECK(ui("return hs.LoginDo('boxPlay')") == "false"); // one launch at a time
+    CHECK(ui("return hs.LoginDo('boxPlay')") == (ui::box_ready(v) ? "true" : "false")); // (another set joins a launch)
+    ui.host.login_action.reset();
 
     // the launch's view and buttons
     CHECK(ui("return hs.BoxLaunch()") == "nil");
