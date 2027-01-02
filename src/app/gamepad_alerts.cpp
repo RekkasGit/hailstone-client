@@ -5,7 +5,7 @@
 #include "app/lua_ui_values.h"
 #include "core/ascii_case.h"
 #include "game/spa_ids.h"
-#include "net/game_connection.h"
+#include "connection/game_connection.h"
 
 namespace hailstone::app {
 namespace {
