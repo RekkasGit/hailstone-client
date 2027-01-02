@@ -1040,6 +1040,7 @@ void ClientApp::enter_zone() {
         }
     }
     use_character_settings(files.dir); // (taken over at the entry into the world: the same, unless the name differs)
+    restore_box_camera(); // (after the settings, which set the camera's limits)
     actions_ui_->enter_zone(files.hot_buttons());
     // The character's autorun scripts (the Scripts window; the same file at each zone-in starts nothing again).
     // (Not for a box shown: its scripts run in the box.)

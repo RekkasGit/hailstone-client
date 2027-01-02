@@ -8,6 +8,7 @@
 #include <exception>
 
 #include "app/overlay_sight.h"
+#include "app/box_camera.h"
 #include "app/chat_channel.h"
 #include "app/client_restart.h"
 #include "app/updater.h"
@@ -1738,6 +1739,9 @@ private:
     void show_box(const net::box::Epoch& epoch);
     void hide_box();
     void update_box_shown();
+    // The shown box's camera kept as it leaves the screen, and put back once it is entered again (app/box_camera.h).
+    void keep_box_camera();
+    void restore_box_camera();
     // The shown box's windows (step 5, piece 3): the display's UI told to the box, its textures made, its frame drawn,
     // and the display's own windows of the same names hidden while the box's are shown.
     void update_box_windows(Clock::time_point now);
@@ -2812,6 +2816,9 @@ private:
     std::optional<BoxUiKey> box_ui_key_;
     const void* box_windows_hidden_in_ = nullptr; // the Lua UI whose box windows are hidden (none: shown)
     float box_look_yaw_ = 0.0f; // the mouse's turn of the camera from the box's heading
+    BoxCameras box_cameras_;
+    std::string box_camera_of_;    // the box entered, whose camera the window's is (world/character; empty: none)
+    bool box_camera_due_ = false;  // one was kept: the next box entered gets its own, or that one
     // Step 4d: this window moves the shown box's body (docs/research/headless-boxes.md "Who moves the body"): by
     // default (display_moves_body), let go when the box takes it (its body_resets change: a mover started, the
     // server placed it) and while its movers run.

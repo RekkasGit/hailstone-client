@@ -1570,7 +1570,9 @@ Measurements are made in the step whose decision they inform, not before any cod
      - The chat windows take the box's lines (`BoxCopies::take_chat`), the copy's own let go of.
      - `follow_box_player`: the body is the box's (its spawn's position and heading), never stepped. The camera and
        mouse look are the window's: it turns with the box, and the mouse turns it further round (`place_camera`,
-       split out of `update_player`, draws the body at the box's heading). The keys that touch only the window act
+       split out of `update_player`, draws the body at the box's heading). Each box has a camera of its own there
+       (`app/box_camera.h`: which camera, zoom, turn and tilt), kept in memory while another is shown; a box shown
+       for the first time keeps the one on screen. The keys that touch only the window act
        (`app/box_view_input.h` `box_view_command`: its windows, the chat input, the cameras, hot bar pages, a
        screenshot; not the spell book, which sits the player); any other press, the pad's and scripts' too, is
        refused. A key that acts bumps the UI revision, as `update_player` does, so a cached HUD draws the window

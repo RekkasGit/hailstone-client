@@ -1959,6 +1959,7 @@ if(HAILSTONE_BUILD_TESTS)
     tests/autoexec_test.cpp
     tests/box_launcher_test.cpp
     tests/box_view_test.cpp
+    tests/box_camera_test.cpp
     tests/actor_packs_test.cpp
     tests/hsbox_command_test.cpp
     tests/hs_settings_test.cpp

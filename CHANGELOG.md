@@ -11,6 +11,7 @@
 - Browser build, server owners: `web/serve.py` behind a TLS proxy now needs `--https`. Its WebSocket gateway checks the page's scheme as well as its name, and refuses an `http://` page where the proxy serves `https://`. Also fixed in `serve.py`: a page that reconnects no longer races its old connection over the UDP sockets, and a descriptor numbered 1024 or more no longer ends a relay. Its files carry `nosniff`, `X-Frame-Options` and `Referrer-Policy` headers.
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.
 - Headless boxes: options you change while a window shows a box, such as sound, graphics, camera and mouse, are saved for that character. They were lost when you showed another box.
+- Headless boxes: each box keeps its own camera while a window shows another: its view, zoom, turn and tilt come back when you show it again. The tilt was reset at every switch, and turning the camera in one box turned it in all of them.
 
 ## 0.8.0-beta
 - Use `HAILSTONE_*` environment variables and CMake options. Startup leaves old window IDs and unsorted character folders untouched. See [moving older settings](docs/layout.md).
