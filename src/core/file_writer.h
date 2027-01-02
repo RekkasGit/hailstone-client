@@ -73,7 +73,9 @@ public:
     // Hailstone: a folder another process owns (a window showing a headless box: its character's folder, every file
     // in it the box's to write). append, replace, replace_now and post(path) of a file under it do nothing, the first
     // of each file logged, so nothing of this process's copy goes over the owner's. Empty: none.
-    void set_read_only_folder(const std::filesystem::path& folder);
+    // `except`: the one file under it this process writes all the same (empty: none). Given with the folder, so a
+    // save of it on its way is never refused in between when the same folder is set again.
+    void set_read_only_folder(const std::filesystem::path& folder, const std::filesystem::path& except = {});
 
     // Runs `job` on the file thread, after everything handed over before it. An exception it throws is logged.
     void post(std::function<void()> job) { post({}, std::move(job)); }
@@ -216,6 +218,7 @@ private:
     mutable std::mutex mutex_;
     // set_read_only_folder's, normalised (empty: none), and the files under it already logged; guarded by mutex_.
     std::filesystem::path read_only_folder_;
+    std::filesystem::path read_only_except_; // the file under it that is written all the same
     std::vector<std::filesystem::path> refused_logged_;
     bool refused_locked(const std::filesystem::path& path); // a write of `path` refused (mutex_ held)
     std::condition_variable wake_;

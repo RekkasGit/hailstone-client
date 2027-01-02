@@ -92,6 +92,31 @@ TEST_CASE("file writer: a read-only folder's files are not written, others are, 
     CHECK(read_file(box / "UI.ini") == "[GroupWindow]\nShow=0\n");
 }
 
+TEST_CASE("file writer: one file of a read-only folder can be written all the same") {
+    // A window showing a headless box saves the character's hailstone.ini, and nothing else of its folder.
+    test::ScratchDir dir("file_writer_read_only_except");
+    core::FileWriter w;
+    const auto box = dir.path() / "characters" / "Rekka";
+    w.set_read_only_folder(box, box / "." / "hailstone.ini"); // (the same file, however its path is written)
+    CHECK(w.replace_now(box / "hailstone.ini", "x=1\n"));
+    CHECK_FALSE(w.replace(box / "UI.ini", "no\n"));
+    CHECK_FALSE(w.replace(box / "sub" / "hailstone.ini", "no\n"));
+    CHECK_FALSE(w.replace(box / "hailstone.ini.bak", "no\n"));
+    w.flush();
+    CHECK(read_file(box / "hailstone.ini") == "x=1\n");
+    CHECK_FALSE(std::filesystem::exists(box / "UI.ini"));
+    CHECK_FALSE(std::filesystem::exists(box / "sub"));
+    CHECK_FALSE(std::filesystem::exists(box / "hailstone.ini.bak"));
+    // The next folder brings its own: the last one's is not kept.
+    const auto other = dir.path() / "characters" / "Gennro";
+    w.set_read_only_folder(other);
+    CHECK_FALSE(w.replace(other / "hailstone.ini", "no\n"));
+    w.set_read_only_folder(box);
+    CHECK_FALSE(w.replace(box / "hailstone.ini", "x=2\n"));
+    w.flush();
+    CHECK(read_file(box / "hailstone.ini") == "x=1\n");
+}
+
 TEST_CASE("file writer: replace saves the latest text, and does not save text the file already holds") {
     test::ScratchDir dir("hailstone_file_writer_replace");
     const std::filesystem::path path = dir.path() / "settings" / "a.ini";

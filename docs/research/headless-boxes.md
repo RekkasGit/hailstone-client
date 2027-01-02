@@ -1577,7 +1577,10 @@ Measurements are made in the step whose decision they inform, not before any cod
        it toggled (found live: the inventory came up late, or a second press hid it unseen).
      - Typed lines refused ("This character is played by its box.", once a second at most).
      - Nothing of the character written: the log stays the window's, no autorun scripts, hot buttons and socials read
-       only (`ActionsUi::set_read_only`). The window's layout is its own and saved.
+       only (`ActionsUi::set_read_only`). The window's layout is its own and saved. One file is the window's to save:
+       the character's `hailstone.ini` (`FileWriter::set_read_only_folder`'s exception), with the sound, graphics,
+       camera and mouse options changed while the box is shown. The box reads the shared `hailstone.ini` and never
+       writes the character's.
      - Leaving (Hide, another box, the box gone, a camp or a return to the login screen, the window closed): the
        connection let go of before the copy goes back, with every callback the window gave it cleared (the worker
        would otherwise run them on its thread) and what the window keeps per spawn of it; the login screen.

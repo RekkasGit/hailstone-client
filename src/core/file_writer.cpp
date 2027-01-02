@@ -159,9 +159,10 @@ bool FileWriter::queued_replace_locked(const std::filesystem::path& path) const 
                        [&](const Job& j) { return j.kind == Kind::Replace && j.path == path; });
 }
 
-void FileWriter::set_read_only_folder(const std::filesystem::path& folder) {
+void FileWriter::set_read_only_folder(const std::filesystem::path& folder, const std::filesystem::path& except) {
     const profile::LockGuard lock(mutex_, kQueueWait);
     read_only_folder_ = folder.empty() ? std::filesystem::path() : folder.lexically_normal();
+    read_only_except_ = except.empty() ? std::filesystem::path() : except.lexically_normal();
     refused_logged_.clear();
     if (!folder.empty()) log::info("file: {} is read only here (another process writes it)", path_utf8(folder));
 }
@@ -169,6 +170,7 @@ void FileWriter::set_read_only_folder(const std::filesystem::path& folder) {
 bool FileWriter::refused_locked(const std::filesystem::path& path) {
     if (read_only_folder_.empty()) return false;
     const std::filesystem::path file = path.lexically_normal();
+    if (!read_only_except_.empty() && file == read_only_except_) return false;
     // Under the folder: every part of the folder's path is the file's first parts.
     auto f = file.begin();
     for (auto r = read_only_folder_.begin(); r != read_only_folder_.end(); ++r, ++f) {

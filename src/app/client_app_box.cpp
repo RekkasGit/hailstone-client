@@ -512,12 +512,16 @@ void ClientApp::update_box_shown() {
         box_handed_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - box_show_at_).count();
     box_shown_taken_ = true;
     if (actions_ui_) actions_ui_->set_read_only(true); // (the character's hot buttons are its box's to write)
-    // Every file of the character's is the box's (its hailstone.ini, UI.ini, hot buttons, chat.ini, its UI pack's and
-    // ImGui's settings ...): this window reads them and writes none, whatever writes, while it shows the box. Its
-    // copies wrote over the box's saves (a window closed in the box was open again at its next login).
-    if (!box_server_id_.empty() && !box_shown_world_.empty() && !box_shown_character_.empty())
-        core::file_writer().set_read_only_folder(
-            character_files(box_server_id_, box_shown_world_, box_shown_character_).dir);
+    // The character's files are the box's (UI.ini, hot buttons, chat.ini, its UI pack's and ImGui's settings ...): this
+    // window reads them and writes none, whatever writes, while it shows the box. Its copies wrote over the box's saves
+    // (a window closed in the box was open again at its next login). But its hailstone.ini is this window's: the
+    // sound, graphics, camera and mouse options, which the box has no use for and never writes (BoxBody reads the
+    // shared one). Refused too, an option changed here was lost at the next switch. Config::save writes only the keys
+    // changed here over what the file holds by then, so another window's are kept.
+    if (!box_server_id_.empty() && !box_shown_world_.empty() && !box_shown_character_.empty()) {
+        const CharacterFiles files = character_files(box_server_id_, box_shown_world_, box_shown_character_);
+        core::file_writer().set_read_only_folder(files.dir, files.settings());
+    }
     // The character's folder is found as for a login: the set's server's profile, the box's world.
     files_profile_ = box_server_id_;
     char_view_.server_name = box_shown_world_;

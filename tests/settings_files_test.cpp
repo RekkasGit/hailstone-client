@@ -85,6 +85,35 @@ TEST_CASE("Settings files: a refused save retains edits and can merge after owne
     CHECK(saved.get_int("other", 0) == 3);
 }
 
+TEST_CASE("Settings files: a window showing boxes keeps each character's options, and another program's keys") {
+    test::ScratchDir dir("settings_box_shown");
+    const auto a = dir.path() / "A", b = dir.path() / "B";
+    fs::create_directories(a);
+    fs::create_directories(b);
+    REQUIRE(write_file_atomic(a / "hailstone.ini", "audio.volume=80\ngame.other=1\n"));
+    REQUIRE(write_file_atomic(b / "hailstone.ini", "audio.volume=80\n"));
+    core::FileWriter writer;
+    // Box A shown: the sound muted, while another program saves a key of its own.
+    writer.set_read_only_folder(a, a / "hailstone.ini");
+    Config shown;
+    REQUIRE(shown.load(a / "hailstone.ini"));
+    REQUIRE(write_file_atomic(a / "hailstone.ini", "audio.volume=80\ngame.other=2\n"));
+    shown.set_int("audio.volume", 0);
+    REQUIRE(ConfigTestAccess::queue(shown, writer, a / "hailstone.ini"));
+    // Box B at once, its folder read-only while A's save may still be on its way.
+    writer.set_read_only_folder(b, b / "hailstone.ini");
+    writer.flush();
+    Config other;
+    REQUIRE(other.load(b / "hailstone.ini"));
+    CHECK(other.get_int("audio.volume", -1) == 80);
+    // And A again: still muted, with the other program's key.
+    writer.set_read_only_folder(a, a / "hailstone.ini");
+    Config again;
+    REQUIRE(again.load(a / "hailstone.ini"));
+    CHECK(again.get_int("audio.volume", -1) == 0);
+    CHECK(again.get_int("game.other", 0) == 2);
+}
+
 TEST_CASE("Settings files: a number setting that is NaN or an infinity reads as its default") {
     Config c;
     c.parse("a = 1.5\nb = 2x\nc = nan\nd = inf\ne = -INFINITY\nf =\ng = word\nh = 1e39\n");
