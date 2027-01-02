@@ -1176,7 +1176,8 @@ void register_item() {
     };
     m("ID", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(it.id); });
     m("Name", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::string(it.name); });
-    m("Lore", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(!it.lore.empty() && it.lore[0] == '*'); });
+    // MQ2ItemType's Lore: IsLore(false), the item's own flag. Its lore text says nothing about it.
+    m("Lore", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.is_lore()); });
     m("Stack", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(it.stack_count); });
     m("Stackable", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::boolean(it.stackable()); });
     m("StackSize", [](const Context&, const Value&, const net::Item& it, std::string_view) { return V::integer(it.max_stack); });

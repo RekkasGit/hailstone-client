@@ -476,6 +476,8 @@ An item in a slot. Its plain value is the item's name.
 | `SellPrice` | int | what the open merchant pays for it; NULL with none open |
 | `BuyPrice`, `MerchQuantity` | int | the open merchant's price and count for its own stock; NULL otherwise |
 
+`Lore` is the item's Lore flag, as MQ's `IsLore`: TRUE for an item that is Lore by its id and for one in a Lore group. Its lore text does not matter.
+
 `Delay`, `Light`, `BaneDMG`, `DMGBonus`, `Summoned`, `Artifact`, `Combinable`, `LoreText` and `Level` are NULL, as in MQ's RoF2 build (it lists them but answers none).
 
 ### itemspell

@@ -1615,6 +1615,34 @@ TEST_CASE("TLO: Raid and its members") {
     CHECK(f.p("${Raid.Member[4]} ${Raid.Member[Nobody]}") == "NULL NULL");
 }
 
+TEST_CASE("TLO: an item's Lore is its Lore flag, whatever its lore text says") {
+    Fixture f;
+    using A = net::GameConnectionTestAccess;
+    auto& loot = A::loot(*f.world.conn);
+    loot.emplace();
+    loot->corpse_id = 13;
+    loot->open = true;
+    struct Row {
+        std::int32_t group;
+        const char* text;
+        const char* want;
+    };
+    for (const Row& row : {Row{-1, "A plain lore text", "TRUE TRUE"}, Row{77, "A plain lore text", "TRUE TRUE"},
+                           Row{-1, "", "TRUE TRUE"}, Row{-1, "*Starred", "TRUE TRUE"},
+                           Row{0, "A plain lore text", "FALSE FALSE"}, Row{0, "*Starred", "FALSE FALSE"}}) {
+        CAPTURE(row.group);
+        CAPTURE(row.text);
+        net::Item item;
+        item.name = "Lore Fixture";
+        item.id = 6301;
+        item.lore = row.text;
+        item.lore_group = row.group;
+        A::inventory(*f.world.conn).put(net::ItemSlot::possessions(net::kSlotGeneral1 + 3), item);
+        loot->items[net::kCorpseSlotBegin] = item;
+        CHECK(f.p("${FindItem[=Lore Fixture].Lore} ${Corpse.Item[1].Lore}") == row.want);
+    }
+}
+
 TEST_CASE("TLO: Corpse, the loot window's corpse and its items") {
     Fixture f;
     using A = net::GameConnectionTestAccess;

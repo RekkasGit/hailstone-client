@@ -190,7 +190,7 @@ void push_item(lua_State* L, const net::Item& it, const net::GameConnection* c =
     set_int(L, "size", it.size); // 0 tiny .. 4 giant
     set_bool(L, "no_drop", it.no_drop == 0);
     set_bool(L, "no_rent", it.no_rent == 0);
-    set_bool(L, "lore", it.is_lore() || (!it.lore.empty() && it.lore[0] == '*'));
+    set_bool(L, "lore", it.is_lore());
     set_bool(L, "attuneable", it.attuneable != 0);
     set_bool(L, "tradeskills", it.tradeskills != 0);
     set_int(L, "value", it.value);

@@ -779,11 +779,13 @@ TEST_CASE("Automation: hailstone.item gives augment sockets, aug_type, equip_slo
     pack.id = 5003;
     pack.item_class = 1;
     pack.bag_slots = 8;
+    pack.lore = "*Pack"; // the '*' alone does not make it Lore
     A::inventory(*h.world.conn).put(net::ItemSlot::possessions(23), pack);
     A::inventory(*h.world.conn).put(net::ItemSlot::possessions(23, 0), host);
     h.automation->frame();
     h.write("augs.lua", R"lua(
 local hs = require('hailstone')
+print('[pack_lore] ' .. tostring(hs.item(23).lore))
 local it = hs.item(13)
 print(string.format('[host] %s %s %d %d %d %s %d %s', it.name, tostring(it.lore), it.equip_slots,
   it.aug_slots[1].type, it.aug_slots[1].visible and 1 or 0, type(it.aug_slots[1].type_name),
@@ -805,6 +807,7 @@ print(string.format('[bag_aug] %s %s', tostring(bag_aug), bagged_aug and bagged_
     CHECK(has("[host] Sword of Testing true 24576 7 1 string 4 true"));
     CHECK(has("[aug] Gem of Testing 64 8192 12 50 nil nil nil"));
     CHECK(has("[bag_aug] nil Gem of Testing"));
+    CHECK(has("[pack_lore] false"));
 }
 
 TEST_CASE("Automation: an add-on waits for the one it requires, starts with it and stops without it") {
