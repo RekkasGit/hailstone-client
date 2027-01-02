@@ -175,6 +175,21 @@ std::optional<FoundItem> find_distiller(std::uint32_t solvent, bool discard_solv
     return d;
 }
 
+// The hero's forge model the server shows for a model number in an armour slot (EQEmu's Mob::GetHerosForgeModel): one
+// of 1000 or more as it is, a lower one is short for a set, whose piece for the slot is number * 100 + slot.
+// NewArmorTagData.txt has no id below 1000, so a short number used as it is draws the ordinary armour.
+std::uint32_t slot_forge_model(std::uint32_t model, int material_slot) {
+    return model == 0 || model >= 1000 ? model : model * 100 + static_cast<std::uint32_t>(material_slot);
+}
+
+// The hero's forge model of the first augment that names one, 0 for none.
+std::uint32_t augment_forge_model(const net::Item& item) {
+    for (int socket = 0; socket < kAugSockets; ++socket)
+        if (const net::Item* aug = augment_in(item, socket); aug && aug->heros_forge_model != 0)
+            return aug->heros_forge_model;
+    return 0;
+}
+
 // An augment that is sent at once: no solvent, and not Attuneable or already attuned (NoDropFlag +0x80).
 bool sends_at_once(const net::Item& aug) { return !has_solvent(aug) && (!aug.attuneable || aug.attuned != 0); }
 
@@ -233,7 +248,14 @@ WornLook worn_look(const net::Item& item, int material_slot) {
     // and at zone-in, so taking an ornament augment's own Material here would show a look only this player sees,
     // and only until the next zone.
     w.material = item.material;
-    w.hero_forge = ornament && item.ornament_hero_model != 0 ? item.ornament_hero_model : item.heros_forge_model;
+    // The forge model goes by what EQEmu shows everyone else (Mob::GetHerosForgeModel): the socketed ornament's, then
+    // the one the server names, then the item's. The augment comes before the server's field because EQEmu fills that
+    // field from the item's own model when it loads a character (SharedDatabase::GetInventory), and expands a short
+    // number for the slot the item was sent in, which for one from a bag is no armour slot.
+    std::uint32_t forge = ornament ? augment_forge_model(item) : 0;
+    if (forge == 0 && ornament) forge = item.ornament_hero_model;
+    if (forge == 0) forge = item.heros_forge_model;
+    w.hero_forge = slot_forge_model(forge, material_slot);
     w.variation = item.material_unknown1;
     w.elite_material = item.elite_material;
     w.new_armor_type = item.material_unknown2;

@@ -774,12 +774,12 @@ TEST_CASE("worn_look: the ornament a worn item shows on its wearer") {
     w = game::worn_look(forge, 1);
     CHECK(w.material == 3);
     CHECK(w.hero_forge == 1501);
-    // A disabled ornament (either flag) shows the plain item's hero's forge model.
+    // A disabled ornament (either flag) shows the plain item's hero's forge model (900: set 900's piece for the slot).
     forge.contents.back().item.aug_texture_disabled = true;
-    CHECK(game::worn_look(forge, 1).hero_forge == 900);
+    CHECK(game::worn_look(forge, 1).hero_forge == 90001);
     forge.contents.back().item.aug_texture_disabled = false;
     forge.contents.back().item.rank_disabled = true;
-    CHECK(game::worn_look(forge, 1).hero_forge == 900);
+    CHECK(game::worn_look(forge, 1).hero_forge == 90001);
     CHECK(game::has_disabled_ornament(forge));
     // Only the first ornament socket decides.
     net::Item two = chest;
@@ -804,6 +804,48 @@ TEST_CASE("worn_look: the ornament a worn item shows on its wearer") {
     gone.aug_texture_disabled = true;
     sword = with_aug(sword, 0, gone);
     CHECK(game::worn_look(sword, 7).material == 5);
+}
+
+TEST_CASE("worn_look: the socketed ornament's hero's forge model, whatever the server's field says") {
+    net::Item chest;
+    chest.material = 3;
+    chest.aug_sockets[0] = {1, 1, 0};
+    chest.aug_sockets[5] = {20, 1, 0};
+    net::BagItem stats, ornament;
+    stats.index = 0;
+    ornament.index = 5;
+    ornament.item.heros_forge_model = 10801;
+    chest.contents = {stats, ornament};
+    net::Item& socketed = chest.contents.back().item;
+
+    // EQEmu leaves the field at 0 for an item it loaded with the character.
+    CHECK(game::worn_look(chest, 1).hero_forge == 10801);
+    CHECK(game::worn_look(chest, 1).material == 3);
+    // Or sets it to the item's own model.
+    chest.heros_forge_model = 2001;
+    chest.ornament_hero_model = 2001;
+    CHECK(game::worn_look(chest, 1).hero_forge == 10801);
+
+    // A short number is a set: each armour slot shows its own piece (EQEmu's Mob::GetHerosForgeModel).
+    socketed.heros_forge_model = 63;
+    for (int slot = 0; slot < 7; ++slot)
+        CHECK(game::worn_look(chest, slot).hero_forge == 6300u + static_cast<std::uint32_t>(slot));
+    // The field of an item sent in a bag: EQEmu expands the number for slot 255, "no armour slot".
+    chest.ornament_hero_model = 63 * 100 + 255;
+    CHECK(game::worn_look(chest, 5).hero_forge == 6305);
+    socketed.heros_forge_model = 999;
+    CHECK(game::worn_look(chest, 1).hero_forge == 99901);
+    socketed.heros_forge_model = 1000;
+    CHECK(game::worn_look(chest, 1).hero_forge == 1000);
+
+    // A disabled ornament, and one taken out, show the item's own.
+    socketed.aug_texture_disabled = true;
+    CHECK(game::worn_look(chest, 1).hero_forge == 2001);
+    chest.contents.pop_back();
+    chest.ornament_hero_model = 0;
+    CHECK(game::worn_look(chest, 1).hero_forge == 2001);
+    chest.heros_forge_model = 0;
+    CHECK(game::worn_look(chest, 1).hero_forge == 0);
 }
 
 TEST_CASE("item_icon: use the ornament icon while its augment is enabled") {

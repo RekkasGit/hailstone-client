@@ -28,7 +28,7 @@ TEST_CASE("item preview: a body item carries the complete material record withou
     CHECK(preview.material[1] == 3);
     CHECK(preview.material_variation[1] == 9);
     CHECK(preview.elite_material[1] == 12);
-    CHECK(preview.hero_forge[1] == 15);
+    CHECK(preview.hero_forge[1] == 1501); // set 15's chest piece
     CHECK(preview.new_armor_type[1] == 18);
     CHECK(original.material[1] == 1);
     CHECK(original.elite_material[1] == 0);
@@ -40,7 +40,7 @@ TEST_CASE("item preview: a body item carries the complete material record withou
     ornament.item.equip_slots = chest.equip_slots;
     CHECK(preview_appearance(original, chest, nullptr, nullptr).hero_forge[1] == 10801);
     ornament.item.aug_texture_disabled = true;
-    CHECK(preview_appearance(original, chest, nullptr, nullptr).hero_forge[1] == 15);
+    CHECK(preview_appearance(original, chest, nullptr, nullptr).hero_forge[1] == 1501);
 }
 
 namespace {

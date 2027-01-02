@@ -123,6 +123,59 @@ TEST_CASE("Appearance integration: local Hero's Forge wear updates keep the comp
     CHECK(cleared.tint[game::kSlotChest] == 0);
 }
 
+TEST_CASE("Appearance integration: armour keeps its ornament's look when it is put back on or sent again") {
+    // The server sends the piece as EQEmu does after a login: the ornament in its socket, no ornament model named.
+    struct Case {
+        std::int16_t slot;
+        std::uint8_t material;
+    };
+    for (const Case c : {Case{net::kSlotHead, 0}, Case{net::kSlotChest, 1}, Case{net::kSlotArms, 2},
+                         Case{net::kSlotWrist1, 3}, Case{net::kSlotHands, 4}, Case{net::kSlotLegs, 5},
+                         Case{net::kSlotFeet, 6}}) {
+        CAPTURE(c.slot);
+        Rig rig;
+        REQUIRE(rig.to_zone());
+        auto piece = make_item(1001, "Ornamented piece", c.slot);
+        piece.equip_slots = 1u << c.slot;
+        piece.material = 3;
+        piece.aug_sockets[1] = {20, 1, 0};
+        net::BagItem ornament;
+        ornament.index = 1;
+        ornament.item = make_item(1002, "Ornament", 0);
+        ornament.item.heros_forge_model = 63;
+        piece.contents.push_back(ornament);
+        const std::uint32_t forge = 6300u + c.material;
+
+        const auto shown = [&] { return rig.conn.world().player()->appearance.hero_forge[c.material]; };
+        const auto send = [&] {
+            rig.conn.receive_zone_packet_for_test(net::encode_item_packet(false, {net::kItemPacketTrade, piece}));
+        };
+        send();
+        CHECK(shown() == forge);
+        const auto at = net::ItemSlot::possessions(c.slot);
+        for (int i = 0; i < 3; ++i) {
+            rig.conn.click_slot(at); // off, onto the cursor
+            CHECK(shown() == 0);
+            rig.conn.click_slot(at); // and back on
+            CHECK(shown() == forge);
+        }
+        // The server's own update, then the piece once more: no step brings the plain look back.
+        net::WearChange wear;
+        wear.spawn_id = static_cast<std::uint16_t>(rig.conn.world().player_id);
+        wear.slot = c.material;
+        wear.armor.material = 3;
+        wear.armor.hero_forge_model = forge;
+        rig.conn.receive_zone_packet_for_test(net::encode(wear));
+        CHECK(shown() == forge);
+        send();
+        CHECK(shown() == forge);
+        // Without its ornament it is plain again.
+        piece.contents.clear();
+        send();
+        CHECK(shown() == 0);
+    }
+}
+
 TEST_CASE("Appearance filter: ApplyNewArmorFilter's bits by kind and membership") {
     using game::new_armor_bits;
     CHECK(new_armor_bits(1, false, false, false) == 0x10);

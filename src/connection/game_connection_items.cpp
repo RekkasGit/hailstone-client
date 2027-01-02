@@ -458,8 +458,10 @@ void GameConnection::handle_item(Op op, const AppPacket& p) {
 
 void GameConnection::refresh_worn_slot(int slot) {
     // PcClient_RefreshWornSlotVisual: our own model shows what we wear, its
-    // ornament included (game::worn_look). The server sends OP_WearChange to
-    // everyone else, not to us. The held models are DoItemSlot's (do_item_slot).
+    // ornament included (game::worn_look). It has to be right here: EQEmu sends us
+    // OP_WearChange only when it differs from the last one it sent for the slot
+    // (Mob::SendWearChange), so nothing corrects a look we got wrong. The held
+    // models are DoItemSlot's (do_item_slot).
     int ms = game::material_slot(slot);
     if (ms < 0) return;
     auto it = world_.spawns.find(world_.player_id);

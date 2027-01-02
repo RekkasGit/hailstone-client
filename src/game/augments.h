@@ -104,8 +104,9 @@ std::uint32_t aug_restriction_string_id(std::uint32_t restriction);
 //  - primary and secondary (7, 8): the model number of the ornament model the server names (ornament_main, or
 //    ornament_off for the secondary when that is set; EQEmu writes the ornament augment's IDFile into both), else
 //    the item's IDFile;
-//  - armour (0..6): the item's Material, and the ornament's hero's forge model the server names
-//    (ornament_hero_model, EQEmu's GetOrnamentHeroModel for the slot) in place of the item's.
+//  - armour (0..6): the item's Material, and the hero's forge model of the ornament in its sockets, else the one the
+//    server names (ornament_hero_model, EQEmu's GetOrnamentHeroModel for the slot), else the item's. A number below
+//    1000 is short for a set: number * 100 + slot. Both as EQEmu's Mob::GetHerosForgeModel shows it to everyone.
 // A disabled ornament (has_disabled_ornament) shows the plain item. The tint is the item's. As
 // PcClient_RefreshWornSlotVisual @0x4919b0 (ItemBase_GetIDFile @0x7b3e70, ItemBase_GetArmorProperties @0x7b3d90).
 // Whether the item's first ornament socket (types 20, 21) holds an augment whose stats are disabled

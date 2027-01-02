@@ -579,12 +579,18 @@ illusion (docs/unknowns.md).
   their slots 0–6 is ignored; slots 7/8 still change.
 - **OP_WearChange** (27 bytes: `u16 spawn, 5 × u32 armour {material, ?, elite, hero's forge, ?}, u32 tint, u8 slot`):
   material −1 resets the slot.
-- **The own model after a gear change** (`refresh_worn_slot`; no OP_WearChange comes for it) shows each worn item with
+- **The own model after a gear change** (`refresh_worn_slot`; EQEmu sends the player an OP_WearChange only when it
+  differs from the last one for that slot, so none corrects a wrong look) shows each worn item with
   its ornament (`game::worn_look`). A held item shows the model of its ornament strings (`IT<n>`); armour shows its own
   Material with the ornament's hero's forge model. A disabled ornament (the first type 20/21 socket's augment with its
   stats disabled) shows the plain item (PcClient_RefreshWornSlotVisual @0x4919b0). An ornament augment's own Material
   is not shown: EQEmu sends the item's Material to everyone else and to the player at zone-in, so the augment's would
   be a look only this player sees, and only until the next zone.
+- **Which hero's forge model** follows what EQEmu shows everyone else (`Mob::GetHerosForgeModel`): the ornament
+  augment's in the item's sockets, else the one the item packet names (`ornament_hero_model`), else the item's own.
+  EQEmu fills the packet's field from the item's own model, or leaves it 0, for a character it loads, so the field
+  alone loses the ornament. A model below 1000 is short for a set, and the slot's piece is model × 100 + slot
+  (`NewArmorTagData.txt` has no id below 1000).
 - **Heads.** The head of a PC-model race shows its armour only with spawn bit 23 (show_helm) set. Head material 7 is
   drawn as 2.
 - **Robes:** chest 10–16. Arms and wrists then show the chest's material. On a Luclin model they, and a Froglok's legs,
