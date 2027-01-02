@@ -42,6 +42,12 @@ TEST_CASE("notices: stun, recast, charm, untargetable, yell, disciplines") {
     CHECK(decode_stun(s4)->duration_ms == 1000);
     CHECK_FALSE(decode_stun(s4)->lean);
 
+    const auto again = decode_stun(encode(Stun{4200, true}));
+    REQUIRE(again);
+    CHECK(again->duration_ms == 4200);
+    CHECK(again->lean);
+    CHECK(encode(Stun{}).data.size() == 8);
+
     AppPacket r = bytes(Op::ItemRecastDelay, 12);
     put32(r, 0, 30);
     put32(r, 4, 7);

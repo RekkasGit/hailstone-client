@@ -1092,7 +1092,8 @@ attached one, the display either stays in the zone on the frozen copy or shows a
 
 - The once-per-login list ("Catch-up log") comes from the client's world handlers and the previous work; a capture
   of a login should confirm that nothing else on the zone session is sent only once.
-- Timers in a catch-up: the discipline, linked reuse, item recast and tribute timers are made from live state (2c);
+- Timers in a catch-up: the discipline, linked reuse, item recast and tribute timers are made from live state (2c),
+  and a stun (kept in the log, every stun since the zone-in began again at each attach and held the character still);
   the spell gems' and the combat abilities' reuse timers are not checked yet.
 - Nothing is tested live in either design: a box set of boxes and a display against a server, attach and control,
   zoning, a long soak.

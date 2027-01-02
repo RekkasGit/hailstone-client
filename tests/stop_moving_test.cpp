@@ -12,6 +12,7 @@
 #include <memory>
 #include <string>
 
+#include "app/box_streamer.h"
 #include "app/player_movement.h"
 #include "core/byte_io.h"
 #include "core/game_dir.h"
@@ -306,6 +307,58 @@ TEST_CASE("Stun: StunMe's rules for the local player") {
     conn.receive_zone_packet_for_test(stun(1000));
     conn.passage_of_time_for_test(GameConnection::now_ms() + 1000);
     CHECK(conn.stunned()); // the timer is gone: EndStun comes with the mez's removal (ProcessAffects)
+}
+
+TEST_CASE("Stun: a box's catch-up gives a fresh copy the time its stun has left, and none that is over") {
+    test::Rig box_rig, copy_rig;
+    auto& box = box_rig.conn;
+    auto& copy = copy_rig.conn;
+    REQUIRE(box_rig.to_zone());
+    REQUIRE(copy_rig.to_zone());
+    auto table = std::make_shared<game::SpellTable>();
+    REQUIRE(table->parse(spell_line(501, 31)) == 1); // mesmerize
+    box.set_spell_table_for_test(table);
+    copy.set_spell_table_for_test(table);
+    auto catch_up = [&](std::int64_t now) {
+        int stuns = 0;
+        for (const auto& p : app::live_catchup_packets(box, 1'700'000'000, now)) {
+            if (from_wire(p.packet.opcode) == Op::Stun) ++stuns;
+            copy.receive_zone_packet_for_test(p.packet);
+        }
+        return stuns;
+    };
+    // None, and one that is over: nothing is sent.
+    CHECK(catch_up(GameConnection::now_ms()) == 0);
+    box.receive_zone_packet_for_test(stun(3000));
+    CHECK(box.stun_left_ms(GameConnection::now_ms()) > 2000);
+    box.passage_of_time_for_test(GameConnection::now_ms() + 3000);
+    REQUIRE_FALSE(box.stunned());
+    CHECK(box.stun_left_ms(GameConnection::now_ms()) == 0);
+    CHECK(catch_up(GameConnection::now_ms()) == 0);
+    CHECK_FALSE(copy.stunned());
+
+    // One that runs, a minute of its hour left: the copy's is a minute, not an hour.
+    const std::int64_t before = GameConnection::now_ms();
+    box.receive_zone_packet_for_test(stun(3'600'000));
+    CHECK(catch_up(before + 3'540'000) == 1);
+    CHECK(copy.stunned());
+    const std::int64_t left = copy.stun_left_ms(GameConnection::now_ms());
+    CHECK(left > 30'000);
+    CHECK(left <= 60'000 + (GameConnection::now_ms() - before));
+    copy.passage_of_time_for_test(GameConnection::now_ms() + 120'000);
+    CHECK_FALSE(copy.stunned());
+    box.passage_of_time_for_test(GameConnection::now_ms() + 3'600'000);
+    REQUIRE_FALSE(box.stunned());
+
+    // Mesmerized, the stun's own timer passed: still held, and so is the copy, until the mez ends.
+    give_buff(box, 0, 501);
+    box.receive_zone_packet_for_test(stun(1000));
+    box.passage_of_time_for_test(GameConnection::now_ms() + 1000);
+    REQUIRE(box.stunned());
+    REQUIRE(box.stun_left_ms(GameConnection::now_ms()) == 0);
+    CHECK(catch_up(GameConnection::now_ms()) == 1);
+    copy.passage_of_time_for_test(GameConnection::now_ms() + 2000);
+    CHECK(copy.stunned());
 }
 
 TEST_CASE("Stun: stun immunity (SPA 40) keeps the player from being stunned") {

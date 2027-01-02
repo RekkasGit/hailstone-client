@@ -12,6 +12,7 @@
 - Browser build launcher: lost connections' kept UDP sockets are capped (64, as `serve.py` does); `launcher.run` must name exactly `127.0.0.1:<port>`; the folder routes answer GET and HEAD only; a package size out of range in the update manifest is refused; the page cannot change a launcher file by a name with a trailing dot or space, or make more kinds of program (`.hta`, `.wsf`, `.cpl` and others) at the top of the folder. Play and Update no longer start twice on a double click.
 - Headless boxes: options you change while a window shows a box, such as sound, graphics, camera and mouse, are saved for that character. They were lost when you showed another box.
 - Headless boxes: each box keeps its own camera while a window shows another: its view, zoom, turn and tilt come back when you show it again. The tilt was reset at every switch, and turning the camera in one box turned it in all of them.
+- Headless boxes: a character no longer stands still after you show its box because of stuns that are long over. Every stun since it zoned in started again each time.
 
 ## 0.8.0-beta
 - Use `HAILSTONE_*` environment variables and CMake options. Startup leaves old window IDs and unsorted character folders untouched. See [moving older settings](docs/layout.md).

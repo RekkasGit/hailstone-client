@@ -384,6 +384,13 @@ std::vector<net::box::StreamPacket> live_catchup_packets(const net::GameConnecti
         add(net::encode_tribute_timer(static_cast<std::uint32_t>(
             std::clamp<std::int64_t>(left, 0, std::numeric_limits<std::uint32_t>::max()))));
     }
+    // A stun that still holds the player, for the time it has left. After the buffs: with the timer passed and a mez
+    // keeping the stun, the copy's goes on as long as its own mez does. StunMe makes anything under a second one
+    // second, so the copy's last one may end up to a second after the box's. The lean is a turn given as it starts.
+    if (conn.stunned())
+        add(net::encode(net::Stun{static_cast<std::uint32_t>(std::clamp<std::int64_t>(
+                                      conn.stun_left_ms(now_ms), 0, std::numeric_limits<std::uint32_t>::max())),
+                                  false}));
     return out;
 }
 

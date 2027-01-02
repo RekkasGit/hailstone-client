@@ -130,7 +130,7 @@ private:
 // The packets a catch-up makes from the box's live state instead of its log (forwarding table "live"): the time of
 // day, the AA table, the abilities owned, AA experience and the AA timers started, every buff slot (a fresh time
 // left, or removed when empty), the target's and the pet's buff windows, and the discipline, linked reuse, item
-// recast type and tribute timers, each with its time left now. `unix_now`: the system clock's seconds; `now_ms`:
+// recast type and tribute timers and a running stun, each with its time left now. `unix_now`: the system clock's seconds; `now_ms`:
 // GameConnection::now_ms(). The mercenary and task timers are not made: the client keeps nothing from them (it has no
 // OP_MercenaryTimer handler and only sends OP_TaskTimers). The possessions go in a message of their own.
 std::vector<net::box::StreamPacket> live_catchup_packets(const net::GameConnection& conn, std::int64_t unix_now,

@@ -4076,6 +4076,36 @@ TEST_CASE("box: a copy built after a zone change equals the box's world") {
     CHECK(display.copy->world().zone_long_name != first);
 }
 
+TEST_CASE("box: a stun that is over does not hold a copy built later, and one that runs does") {
+    BoxRig rig("Gennro", MockConfig::standard());
+    CopyRig display(rig.game, "Gennro", false);
+    rig.box.set_stream_sink([&](std::vector<std::byte> b) { display.receive(b); });
+    auto pass = [&] {
+        rig.step();
+        for (auto& m : std::exchange(display.to_box, {})) rig.box.stream_request(m);
+    };
+    auto until = [&](const std::function<bool()>& done) {
+        return pump([&] { pass(); }, [&] { return done() || rig.box.done(); }, 10s) && done();
+    };
+    rig.box.start();
+    REQUIRE(until([&] { return rig.box.body().ready(); }));
+    rig.server.zone.send_reliable(net::encode(net::Stun{600'000, false}));
+    REQUIRE(until([&] { return rig.box.connection()->stunned(); }));
+    SUBCASE("over before the display asks") {
+        rig.box.connection()->passage_of_time_for_test(net::GameConnection::now_ms() + 600'000);
+        REQUIRE_FALSE(rig.box.connection()->stunned());
+        display.want();
+        REQUIRE(until([&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); }));
+        CHECK_FALSE(display.copy->stunned());
+    }
+    SUBCASE("still running") {
+        display.want();
+        REQUIRE(until([&] { return display.receiver.valid() && display.differences(*rig.box.connection()).empty(); }));
+        CHECK(display.copy->stunned());
+        CHECK(display.copy->stun_left_ms(net::GameConnection::now_ms()) <= 600'000);
+    }
+}
+
 TEST_CASE("box: a catch-up gives a fresh copy the box's timers and its target's and pet's buffs") {
     EmptyGameDir dir;
     GameDir game(dir.path());

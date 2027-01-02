@@ -37,6 +37,14 @@ std::optional<Stun> decode_stun(const AppPacket& p) {
     });
 }
 
+AppPacket encode(const Stun& v) {
+    ByteWriter w;
+    w.le(v.duration_ms);
+    w.le<std::uint8_t>(v.lean ? 1 : 0);
+    w.zeros(3);
+    return make_packet(Op::Stun, std::move(w));
+}
+
 std::optional<ItemRecastDelay> decode_item_recast_delay(const AppPacket& p) {
     return decode_with(p, [](ByteReader& r) {
         ItemRecastDelay v;

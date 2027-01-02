@@ -22,6 +22,7 @@ struct Stun {
     bool lean = false;
 };
 std::optional<Stun> decode_stun(const AppPacket& p);
+AppPacket encode(const Stun& v); // server direction (the headless box's catch-up, tests)
 
 // OP_ItemRecastDelay (12 bytes, ItemRecastDelay_Struct): u32 delay (s), u32 recast type, bool
 // ignore_casting_requirement (the case @0x4c70e8 reads its byte at +8).

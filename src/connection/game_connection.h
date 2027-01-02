@@ -1584,6 +1584,8 @@ public:
     // The character's stun state (CharacterZoneClient +0x100 = 1). StunMe sets it with the timer (the spawn's +0x43c);
     // DoPassageOfTime ends it once the timer passes, unless the player is mesmerized (EndStun then waits for the mez).
     bool stunned() const { return stun_state_; }
+    // The timer's time left at `now` (now_ms()'s clock): 0 with none, also while a mez alone keeps the player stunned.
+    std::int64_t stun_left_ms(std::int64_t now) const { return stun_timer_ms_ > now ? stun_timer_ms_ - now : 0; }
     // How many times the local player was made to stop. SpeedRun (+0x7c): a stun starting (CharacterZoneClient::StunMe
     // @0x4432c0, which stops the mount too) or sitting, looting or lying down (PlayerZoneClient::ChangePosition
     // @0x5a0bc0's StopMoving); the turn rate (+0x8c): ChangePosition's alone. Movement clears its body's speeds when
