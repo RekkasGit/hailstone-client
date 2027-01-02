@@ -3603,6 +3603,7 @@ TEST_CASE("box: a shown box that camps is let go of at once over the link, and s
         MESSAGE("built without ZeroMQ: the stream link is not tested");
         return;
     }
+    test::IpcDataDir ipc_data;
     BoxRig rig("Gennro", MockConfig::standard());
     std::string error;
     auto copies = app::BoxCopies::open(rig.game, quick_options(), error);
